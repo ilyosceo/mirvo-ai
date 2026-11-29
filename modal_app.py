@@ -196,21 +196,23 @@ class MirvikOmniVoice:
         print("[MirvikOmniVoice] Container started, importing torch & omnivoice...", flush=True)
         import time
         import torch
-        from omnivoice import OmniVoice
+        from omnivoice import OmniVoice, OmniVoiceConfig
 
         t0 = time.time()
-        print(f"[MirvikOmniVoice] GPU: {torch.cuda.get_device_name(0)} | loading from_pretrained...", flush=True)
+        print(f"[MirvikOmniVoice] GPU: {torch.cuda.get_device_name(0)} | loading from_pretrained (SDPA)...", flush=True)
+        cfg = OmniVoiceConfig.from_pretrained("k2-fsa/OmniVoice")
+        if hasattr(cfg, "llm_config") and cfg.llm_config is not None:
+            cfg.llm_config._attn_implementation = "sdpa"
+            setattr(cfg.llm_config, "attn_implementation", "sdpa")
         self.model = OmniVoice.from_pretrained(
             "k2-fsa/OmniVoice",
+            config=cfg,
             device_map="cuda:0",
             dtype=torch.float16,
             load_asr=False,
         )
         if hasattr(self.model, "llm") and hasattr(self.model.llm, "set_attn_implementation"):
-            try:
-                self.model.llm.set_attn_implementation("sdpa")
-            except Exception:
-                pass
+            self.model.llm.set_attn_implementation("sdpa")
         print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | creating voice prompt...", flush=True)
         t1 = time.time()
         self.mirvik_prompt = self.model.create_voice_clone_prompt(
@@ -292,7 +294,7 @@ def fastapi_app():
         pitch: Optional[float] = 1.0
         speed: Optional[float] = 1.0
         rate: Optional[float] = None
-        num_step: Optional[int] = 24
+        num_step: Optional[int] = 18
 
     class ExplainVideoPayload(BaseModel):
         frames: List[str] = Field(default_factory=list)
