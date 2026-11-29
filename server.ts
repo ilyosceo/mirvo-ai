@@ -5,6 +5,8 @@ import { createTutorResolveRouter } from './tutor/resolve.js';
 import { generateQwenOmni3DLesson } from './lib/qwenOmni3DDirector.js';
 import { streamQwenHtmlLesson } from './lib/qwenHtmlGenerator.js';
 import { adaptMirvoSceneWithQwen } from './lib/qwenSceneAdapter.js';
+import { runMirvikTurn, type MirvikTurnRequest } from './lib/mirvikTutorEngine.js';
+import ttsProxyApp from './api/speech/tts.js';
 import {
   applyRateLimitHeaders,
   checkIpRateLimit,
@@ -232,12 +234,40 @@ async function startServer() {
     }
   });
 
-  app.post('/api/tts', (_req, res) => {
-    res.json({
-      fallback: true,
-      missingKey: !process.env.GEMINI_API_KEY?.trim(),
-    });
+  app.post('/api/tutor/mirvik-turn', async (req, res) => {
+    const qwenApiKey =
+      process.env.QWEN_API_KEY?.trim() || process.env.DASHSCOPE_API_KEY?.trim();
+    if (!qwenApiKey) {
+      res.status(503).json({ error: 'QWEN_API_KEY sozlanmagan.' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<MirvikTurnRequest>;
+    try {
+      const result = await runMirvikTurn({
+        apiKey: qwenApiKey,
+        topicTitle: String(body.topicTitle || 'Interaktiv dars').trim(),
+        studentMessage: body.studentMessage,
+        audioBase64: body.audioBase64,
+        audioFormat: body.audioFormat,
+        intent: body.intent,
+        clickedPart: body.clickedPart,
+        banterLevel: body.banterLevel,
+        errorStreak: body.errorStreak,
+        currentStepIdx: body.currentStepIdx,
+        steps: body.steps,
+        parts: body.parts,
+        history: body.history,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Mirvik xatosi.',
+      });
+    }
   });
+
+  app.use('/api/speech/tts', ttsProxyApp);
+  app.use('/api/tts', ttsProxyApp);
 
   // Proxy RCSB PDB files for 3Dmol.js molecule viewer
   app.get('/api/chem/pdb/:id', async (req, res) => {

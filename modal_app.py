@@ -1,7 +1,9 @@
 import base64
+import io
 import json
 import os
 import re
+from collections import OrderedDict
 from typing import Any, Dict, List, Optional
 
 import modal
@@ -13,6 +15,36 @@ image = modal.Image.debian_slim(python_version="3.11").pip_install(
     "httpx>=0.27.0",
     "openai>=1.60.0",
     "pydantic>=2.7.0",
+)
+
+MIRVIK_REF_WAV_REMOTE = "/opt/mirvik/mirvik_ref.wav"
+MIRVIK_REF_TEXT = (
+    "Hoy, shoshma! Kel, javobning ma’nosini birga topamiz: "
+    "to‘g‘ri fikrlab, xulosa chiqarishdan qo‘rqma!"
+)
+
+omnivoice_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("ffmpeg", "libsndfile1", "sox")
+    .env({"HF_HOME": "/opt/hf_cache", "HF_XET_HIGH_PERFORMANCE": "1"})
+    .pip_install(
+        "torch==2.6.0+cu124",
+        "torchaudio==2.6.0+cu124",
+        "omnivoice==0.2.1",
+        "huggingface_hub>=0.26.0",
+        "soundfile>=0.12.1",
+        extra_index_url="https://download.pytorch.org/whl/cu124",
+    )
+    .run_commands(
+        'python -c "import os; from huggingface_hub import snapshot_download; '
+        "p = snapshot_download('k2-fsa/OmniVoice'); "
+        "os.path.isdir(os.path.join(p, 'audio_tokenizer')) or snapshot_download('eustlb/higgs-audio-v2-tokenizer')\""
+    )
+    .add_local_file(
+        "assets/voices/mirvik_ref.wav",
+        remote_path=MIRVIK_REF_WAV_REMOTE,
+        copy=True,
+    )
 )
 
 DASHSCOPE_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
@@ -130,6 +162,114 @@ async def _fetch_youtube_public_previews(
     return preview_frames
 
 
+def _split_uzbek_tts_chunks(raw_text: str, max_chars: int = 240) -> List[str]:
+    cleaned = re.sub(r"\s+", " ", (raw_text or "")).strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", cleaned) if s.strip()]
+    chunks: List[str] = []
+    cur = ""
+    for sent in sentences:
+        if not cur:
+            cur = sent
+        elif len(cur) + 1 + len(sent) <= max_chars:
+            cur = f"{cur} {sent}"
+        else:
+            chunks.append(cur)
+            cur = sent
+    if cur:
+        chunks.append(cur)
+    return chunks[:8]
+
+
+@app.cls(
+    image=omnivoice_image,
+    gpu=["L4", "A10G", "T4"],
+    scaledown_window=240,
+    timeout=120,
+)
+class MirvikOmniVoice:
+    @modal.enter()
+    def load_model(self):
+        print("[MirvikOmniVoice] Container started, importing torch & omnivoice...", flush=True)
+        import time
+        import torch
+        from omnivoice import OmniVoice
+
+        t0 = time.time()
+        print(f"[MirvikOmniVoice] GPU: {torch.cuda.get_device_name(0)} | loading from_pretrained...", flush=True)
+        self.model = OmniVoice.from_pretrained(
+            "k2-fsa/OmniVoice",
+            device_map="cuda:0",
+            dtype=torch.float16,
+            load_asr=False,
+        )
+        if hasattr(self.model, "llm") and hasattr(self.model.llm, "set_attn_implementation"):
+            try:
+                self.model.llm.set_attn_implementation("sdpa")
+            except Exception:
+                pass
+        print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | creating voice prompt...", flush=True)
+        t1 = time.time()
+        self.mirvik_prompt = self.model.create_voice_clone_prompt(
+            ref_audio=MIRVIK_REF_WAV_REMOTE,
+            ref_text=MIRVIK_REF_TEXT,
+            preprocess_prompt=True,
+        )
+        self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
+        print(f"[MirvikOmniVoice] Voice prompt ready in {time.time() - t1:.2f}s (sr={self.sample_rate})", flush=True)
+
+    @modal.method()
+    def synthesize(self, text: str, speed: float = 1.0, num_step: int = 24) -> bytes:
+        import numpy as np
+        import soundfile as sf
+
+        chunks = _split_uzbek_tts_chunks(text, max_chars=240)
+        if not chunks:
+            return b""
+
+        safe_speed = max(0.75, min(1.45, float(speed or 1.0)))
+        safe_steps = max(14, min(32, int(num_step or 24)))
+
+        prompts = [self.mirvik_prompt for _ in chunks]
+        langs = ["uz" for _ in chunks]
+        audios = self.model.generate(
+            text=chunks if len(chunks) > 1 else chunks[0],
+            language=langs if len(chunks) > 1 else "uz",
+            voice_clone_prompt=prompts if len(chunks) > 1 else self.mirvik_prompt,
+            speed=safe_speed,
+            num_step=safe_steps,
+            guidance_scale=2.0,
+            denoise=True,
+            postprocess_output=True,
+        )
+
+        wav_parts: List[Any] = []
+        pause = np.zeros(int(self.sample_rate * 0.14), dtype=np.float32)
+        for idx, item in enumerate(audios):
+            arr = item.detach().cpu().float().numpy() if hasattr(item, "detach") else item
+            arr = np.asarray(arr, dtype=np.float32).squeeze()
+            if arr.ndim == 0 or arr.size == 0:
+                continue
+            wav_parts.append(arr)
+            if idx < len(audios) - 1:
+                wav_parts.append(pause)
+
+        if not wav_parts:
+            return b""
+
+        full_wav = np.concatenate(wav_parts) if len(wav_parts) > 1 else wav_parts[0]
+        peak = float(np.max(np.abs(full_wav))) if full_wav.size > 0 else 0.0
+        if peak > 0.98:
+            full_wav = full_wav * (0.96 / peak)
+
+        buf = io.BytesIO()
+        sf.write(buf, full_wav, self.sample_rate, format="WAV", subtype="PCM_16")
+        return buf.getvalue()
+
+
 @app.function(
     image=image,
     secrets=[modal.Secret.from_name("mirvo-secrets")],
@@ -138,10 +278,21 @@ async def _fetch_youtube_public_previews(
 @modal.asgi_app()
 def fastapi_app():
     import httpx
-    from fastapi import FastAPI, Header, HTTPException
+    from fastapi import FastAPI, Header, HTTPException, Response as FastAPIResponse
     from pydantic import BaseModel, Field
 
     web = FastAPI(title="Mirvo AI Modal Backend")
+    tts_ram_cache: "OrderedDict[str, bytes]" = OrderedDict()
+
+    class TtsPayload(BaseModel):
+        text: Optional[str] = ""
+        texts: Optional[List[str]] = None
+        voice: Optional[str] = "mirvik"
+        gender: Optional[str] = "male"
+        pitch: Optional[float] = 1.0
+        speed: Optional[float] = 1.0
+        rate: Optional[float] = None
+        num_step: Optional[int] = 24
 
     class ExplainVideoPayload(BaseModel):
         frames: List[str] = Field(default_factory=list)
@@ -179,7 +330,55 @@ def fastapi_app():
 
     @web.get("/health")
     async def health():
-        return {"ok": True, "service": "mirvo-ai-backend"}
+        return {
+            "ok": True,
+            "service": "mirvo-ai-backend",
+            "mirvik_tts": "k2-fsa/OmniVoice",
+            "voice_ref": "mirvik_ref.wav",
+        }
+
+    @web.post("/tts")
+    @web.post("/api/speech/tts")
+    @web.post("/mirvik/tts")
+    async def mirvik_omnivoice_tts(
+        payload: TtsPayload,
+        accept: Optional[str] = Header(default="application/json"),
+    ):
+        raw_text = (payload.text or "").strip()
+        if not raw_text and payload.texts:
+            raw_text = " ".join(t.strip() for t in payload.texts if isinstance(t, str) and t.strip())
+        if not raw_text:
+            raise HTTPException(status_code=400, detail="Text is required for TTS")
+
+        raw_text = raw_text[:1200]
+        eff_speed = float(payload.rate if payload.rate is not None else (payload.speed or 1.0))
+        eff_speed = round(max(0.75, min(1.45, eff_speed)), 2)
+        eff_steps = max(14, min(32, int(payload.num_step or 24)))
+
+        cache_key = f"{eff_speed}:{eff_steps}:{raw_text}"
+        wav_bytes = tts_ram_cache.get(cache_key)
+        if wav_bytes is not None:
+            tts_ram_cache.move_to_end(cache_key)
+        else:
+            synth = MirvikOmniVoice()
+            wav_bytes = await synth.synthesize.remote.aio(
+                raw_text, speed=eff_speed, num_step=eff_steps
+            )
+            if not wav_bytes:
+                raise HTTPException(status_code=502, detail="OmniVoice returned empty audio")
+            tts_ram_cache[cache_key] = wav_bytes
+            if len(tts_ram_cache) > 96:
+                tts_ram_cache.popitem(last=False)
+
+        if accept and "audio/wav" in accept.lower() and "application/json" not in accept.lower():
+            return FastAPIResponse(content=wav_bytes, media_type="audio/wav")
+
+        return {
+            "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
+            "mimeType": "audio/wav",
+            "voice": "mirvik-omnivoice",
+            "sampleRate": 24000,
+        }
 
     @web.post("/explain-video")
     async def explain_video(

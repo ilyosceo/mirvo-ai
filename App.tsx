@@ -1918,6 +1918,11 @@ export default function App() {
               void openOrGenerateHtmlLesson(lastHtmlQueryRef.current, true);
             }
           }}
+          onMirvikTokenUsage={(usage) => {
+            setSessionTokenStats((prev) =>
+              recordSessionTokenStats(prev, usage, activeHtmlLesson?.topicTitle)
+            );
+          }}
         />
       ) : viewMode === 'uz3d' ? (
         <Uz3DLessonPlayer

@@ -21,8 +21,12 @@ import {
   formatCostUzsApprox,
   formatTokenCount,
   getQwenModelRates,
+  mergeTokenUsage,
+  ZERO_TOKEN_USAGE,
 } from '../lib/tokenUsage';
+import type { MirvikBoardAction } from '../lib/mirvikTutorEngine';
 import { voiceEngine } from '../lib/voiceEngine';
+import { MirvikBuddyDock } from './MirvikBuddyDock';
 
 export interface HtmlLessonState {
   topicTitle: string;
@@ -61,6 +65,7 @@ interface HtmlLessonViewerProps {
   onCancelStream: () => void;
   onRetry: () => void;
   onRegenerate: () => void;
+  onMirvikTokenUsage?: (usage: TokenUsageInfo, modelUsed: string) => void;
 }
 
 const SPEEDS = [1.0, 1.2, 0.85] as const;
@@ -121,6 +126,7 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
   onCancelStream,
   onRetry,
   onRegenerate,
+  onMirvikTokenUsage,
 }) => {
   const [elapsedMs, setElapsedMs] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -133,6 +139,12 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
   const [speedIdx, setSpeedIdx] = useState(0);
   const [exploded, setExploded] = useState(false);
   const [clickedPartSubtitle, setClickedPartSubtitle] = useState<string | null>(null);
+  const [lastClickedPart, setLastClickedPart] = useState<{
+    id: string;
+    nameUz: string;
+    nonce: number;
+  } | null>(null);
+  const [mirvikTurnUsage, setMirvikTurnUsage] = useState<TokenUsageInfo>(ZERO_TOKEN_USAGE);
   const [showReceipt, setShowReceipt] = useState(false);
 
   const playingRef = useRef(false);
@@ -225,6 +237,10 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
         return;
       }
 
+      if (!mutedRef.current && steps[idx + 1]?.textUz) {
+        voiceEngine.prefetch(steps[idx + 1].textUz, rate);
+      }
+
       void voiceEngine.speak(
         step.textUz,
         {
@@ -259,18 +275,23 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
     [playStepNarration, steps.length, stopSceneAudio, syncSceneStep]
   );
 
-  // Reset playback state whenever a new lesson opens
+  // Reset playback state whenever a new lesson opens & prefetch Step 1 in Mirvik's voice
   useEffect(() => {
     stopSceneAudio();
     setPlaying(false);
     setStepIdx(0);
     setExploded(false);
     setClickedPartSubtitle(null);
+    setLastClickedPart(null);
+    setMirvikTurnUsage(ZERO_TOKEN_USAGE);
     iframeReadyRef.current = false;
+    if (lesson?.steps?.[0]?.textUz) {
+      voiceEngine.prefetch(lesson.steps[0].textUz, SPEEDS[0]);
+    }
     return () => {
       stopSceneAudio();
     };
-  }, [lesson?.topicTitle, lesson?.publicPath, lesson?.htmlContent, stopSceneAudio]);
+  }, [lesson?.topicTitle, lesson?.publicPath, lesson?.htmlContent, lesson?.steps, stopSceneAudio]);
 
   // Listen to PART_CLICK events sent from inside the MirvoScene iframe
   useEffect(() => {
@@ -280,6 +301,7 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
       if (!data || typeof data !== 'object' || data.type !== 'PART_CLICK') return;
       const clickedId = String(data.partId || '');
       const nameUz = String(data.nameUz || clickedId);
+      setLastClickedPart({ id: clickedId, nameUz, nonce: Date.now() });
       const foundIdx = steps.findIndex((s) => s.focusPart === clickedId);
       if (foundIdx >= 0) {
         goToSceneStep(foundIdx, playingRef.current);
@@ -358,8 +380,61 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
     postToScene({ type: 'EXPLODE', amount: next ? 1 : 0 });
   };
 
+  const handleMirvikBoardActions = useCallback(
+    (actions: MirvikBoardAction[]) => {
+      if (!isMirvoScene) return;
+      postToScene({ type: 'SET_AUTO_TOUR', enabled: false });
+      for (const act of actions) {
+        if (act.type === 'STEP' && typeof act.stepIdx === 'number') {
+          const clamped = Math.max(0, Math.min(steps.length - 1, act.stepIdx));
+          setStepIdx(clamped);
+          syncSceneStep(clamped);
+        } else if (act.type === 'FOCUS') {
+          postToScene({ type: 'FOCUS', target: act.target || 'full' });
+        } else if (act.type === 'HIGHLIGHT') {
+          postToScene({ type: 'HIGHLIGHT', partId: act.partId ?? null });
+        } else if (act.type === 'EXPLODE') {
+          const exp = Number(act.amount) > 0.3;
+          setExploded(exp);
+          postToScene({ type: 'EXPLODE', amount: exp ? 1 : 0 });
+        } else if (act.type === 'RESET') {
+          setExploded(false);
+          postToScene({ type: 'RESET' });
+        }
+      }
+    },
+    [isMirvoScene, postToScene, steps.length, syncSceneStep]
+  );
+
+  const handleMirvikSpeak = useCallback(
+    (speechUz: string, subtitleUz: string, onDone?: () => void) => {
+      setPlaying(false);
+      playingRef.current = false;
+      stopSceneAudio();
+      setClickedPartSubtitle(subtitleUz);
+      if (mutedRef.current) {
+        onDone?.();
+        return;
+      }
+      void voiceEngine.speak(
+        speechUz,
+        {
+          onEnd: () => {
+            onDone?.();
+          },
+        },
+        true,
+        SPEEDS[speedIdxRef.current]
+      );
+    },
+    [stopSceneAudio]
+  );
+
   const title = lesson?.topicTitle || progress.topicTitle || 'Interaktiv HTML Model';
-  const usage = lesson?.tokenUsage;
+  const usage =
+    mirvikTurnUsage.total_tokens > 0
+      ? mergeTokenUsage(lesson?.tokenUsage || ZERO_TOKEN_USAGE, mirvikTurnUsage)
+      : lesson?.tokenUsage;
   const activePhase = detectBuildPhase(
     progress.codeTail,
     progress.totalLines,
@@ -827,6 +902,31 @@ export const HtmlLessonViewer: React.FC<HtmlLessonViewerProps> = ({
               </button>
             </div>
           </footer>
+        )}
+
+        {/* Interactive Mirvik AI Buddy (OmniVoice + Qwen 3.8 Omni Flash STT & Board Sync) */}
+        {!progress.active && !progress.error && lesson && (
+          <MirvikBuddyDock
+            topicTitle={title}
+            currentStepIdx={stepIdx}
+            steps={steps}
+            parts={lesson.parts || []}
+            isLessonSpeaking={playing && !muted}
+            muted={muted}
+            playbackRate={SPEEDS[speedIdx]}
+            lastClickedPart={lastClickedPart}
+            onSpeakMirvik={handleMirvikSpeak}
+            onStopLessonAudio={() => {
+              setPlaying(false);
+              playingRef.current = false;
+              stopSceneAudio();
+            }}
+            onBoardActions={handleMirvikBoardActions}
+            onTokenUsage={(u, modelName) => {
+              setMirvikTurnUsage((prev) => mergeTokenUsage(prev, u));
+              onMirvikTokenUsage?.(u, modelName);
+            }}
+          />
         )}
       </main>
     </div>

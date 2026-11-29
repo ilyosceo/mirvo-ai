@@ -5,9 +5,17 @@ export const maxDuration = 60;
 const app = express();
 app.use(express.json({ limit: '6mb' }));
 
+export const DEFAULT_MIRVO_MODAL_URL =
+  'https://ilyosbekorolov135--mirvo-ai-backend-fastapi-app.us-east.modal.run';
+
 app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, res: Response) => {
   if (req.method === 'GET') {
-    res.json({ ok: true, route: '/api/speech/tts', service: 'Mirvo TTS Proxy' });
+    res.json({
+      ok: true,
+      route: '/api/speech/tts',
+      service: 'Mirvo Mirvik OmniVoice TTS Proxy',
+      modalTarget: DEFAULT_MIRVO_MODAL_URL,
+    });
     return;
   }
 
@@ -17,25 +25,23 @@ app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, re
   }
 
   const rawModalUrl = process.env.MODAL_BACKEND_URL?.trim();
-  const modalUrl = (rawModalUrl || 'https://PASTE_YOUR_MODAL_URL_HERE.modal.run').replace(/\/+$/, '');
+  const useDefaultModal =
+    !rawModalUrl || rawModalUrl.includes('PASTE_YOUR_MODAL_URL_HERE');
+  const modalUrl = (useDefaultModal ? DEFAULT_MIRVO_MODAL_URL : rawModalUrl!).replace(
+    /\/+$/,
+    ''
+  );
   const internalSecret = process.env.MIRVO_INTERNAL_SECRET?.trim() || '';
 
-  const { text, texts, voice, gender, pitch } = req.body || {};
+  const { text, texts, voice, gender, pitch, speed, rate } = req.body || {};
   const effectiveText = text || (Array.isArray(texts) ? texts.join(' ') : '') || '';
-
-  // If Modal URL is still the placeholder or unset, return clean fallback JSON so Web Speech API activates
-  if (!rawModalUrl || modalUrl.includes('PASTE_YOUR_MODAL_URL_HERE')) {
-    res.json({
-      fallback: true,
-      missingKey: true,
-      audioBase64: null,
-      message: 'MODAL_BACKEND_URL is not configured yet in Vercel Environment Variables',
-    });
+  if (!effectiveText.trim()) {
+    res.json({ fallback: true, audioBase64: null });
     return;
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28_000);
+  const timer = setTimeout(() => controller.abort(), 56_000);
 
   try {
     const headers: Record<string, string> = {
@@ -49,10 +55,11 @@ app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, re
 
     const payload = {
       text: effectiveText,
-      texts: texts || (effectiveText ? [effectiveText] : []),
-      voice: voice || (gender === 'male' ? 'uz-male' : 'uz-female'),
-      gender: gender || 'female',
+      texts: texts || [effectiveText],
+      voice: voice || 'mirvik',
+      gender: gender || 'male',
       pitch: pitch ?? 1.0,
+      speed: speed ?? rate ?? 1.0,
     };
 
     // Try target endpoints on Modal backend

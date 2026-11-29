@@ -456,6 +456,24 @@ class FreeVoiceEngine {
     return `${settings.gender}:${getPitchBucket(settings.pitch)}:${text}`;
   }
 
+  /**
+   * Preloads Mirvik's cloned OmniVoice audio clip into RAM cache in the background
+   * so upcoming lesson steps play with zero waiting.
+   */
+  prefetch(rawText: string, rateOrSettings: number | Partial<VoiceSettings> = DEFAULT_VOICE_SETTINGS): void {
+    const text = sanitizeSpeechText(rawText);
+    if (!text) return;
+    const settings: VoiceSettings =
+      typeof rateOrSettings === 'number'
+        ? { ...DEFAULT_VOICE_SETTINGS, rate: clampVoiceRate(rateOrSettings) }
+        : {
+            rate: clampVoiceRate(rateOrSettings.rate ?? DEFAULT_VOICE_SETTINGS.rate),
+            pitch: clampVoicePitch(rateOrSettings.pitch ?? DEFAULT_VOICE_SETTINGS.pitch),
+            gender: rateOrSettings.gender ?? DEFAULT_VOICE_SETTINGS.gender,
+          };
+    void this.fetchServerTtsUrl(text, settings);
+  }
+
   private fetchServerTtsUrl(text: string, settings: VoiceSettings): Promise<string | null> {
     if (!text) return Promise.resolve(null);
     if (Date.now() < this.serverTtsUnavailableUntil) {
