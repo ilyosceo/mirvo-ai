@@ -108,6 +108,7 @@ import { Uz3DLessonPlayer } from './components/Uz3DLessonPlayer';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { buildOfflineObjectLesson } from './lib/pwa';
+import { MirvikMvpStudio } from './components/mirvik/MirvikMvpStudio';
 import {
   NonJsonResponseError,
   safeParseJson,
@@ -205,7 +206,9 @@ export default function App() {
 
   const [initialSession] = useState(() => loadActiveSessionSnapshot());
 
-  const [viewMode, setViewMode] = useState<'home' | 'lesson' | 'uz3d' | 'html-lesson'>('home');
+  const [viewMode, setViewMode] = useState<'mirvik-mvp' | 'home' | 'lesson' | 'uz3d' | 'html-lesson'>(
+    'mirvik-mvp'
+  );
   const [activeHtmlLesson, setActiveHtmlLesson] = useState<HtmlLessonState | null>(null);
   const [htmlStreamProgress, setHtmlStreamProgress] = useState<HtmlStreamProgress>({
     active: false,
@@ -342,7 +345,7 @@ export default function App() {
 
   useEffect(() => {
     saveActiveSessionSnapshot({
-      viewMode: viewMode === 'html-lesson' ? 'home' : viewMode,
+      viewMode: viewMode === 'html-lesson' || viewMode === 'mirvik-mvp' ? 'home' : viewMode,
       lesson,
       activeStepIndex,
       uz3dLesson,
@@ -1845,7 +1848,9 @@ export default function App() {
         className="hidden"
       />
 
-      {viewMode === 'home' ? (
+      {viewMode === 'mirvik-mvp' ? (
+        <MirvikMvpStudio />
+      ) : viewMode === 'home' ? (
         <FigmaLandingOverview
           userEmail={user?.email ?? null}
           userName={user?.displayName ?? null}

@@ -6,6 +6,7 @@ import { generateQwenOmni3DLesson } from './lib/qwenOmni3DDirector.js';
 import { streamQwenHtmlLesson } from './lib/qwenHtmlGenerator.js';
 import { adaptMirvoSceneWithQwen } from './lib/qwenSceneAdapter.js';
 import { runMirvikTurn, type MirvikTurnRequest } from './lib/mirvikTutorEngine.js';
+import mirvikMafsApp from './api/tutor/mirvik-mafs.js';
 import ttsProxyApp from './api/speech/tts.js';
 import {
   applyRateLimitHeaders,
@@ -266,6 +267,7 @@ async function startServer() {
     }
   });
 
+  app.use('/api/tutor/mirvik-mafs', mirvikMafsApp);
   app.use('/api/speech/tts', ttsProxyApp);
   app.use('/api/tts', ttsProxyApp);
 

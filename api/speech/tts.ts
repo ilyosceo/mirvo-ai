@@ -1,4 +1,5 @@
 import express, { type Request, type Response } from 'express';
+import { normalizeUzbekForOmniVoice } from '../../lib/uzTtsNormalizer.js';
 
 export const maxDuration = 60;
 
@@ -33,8 +34,9 @@ app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, re
   );
   const internalSecret = process.env.MIRVO_INTERNAL_SECRET?.trim() || '';
 
-  const { text, texts, voice, gender, pitch, speed, rate } = req.body || {};
-  const effectiveText = text || (Array.isArray(texts) ? texts.join(' ') : '') || '';
+  const { text, texts, voice, gender, pitch, speed, rate, mood, ttsMood } = req.body || {};
+  const rawEffectiveText = text || (Array.isArray(texts) ? texts.join(' ') : '') || '';
+  const effectiveText = normalizeUzbekForOmniVoice(String(rawEffectiveText));
   if (!effectiveText.trim()) {
     res.json({ fallback: true, audioBase64: null });
     return;
@@ -55,8 +57,9 @@ app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, re
 
     const payload = {
       text: effectiveText,
-      texts: texts || [effectiveText],
+      texts: [effectiveText],
       voice: voice || 'mirvik',
+      mood: ttsMood || mood || 'friendly',
       gender: gender || 'male',
       pitch: pitch ?? 1.0,
       speed: speed ?? rate ?? 1.0,

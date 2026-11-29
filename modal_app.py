@@ -23,6 +23,35 @@ MIRVIK_REF_TEXT = (
     "to‘g‘ri fikrlab, xulosa chiqarishdan qo‘rqma!"
 )
 
+EMOTION_SPECS: Dict[str, Dict[str, Any]] = {
+    "friendly": {
+        "wav": "/refs/ref_friendly.wav",
+        "txt": "/refs/ref_friendly.txt",
+        "default_text": "Salom do‘stim! Kel, javobning ma’nosini birga topamiz: to‘g‘ri fikrlab, xulosa chiqarishdan qo‘rqma!",
+        "speed_mul": 1.0,
+    },
+    "angry": {
+        "wav": "/refs/ref_angry.wav",
+        "txt": "/refs/ref_angry.txt",
+        "default_text": "Hoy shoshma! Kalla qani, dangasaxon?! Qayta qara-chi, oddiy xatoni nega ko‘rmayapsan?!",
+        "speed_mul": 1.07,
+    },
+    "celebrate": {
+        "wav": "/refs/ref_celebrate.wav",
+        "txt": "/refs/ref_celebrate.txt",
+        "default_text": "Yashavor, zo‘r chiqdi! Ana, to‘g‘ri javobni o‘zing topding-ku, qoyil qoldim senga!",
+        "speed_mul": 1.04,
+    },
+    "calm": {
+        "wav": "/refs/ref_calm.wav",
+        "txt": "/refs/ref_calm.txt",
+        "default_text": "Shoshma, xavotir olma... Sekin o‘ylab ko‘ramiz, hamma narsa hozir o‘z joyiga tushadi.",
+        "speed_mul": 0.94,
+    },
+}
+
+refs_volume = modal.Volume.from_name("mirvik-voice-refs", create_if_missing=True)
+
 omnivoice_image = (
     modal.Image.debian_slim(python_version="3.11")
     .apt_install("ffmpeg", "libsndfile1", "sox")
@@ -187,16 +216,28 @@ def _split_uzbek_tts_chunks(raw_text: str, max_chars: int = 240) -> List[str]:
 @app.cls(
     image=omnivoice_image,
     gpu=["L4", "A10G", "T4"],
-    scaledown_window=240,
-    timeout=120,
+    volumes={"/refs": refs_volume},
+    scaledown_window=45,
+    timeout=180,
 )
+@modal.concurrent(max_inputs=8)
 class MirvikOmniVoice:
     @modal.enter()
     def load_model(self):
         print("[MirvikOmniVoice] Container started, importing torch & omnivoice...", flush=True)
+        import shutil
         import time
         import torch
         from omnivoice import OmniVoice, OmniVoiceConfig
+
+        # Ensure primary voicelab-speech.wav is persisted in Modal Volume /refs/
+        vol_base_wav = "/refs/voicelab-speech.wav"
+        try:
+            if not os.path.isfile(vol_base_wav) and os.path.isfile(MIRVIK_REF_WAV_REMOTE):
+                shutil.copyfile(MIRVIK_REF_WAV_REMOTE, vol_base_wav)
+                refs_volume.commit()
+        except Exception:
+            pass
 
         t0 = time.time()
         print(f"[MirvikOmniVoice] GPU: {torch.cuda.get_device_name(0)} | loading from_pretrained (SDPA)...", flush=True)
@@ -213,18 +254,49 @@ class MirvikOmniVoice:
         )
         if hasattr(self.model, "llm") and hasattr(self.model.llm, "set_attn_implementation"):
             self.model.llm.set_attn_implementation("sdpa")
-        print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | creating voice prompt...", flush=True)
+        print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | building EMOTION_BANK...", flush=True)
+
         t1 = time.time()
-        self.mirvik_prompt = self.model.create_voice_clone_prompt(
-            ref_audio=MIRVIK_REF_WAV_REMOTE,
+        base_wav = vol_base_wav if os.path.isfile(vol_base_wav) else MIRVIK_REF_WAV_REMOTE
+        base_prompt = self.model.create_voice_clone_prompt(
+            ref_audio=base_wav,
             ref_text=MIRVIK_REF_TEXT,
             preprocess_prompt=True,
         )
+        self.mirvik_prompt = base_prompt
+        self.emotion_bank: Dict[str, Any] = {}
+        for mood_key, spec in EMOTION_SPECS.items():
+            wav_path = spec["wav"]
+            txt_path = spec["txt"]
+            if os.path.isfile(wav_path):
+                ref_txt = spec["default_text"]
+                if os.path.isfile(txt_path):
+                    try:
+                        with open(txt_path, "r", encoding="utf-8") as fh:
+                            loaded_txt = fh.read().strip()
+                            if loaded_txt:
+                                ref_txt = loaded_txt
+                    except Exception:
+                        pass
+                self.emotion_bank[mood_key] = self.model.create_voice_clone_prompt(
+                    ref_audio=wav_path,
+                    ref_text=ref_txt,
+                    preprocess_prompt=True,
+                )
+            else:
+                self.emotion_bank[mood_key] = base_prompt
+
         self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
-        print(f"[MirvikOmniVoice] Voice prompt ready in {time.time() - t1:.2f}s (sr={self.sample_rate})", flush=True)
+        print(f"[MirvikOmniVoice] EMOTION_BANK ready in {time.time() - t1:.2f}s (sr={self.sample_rate})", flush=True)
 
     @modal.method()
-    def synthesize(self, text: str, speed: float = 1.0, num_step: int = 24) -> bytes:
+    def synthesize(
+        self,
+        text: str,
+        speed: float = 1.0,
+        num_step: int = 18,
+        mood: str = "friendly",
+    ) -> bytes:
         import numpy as np
         import soundfile as sf
 
@@ -232,15 +304,20 @@ class MirvikOmniVoice:
         if not chunks:
             return b""
 
-        safe_speed = max(0.75, min(1.45, float(speed or 1.0)))
-        safe_steps = max(14, min(32, int(num_step or 24)))
+        mood_key = mood if mood in EMOTION_SPECS else "friendly"
+        prompt_obj = self.emotion_bank.get(mood_key, self.mirvik_prompt)
+        has_dedicated_ref = os.path.isfile(EMOTION_SPECS[mood_key]["wav"])
+        speed_mul = 1.0 if has_dedicated_ref else float(EMOTION_SPECS[mood_key]["speed_mul"])
 
-        prompts = [self.mirvik_prompt for _ in chunks]
+        safe_speed = max(0.75, min(1.45, float(speed or 1.0) * speed_mul))
+        safe_steps = max(14, min(32, int(num_step or 18)))
+
+        prompts = [prompt_obj for _ in chunks]
         langs = ["uz" for _ in chunks]
         audios = self.model.generate(
             text=chunks if len(chunks) > 1 else chunks[0],
             language=langs if len(chunks) > 1 else "uz",
-            voice_clone_prompt=prompts if len(chunks) > 1 else self.mirvik_prompt,
+            voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
             speed=safe_speed,
             num_step=safe_steps,
             guidance_scale=2.0,
@@ -271,6 +348,61 @@ class MirvikOmniVoice:
         sf.write(buf, full_wav, self.sample_rate, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
+    @modal.method()
+    def synthesize_batch(
+        self,
+        items: List[Dict[str, Any]],
+        num_step: int = 32,
+    ) -> Dict[str, str]:
+        import numpy as np
+        import soundfile as sf
+
+        if not items:
+            return {}
+        texts = [str(it.get("text", "")).strip() for it in items]
+        ids = [str(it.get("id", f"clip_{i}")) for i, it in enumerate(items)]
+        moods = [
+            str(it.get("mood", "friendly")) if str(it.get("mood", "friendly")) in EMOTION_SPECS else "friendly"
+            for it in items
+        ]
+        prompts = [self.emotion_bank.get(m, self.mirvik_prompt) for m in moods]
+        speeds = [
+            max(
+                0.78,
+                min(
+                    1.38,
+                    float(it.get("speed", 1.0))
+                    * (1.0 if os.path.isfile(EMOTION_SPECS[m]["wav"]) else float(EMOTION_SPECS[m]["speed_mul"])),
+                ),
+            )
+            for it, m in zip(items, moods)
+        ]
+        langs = ["uz" for _ in items]
+        safe_steps = max(16, min(32, int(num_step or 32)))
+
+        audios = self.model.generate(
+            text=texts,
+            language=langs,
+            voice_clone_prompt=prompts,
+            speed=speeds,
+            num_step=safe_steps,
+            guidance_scale=2.0,
+            denoise=True,
+            postprocess_output=True,
+        )
+
+        out_map: Dict[str, str] = {}
+        for clip_id, item in zip(ids, audios):
+            arr = item.detach().cpu().float().numpy() if hasattr(item, "detach") else item
+            arr = np.asarray(arr, dtype=np.float32).squeeze()
+            peak = float(np.max(np.abs(arr))) if arr.size > 0 else 0.0
+            if peak > 0.98:
+                arr = arr * (0.96 / peak)
+            buf = io.BytesIO()
+            sf.write(buf, arr, self.sample_rate, format="WAV", subtype="PCM_16")
+            out_map[clip_id] = base64.b64encode(buf.getvalue()).decode("ascii")
+        return out_map
+
 
 @app.function(
     image=image,
@@ -290,11 +422,23 @@ def fastapi_app():
         text: Optional[str] = ""
         texts: Optional[List[str]] = None
         voice: Optional[str] = "mirvik"
+        mood: Optional[str] = "friendly"
+        ttsMood: Optional[str] = None
         gender: Optional[str] = "male"
         pitch: Optional[float] = 1.0
         speed: Optional[float] = 1.0
         rate: Optional[float] = None
         num_step: Optional[int] = 18
+
+    class BatchSpeakItem(BaseModel):
+        id: str
+        text: str
+        mood: Optional[str] = "friendly"
+        speed: Optional[float] = 1.0
+
+    class BatchSpeakPayload(BaseModel):
+        items: List[BatchSpeakItem]
+        num_step: Optional[int] = 32
 
     class ExplainVideoPayload(BaseModel):
         frames: List[str] = Field(default_factory=list)
@@ -339,13 +483,18 @@ def fastapi_app():
             "voice_ref": "mirvik_ref.wav",
         }
 
+    @web.post("/speak")
     @web.post("/tts")
     @web.post("/api/speech/tts")
     @web.post("/mirvik/tts")
     async def mirvik_omnivoice_tts(
         payload: TtsPayload,
+        response: FastAPIResponse,
         accept: Optional[str] = Header(default="application/json"),
     ):
+        import time as _time
+
+        t_start = _time.time()
         raw_text = (payload.text or "").strip()
         if not raw_text and payload.texts:
             raw_text = " ".join(t.strip() for t in payload.texts if isinstance(t, str) and t.strip())
@@ -353,18 +502,21 @@ def fastapi_app():
             raise HTTPException(status_code=400, detail="Text is required for TTS")
 
         raw_text = raw_text[:1200]
+        eff_mood = (payload.ttsMood or payload.mood or "friendly").strip().lower()
+        if eff_mood not in EMOTION_SPECS:
+            eff_mood = "friendly"
         eff_speed = float(payload.rate if payload.rate is not None else (payload.speed or 1.0))
         eff_speed = round(max(0.75, min(1.45, eff_speed)), 2)
-        eff_steps = max(14, min(32, int(payload.num_step or 24)))
+        eff_steps = max(14, min(32, int(payload.num_step or 18)))
 
-        cache_key = f"{eff_speed}:{eff_steps}:{raw_text}"
+        cache_key = f"{eff_mood}:{eff_speed}:{eff_steps}:{raw_text}"
         wav_bytes = tts_ram_cache.get(cache_key)
         if wav_bytes is not None:
             tts_ram_cache.move_to_end(cache_key)
         else:
             synth = MirvikOmniVoice()
             wav_bytes = await synth.synthesize.remote.aio(
-                raw_text, speed=eff_speed, num_step=eff_steps
+                raw_text, speed=eff_speed, num_step=eff_steps, mood=eff_mood
             )
             if not wav_bytes:
                 raise HTTPException(status_code=502, detail="OmniVoice returned empty audio")
@@ -372,13 +524,38 @@ def fastapi_app():
             if len(tts_ram_cache) > 96:
                 tts_ram_cache.popitem(last=False)
 
+        gen_sec = _time.time() - t_start
+        response.headers["X-Gen-Time"] = f"{gen_sec:.3f}s"
+
         if accept and "audio/wav" in accept.lower() and "application/json" not in accept.lower():
-            return FastAPIResponse(content=wav_bytes, media_type="audio/wav")
+            return FastAPIResponse(
+                content=wav_bytes,
+                media_type="audio/wav",
+                headers={"X-Gen-Time": f"{gen_sec:.3f}s"},
+            )
 
         return {
             "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
             "mimeType": "audio/wav",
             "voice": "mirvik-omnivoice",
+            "mood": eff_mood,
+            "genTimeSec": round(gen_sec, 3),
+            "sampleRate": 24000,
+        }
+
+    @web.post("/speak-batch")
+    async def mirvik_speak_batch(payload: BatchSpeakPayload):
+        import time as _time
+
+        t_start = _time.time()
+        raw_items = [it.model_dump() for it in payload.items[:24]]
+        synth = MirvikOmniVoice()
+        clips = await synth.synthesize_batch.remote.aio(
+            raw_items, num_step=int(payload.num_step or 32)
+        )
+        return {
+            "clips": clips,
+            "genTimeSec": round(_time.time() - t_start, 3),
             "sampleRate": 24000,
         }
 

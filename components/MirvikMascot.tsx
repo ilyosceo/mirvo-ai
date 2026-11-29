@@ -4,6 +4,8 @@ import type { MirvikMood, MirvikReaction } from '../lib/mirvikTutorEngine';
 export interface MirvikMascotProps {
   mood: MirvikMood;
   speaking?: boolean;
+  mouthIntensity?: number; // 0..1.25 real-time RMS from Web Audio AnalyserNode
+  lookAt?: [number, number]; // [-1..1, -1..1]
   pointTo?: 'none' | 'left' | 'right' | 'up';
   reaction?: MirvikReaction;
   size?: number;
@@ -35,6 +37,8 @@ export const MirvikMascot: React.FC<MirvikMascotProps & {
 }> = ({
   mood = 'idle',
   speaking = false,
+  mouthIntensity = 0,
+  lookAt = [0, 0],
   pointTo = 'none',
   reaction = null,
   size = 56,
@@ -150,14 +154,28 @@ export const MirvikMascot: React.FC<MirvikMascotProps & {
             />
           </>
         );
-      default:
+      default: {
+        const px = Math.max(-3, Math.min(3, (lookAt?.[0] || 0) * 3));
+        const py = Math.max(-2.5, Math.min(2.5, -(lookAt?.[1] || 0) * 2.5));
+        const hasRms = mouthIntensity > 0.025;
+        const dynamicH = Math.max(2.4, Math.min(9.5, 2.2 + mouthIntensity * 7.2));
+        const dynamicY = 59 - dynamicH / 2;
         return (
           <>
-            <ellipse cx="40" cy="48.5" rx="4.5" ry="5.6" fill={eyeColor} />
-            <ellipse cx="60" cy="48.5" rx="4.5" ry="5.6" fill={eyeColor} />
-            <circle cx="41.5" cy="46.5" r="1.5" fill="#FFFFFF" />
-            <circle cx="61.5" cy="46.5" r="1.5" fill="#FFFFFF" />
-            {speaking ? (
+            <ellipse cx={40 + px} cy={48.5 + py} rx="4.5" ry="5.6" fill={eyeColor} />
+            <ellipse cx={60 + px} cy={48.5 + py} rx="4.5" ry="5.6" fill={eyeColor} />
+            <circle cx={41.5 + px} cy={46.5 + py} r="1.5" fill="#FFFFFF" />
+            <circle cx={61.5 + px} cy={46.5 + py} r="1.5" fill="#FFFFFF" />
+            {hasRms ? (
+              <rect
+                x={50 - Math.min(9, 5.5 + mouthIntensity * 3)}
+                y={dynamicY}
+                width={Math.min(18, 11 + mouthIntensity * 6)}
+                height={dynamicH}
+                rx={dynamicH / 2}
+                fill={eyeColor}
+              />
+            ) : speaking ? (
               <g>
                 <rect x="43" y="56.5" width="14" height="5" rx="2.5" fill={eyeColor}>
                   <animate
@@ -185,6 +203,7 @@ export const MirvikMascot: React.FC<MirvikMascotProps & {
             )}
           </>
         );
+      }
     }
   };
 
