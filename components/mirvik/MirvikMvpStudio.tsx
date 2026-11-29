@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Coins,
   Flame,
   Hand,
@@ -9,27 +10,28 @@ import {
   Play,
   RotateCcw,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import {
-  HOSILA_ALT_SCENARIOS,
-  HOSILA_RADAR_STEPS,
-  INSTANT_JSON_MATH_PRESETS,
-} from '../../data/hosilaLessons';
+import { HOSILA_RADAR_STEPS } from '../../data/hosilaLessons';
 import {
   mirvikAudio,
   startMirvikVadRecorder,
   type VadRecordingHandle,
 } from '../../lib/mirvikAudioLipsync';
-import type { MirvikMafsTurnResponse } from '../../lib/mirvikMafsOrchestrator';
+import {
+  runMirvikMafsTurn,
+  type ChatTurnMessage,
+  type LiveBoardTelemetry,
+  type MirvikMafsTurnRequest,
+  type MirvikMafsTurnResponse,
+} from '../../lib/mirvikMafsOrchestrator';
 import type { MirvikMood, MirvikReaction } from '../../lib/mirvikTutorEngine';
 import {
   applyPatienceOutcome,
   createInitialSessionState,
-  type HosilaScenarioId,
   type MirvikSessionState,
 } from '../../lib/patienceEngine';
 import { safeParseJsonOrNull } from '../../lib/safeFetchJson';
@@ -48,14 +50,25 @@ import { MathBoard, type BoardInteractionEvent } from './MathBoard';
 
 export type TurnStage = 'IDLE_START' | 'SPEAKING' | 'LISTENING' | 'THINKING' | 'REACTING';
 
+function readViteLlmEnv(): { apiKey?: string; baseUrl?: string; model?: string } {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const apiKey = env?.VITE_LLM_API_KEY?.trim() || undefined;
+  const baseUrl = env?.VITE_LLM_BASE_URL?.trim() || undefined;
+  const model = env?.VITE_LLM_MODEL?.trim() || undefined;
+  return { apiKey, baseUrl, model };
+}
+
 function renderSpeechWithInlineMath(text: string): React.ReactNode {
   if (!text.includes('$')) return text;
   const parts = text.split(/(\$[^$]+\$)/g);
   return parts.map((part, i) => {
     if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
       return (
-        <span key={i} className="inline-block mx-0.5 align-middle text-[#93C5FD]">
-          <KaTeXBlock latex={part.slice(1, -1)} />
+        <span
+          key={i}
+          className="inline-block mx-0.5 align-middle text-[#38BDF8] font-semibold mirvik-inline-math"
+        >
+          <KaTeXBlock latex={part.slice(1, -1)} className="text-[#38BDF8]" />
         </span>
       );
     }
@@ -73,10 +86,13 @@ export const MirvikMvpStudio: React.FC = () => {
   const [speechDisplay, setSpeechDisplay] = useState<string>(
     HOSILA_RADAR_STEPS[0].speechDisplay
   );
-  const [quickReplies, setQuickReplies] = useState<string[]>(
-    HOSILA_RADAR_STEPS[0].quickReplies
-  );
+  const [quickReplies, setQuickReplies] = useState<string[]>([
+    'Integral nima, mashina misolida tushuntir',
+    'x kub minus 3x grafigini chizib ber',
+    'sin(x) grafigini ko‘rsat',
+  ]);
   const [studentTranscript, setStudentTranscript] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
 
   const [sessionState, setSessionState] = useState<MirvikSessionState>(() =>
     createInitialSessionState('friend')
@@ -90,13 +106,17 @@ export const MirvikMvpStudio: React.FC = () => {
   const [vadActive, setVadActive] = useState<boolean>(false);
   const [micRms, setMicRms] = useState<number>(0);
   const [textInput, setTextInput] = useState<string>('');
-  const [newTopicOpen, setNewTopicOpen] = useState<boolean>(false);
-  const [newTopicQuery, setNewTopicQuery] = useState<string>('');
-  const [history, setHistory] = useState<Array<{ role: 'student' | 'mirvik'; text: string }>>([]);
+  const [messagesHistory, setMessagesHistory] = useState<ChatTurnMessage[]>([]);
 
   const [tokenUsage, setTokenUsage] = useState<TokenUsageInfo>(ZERO_TOKEN_USAGE);
-  const [lastModel, setLastModel] = useState<string>('qwen3.8-omni-flash');
+  const [lastModel, setLastModel] = useState<string>('qwen4-max');
   const [showReceipt, setShowReceipt] = useState<boolean>(false);
+
+  const liveCoordsRef = useRef<{ x: number; a: number; b: number }>({
+    x: HOSILA_RADAR_STEPS[0].board.anchorX,
+    a: HOSILA_RADAR_STEPS[0].board.integralRange?.[0] ?? 0,
+    b: HOSILA_RADAR_STEPS[0].board.integralRange?.[1] ?? 3,
+  });
 
   const vadRef = useRef<VadRecordingHandle | null>(null);
   const lastActivityAtRef = useRef<number>(Date.now());
@@ -104,14 +124,12 @@ export const MirvikMvpStudio: React.FC = () => {
   const mutedRef = useRef<boolean>(muted);
   mutedRef.current = muted;
 
-  // Responsive breakpoint listener (desktop points "right", mobile points "up" toward top board!)
   useEffect(() => {
     const onResize = () => setIsDesktop(window.innerWidth >= 1024);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Wire WebAudio RMS Lip-Sync callback once
   useEffect(() => {
     mirvikAudio.setLipSyncListener((speaking, intensity) => {
       setIsSpeakingAudio(speaking);
@@ -129,23 +147,27 @@ export const MirvikMvpStudio: React.FC = () => {
     nudgedForIdleRef.current = false;
   }, []);
 
-  // 15-second idle nudge detector (active ONLY during LISTENING, never during SPEAKING/THINKING)
+  const handleBoundsChange = useCallback((x: number, a: number, b: number) => {
+    liveCoordsRef.current = { x, a, b };
+  }, []);
+
+  // 20-second idle nudge detector (active ONLY during LISTENING when there is no error)
   useEffect(() => {
-    if (turnStage !== 'LISTENING') return;
+    if (turnStage !== 'LISTENING' || apiError) return;
     const id = window.setInterval(() => {
       const idleSec = (Date.now() - lastActivityAtRef.current) / 1000;
-      if (idleSec >= 15 && !nudgedForIdleRef.current && !vadActive) {
+      if (idleSec >= 20 && !nudgedForIdleRef.current && !vadActive) {
         nudgedForIdleRef.current = true;
         const tr = applyPatienceOutcome(sessionState, 'idle_timeout');
         setSessionState(tr.state);
         setMirvikMood(tr.mirvikMood);
         setMirvikReaction(tr.reaction);
-        setSpeechDisplay('Uxlab qoldingmi, polvon? Barmog‘ingni qimirlat — nuqtani surib ko‘r!');
+        setSpeechDisplay('Uxlab qoldingmi, polvon? Barmog‘ingni qimirlat — nuqtani surib ko‘r yoki savolingni yoz!');
         void mirvikAudio.playInstantReaction('nudge', mutedRef.current);
       }
-    }, 1500);
+    }, 2000);
     return () => window.clearInterval(id);
-  }, [sessionState, turnStage, vadActive]);
+  }, [apiError, sessionState, turnStage, vadActive]);
 
   const playHosilaStep = useCallback(
     (idx: number) => {
@@ -153,6 +175,7 @@ export const MirvikMvpStudio: React.FC = () => {
       const step = HOSILA_RADAR_STEPS[clamped];
       vadRef.current?.cancel();
       setVadActive(false);
+      setApiError(null);
       markUserActivity();
 
       setStepIdx(clamped);
@@ -180,39 +203,8 @@ export const MirvikMvpStudio: React.FC = () => {
     [markUserActivity]
   );
 
-  const activateAltScenario = useCallback(
-    (scen: Exclude<HosilaScenarioId, 'radar'>, nextPatienceState: MirvikSessionState) => {
-      const spec = HOSILA_ALT_SCENARIOS[scen];
-      vadRef.current?.cancel();
-      setVadActive(false);
-      markUserActivity();
-
-      setSessionState(nextPatienceState);
-      setBoardSpec(spec.board);
-      setSpeechDisplay(spec.speechDisplay);
-      setQuickReplies(spec.quickReplies);
-      setMirvikMood('thinking');
-      setMirvikReaction(null);
-      setTurnStage('SPEAKING');
-
-      void mirvikAudio.speakMirvikTurn({
-        speechTts: spec.speechTts,
-        ttsMood: 'calm',
-        cachedAudioUrl: spec.cachedAudioUrl,
-        muted: mutedRef.current,
-        onDone: () => {
-          setTurnStage('LISTENING');
-          setMirvikMood('explaining');
-          markUserActivity();
-        },
-      });
-    },
-    [markUserActivity]
-  );
-
   const sendOrchestratorTurn = useCallback(
     async (opts: {
-      mode?: 'turn' | 'new_topic';
       studentText?: string;
       audioBase64?: string;
       boardEvent?: BoardInteractionEvent | null;
@@ -222,20 +214,14 @@ export const MirvikMvpStudio: React.FC = () => {
       setVadActive(false);
       mirvikAudio.stop();
       markUserActivity();
+      setApiError(null);
 
-      // Fast deterministic local handling if "Tushunmadim" or 3rd-fail hits a pre-cached Hosila alt scenario!
-      if (opts.confused || (opts.boardEvent && !opts.boardEvent.isCorrect && sessionState.consecutiveFails + 1 >= 3)) {
-        const tr = applyPatienceOutcome(
-          sessionState,
-          opts.confused ? 'confused' : 'wrong'
-        );
-        if (tr.state.currentScenario !== 'radar') {
-          activateAltScenario(tr.state.currentScenario, tr.state);
-          return;
-        }
+      if (opts.studentText) {
+        setStudentTranscript(opts.studentText);
+      } else if (opts.confused) {
+        setStudentTranscript('Tushunmadim, boshqa hayotiy misolda tushuntir');
       }
 
-      // Play 50ms instant latency-masking reaction right as THINKING starts!
       setTurnStage('THINKING');
       setMirvikMood('thinking');
       setMirvikReaction(null);
@@ -253,56 +239,99 @@ export const MirvikMvpStudio: React.FC = () => {
         void mirvikAudio.playInstantReaction('think', mutedRef.current);
       }
 
+      const viteLlm = readViteLlmEnv();
+      const liveTelemetry: LiveBoardTelemetry = {
+        title: boardSpec.titleUz,
+        fn: boardSpec.fn,
+        mode:
+          boardSpec.mode ||
+          (boardSpec.showArea ? 'integral' : boardSpec.showTangent ? 'derivative' : 'function'),
+        x: liveCoordsRef.current.x,
+        a: liveCoordsRef.current.a,
+        b: liveCoordsRef.current.b,
+        show_tangent: Boolean(boardSpec.showTangent),
+        show_area: Boolean(boardSpec.showArea),
+        slope: opts.boardEvent?.currentSlope,
+        area: opts.boardEvent?.currentArea,
+      };
+
+      const reqPayload: MirvikMafsTurnRequest = {
+        apiKey: viteLlm.apiKey,
+        baseUrl: viteLlm.baseUrl,
+        model: viteLlm.model,
+        studentText: opts.studentText,
+        audioBase64: opts.audioBase64,
+        boardEvent: opts.boardEvent || null,
+        confused: opts.confused || false,
+        sessionState,
+        currentBoard: boardSpec,
+        liveTelemetry,
+        messagesHistory,
+      };
+
       try {
+        let data: (MirvikMafsTurnResponse & { error?: string }) | null = null;
+
+        // 1) Call server /api/tutor/mirvik-mafs (works in `npm run dev` & Vercel)
         const res = await fetch('/api/tutor/mirvik-mafs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: opts.mode || 'turn',
-            studentText: opts.studentText,
-            audioBase64: opts.audioBase64,
-            boardEvent: opts.boardEvent || null,
-            confused: opts.confused || false,
-            sessionState,
-            currentBoard: boardSpec,
-            history,
-          }),
+          body: JSON.stringify(reqPayload),
         });
 
-        const data = await safeParseJsonOrNull<MirvikMafsTurnResponse & { error?: string }>(res);
-        if (!res.ok || !data || data.error) {
-          throw new Error(data?.error || `HTTP ${res.status}`);
+        if (res.status === 404) {
+          // Pure `npx vite` without Express backend -> run real LLM orchestrator directly in client!
+          data = await runMirvikMafsTurn(reqPayload);
+        } else {
+          data = await safeParseJsonOrNull<MirvikMafsTurnResponse & { error?: string }>(res);
+          if (!res.ok || !data || data.error) {
+            throw new Error(
+              data?.error ||
+                `LLM API javob qaytarmadi (HTTP ${res.status}). .env dagi VITE_LLM_API_KEY va VITE_LLM_BASE_URL ni tekshiring.`
+            );
+          }
         }
 
         if (data.tokenUsage) {
-          setTokenUsage((prev) => mergeTokenUsage(prev, data.tokenUsage));
-          setLastModel(data.modelUsed || 'qwen3.8-omni-flash');
+          setTokenUsage((prev) => mergeTokenUsage(prev, data!.tokenUsage));
+        }
+        if (data.modelUsed) {
+          setLastModel(data.modelUsed);
         }
 
         setSessionState(data.state);
         if (data.studentTranscriptUz) {
           setStudentTranscript(data.studentTranscriptUz);
-        } else if (opts.studentText) {
-          setStudentTranscript(opts.studentText);
         }
 
-        setHistory((prev) => {
+        const userMsgText =
+          data.studentTranscriptUz ||
+          opts.studentText ||
+          (opts.confused
+            ? 'Tushunmadim! Boshqa hayotiy misolda tushuntir.'
+            : opts.boardEvent
+              ? `[Doskada tekshirish: x=${opts.boardEvent.currentX.toFixed(2)}]`
+              : '');
+
+        setMessagesHistory((prev) => {
           const next = [...prev];
-          const sTxt = data.studentTranscriptUz || opts.studentText;
-          if (sTxt) next.push({ role: 'student', text: sTxt });
-          next.push({ role: 'mirvik', text: data.speechDisplay });
-          return next.slice(-8);
+          if (userMsgText) {
+            next.push({ role: 'user', content: userMsgText });
+          }
+          next.push({ role: 'assistant', content: data!.display_text });
+          return next.slice(-10);
         });
 
         if (data.board) {
           setBoardSpec(data.board);
         }
-        setSpeechDisplay(data.speechDisplay);
+        setSpeechDisplay(data.display_text);
         setQuickReplies(data.quickReplies);
         setMirvikMood(data.mirvik.mood);
         setMirvikReaction(data.mirvik.reaction);
         setTurnStage('REACTING');
 
+        // Send normalized Uzbek `speech` + `mood` to Modal.com /speak and sync Mirvik mouth via WebAudio RMS!
         await mirvikAudio.speakMirvikTurn({
           speechTts: data.speechTts,
           ttsMood: data.ttsMood,
@@ -314,28 +343,30 @@ export const MirvikMvpStudio: React.FC = () => {
             markUserActivity();
           },
         });
-      } catch {
+      } catch (err: unknown) {
+        // ZERO FAKE FALLBACK: Never return preset text! Display explicit red API error banner!
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'LLM API bilan ulanishda xatolik yuz berdi. .env dagi VITE_LLM_API_KEY ni tekshiring.';
+        setApiError(msg);
         setTurnStage('LISTENING');
         setMirvikMood('oops');
-        setSpeechDisplay(
-          'Aloqa biroz sekinlashdi, lekin doska ishlayapti — nuqtani surib sinashda davom et!'
-        );
+        setMirvikReaction(null);
       }
     },
-    [activateAltScenario, boardSpec, history, markUserActivity, sessionState]
+    [boardSpec, markUserActivity, messagesHistory, sessionState]
   );
 
   const handleBoardAction = useCallback(
     (ev: BoardInteractionEvent) => {
       markUserActivity();
-      // Special instant transition on Step 1 ("drag_q_to_p" Aha! bridge -> jumps straight into cached Step 2!)
       if (ev.action === 'drag_aha' && ev.isCorrect && boardSpec.id === 'hosila-radar-1') {
         const tr = applyPatienceOutcome(sessionState, 'correct');
         setSessionState(tr.state);
         playHosilaStep(2);
         return;
       }
-
       void sendOrchestratorTurn({ boardEvent: ev });
     },
     [boardSpec.id, markUserActivity, playHosilaStep, sendOrchestratorTurn, sessionState]
@@ -350,7 +381,7 @@ export const MirvikMvpStudio: React.FC = () => {
   };
 
   const handleToggleVadMic = async () => {
-    // STRICT RULE: Never open microphone while SPEAKING!
+    // STRICT RULE: Never open microphone while Mirvik is speaking (first stop speech to prevent echo)
     if (turnStage === 'SPEAKING' || turnStage === 'REACTING') {
       handleInterruptToListen();
       return;
@@ -384,7 +415,7 @@ export const MirvikMvpStudio: React.FC = () => {
       setVadActive(true);
       setMirvikMood('curious');
     } catch {
-      setSpeechDisplay('Mikrofonga ruxsat berilmadi — pastdagi maydonga yozib yuborishing mumkin!');
+      setApiError('Mikrofonga ruxsat berilmadi — savolingizni pastdagi maydonga yozib yuboring.');
     }
   };
 
@@ -399,25 +430,7 @@ export const MirvikMvpStudio: React.FC = () => {
       playHosilaStep(3);
       return;
     }
-    if (label.includes('Asosiy sinovga')) {
-      setSessionState((s) => ({ ...s, currentScenario: 'radar' }));
-      playHosilaStep(3);
-      return;
-    }
-    if (label.includes('Radar misoliga')) {
-      setSessionState((s) => ({ ...s, currentScenario: 'radar' }));
-      playHosilaStep(0);
-      return;
-    }
-    if (label.includes('Baklajka')) {
-      activateAltScenario('baklajka', { ...sessionState, currentScenario: 'baklajka' });
-      return;
-    }
-    if (label.includes('Reels')) {
-      activateAltScenario('reels', { ...sessionState, currentScenario: 'reels' });
-      return;
-    }
-    if (label.toLowerCase().includes('tushunmadim') || label.includes('Boshqa hayotiy misol')) {
+    if (label.toLowerCase().includes('tushunmadim')) {
       void sendOrchestratorTurn({ confused: true });
       return;
     }
@@ -438,16 +451,28 @@ export const MirvikMvpStudio: React.FC = () => {
       : 'none';
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col bg-[#060A12] text-white overflow-hidden select-none">
-      {/* Compact Top Bar (Zero Scroll, Mobile-First) */}
+    <div className="h-[100dvh] w-full flex flex-col bg-[#060A12] text-[#F8FAFC] overflow-hidden select-none mirvik-studio-root">
+      {/* High-Contrast Dark Mode KaTeX Fix (prevents black-on-black formulas everywhere) */}
+      <style>{`
+        .mirvik-studio-root .katex,
+        .mirvik-studio-root .katex * {
+          color: #F8FAFC !important;
+        }
+        .mirvik-studio-root .mirvik-inline-math .katex,
+        .mirvik-studio-root .mirvik-inline-math .katex * {
+          color: #38BDF8 !important;
+        }
+      `}</style>
+
+      {/* Compact Top Bar (Zero Preset Mock Buttons, Mobile-First) */}
       <header className="h-11 shrink-0 px-3 sm:px-4 bg-[#0B1120] border-b border-white/10 flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span className="inline-flex items-center gap-1.5 font-extrabold text-[13px] tracking-tight text-white shrink-0">
             <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]" />
             Mirvik STEM
           </span>
 
-          {/* 4-Step Hosila Dots */}
+          {/* 4-Step Hosila Walkthrough Dots */}
           <div className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded-full border border-white/10">
             {HOSILA_RADAR_STEPS.map((s, idx) => (
               <button
@@ -459,7 +484,7 @@ export const MirvikMvpStudio: React.FC = () => {
                 }}
                 title={s.titleUz}
                 className={`h-2 rounded-full transition-all cursor-pointer ${
-                  idx === stepIdx && boardSpec.scenario === 'radar'
+                  boardSpec.id === s.board.id
                     ? 'w-5 bg-[#38BDF8]'
                     : 'w-2 bg-white/25 hover:bg-white/50'
                 }`}
@@ -467,48 +492,13 @@ export const MirvikMvpStudio: React.FC = () => {
             ))}
           </div>
 
-          {/* Instant 20-line JSON Preset Switcher (Desktop & Tablet) */}
-          <div className="hidden md:flex items-center gap-1 overflow-x-auto">
-            {INSTANT_JSON_MATH_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  mirvikAudio.unlockFromGesture();
-                  setBoardSpec(preset.spec);
-                  setSpeechDisplay(preset.introDisplay);
-                  setTurnStage('SPEAKING');
-                  void mirvikAudio.speakMirvikTurn({
-                    speechTts: preset.introTts,
-                    ttsMood: 'friendly',
-                    muted: mutedRef.current,
-                    onDone: () => setTurnStage('LISTENING'),
-                  });
-                }}
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-                  boardSpec.id === preset.spec.id
-                    ? 'bg-[#2563EB] border-[#3B82F6] text-white'
-                    : 'bg-white/5 border-white/10 text-[#94A3B8] hover:text-white'
-                }`}
-              >
-                {preset.labelUz}
-              </button>
-            ))}
-          </div>
+          <span className="hidden md:inline-block text-[11px] text-[#94A3B8] truncate">
+            Jonli AI doska · istalgan funksiya yoki savolni pastga yozing
+          </span>
         </div>
 
-        {/* Right Controls: AI JSON Topic + Patience Gauge + Cost Receipt + Mute */}
+        {/* Right Controls: Patience Gauge + Cost Receipt + Mute */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setNewTopicOpen((v) => !v)}
-            className="h-7 px-2.5 rounded-full bg-[#1E293B] hover:bg-[#334155] border border-white/10 text-[11px] font-semibold text-[#BAE6FD] inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Sparkles className="w-3 h-3 text-[#38BDF8]" />
-            <span className="hidden sm:inline">Yangi mavzu</span>
-          </button>
-
-          {/* Patience Meter ("Sabr shkalasi") */}
           <div
             title={`Mirvik sabr shkalasi: ${sessionState.patience}% | Ketma-ket to‘g‘ri: ${sessionState.streakCorrect}`}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10"
@@ -529,7 +519,6 @@ export const MirvikMvpStudio: React.FC = () => {
             </span>
           </div>
 
-          {/* Exact Token & Cost Receipt */}
           <div className="relative">
             <button
               type="button"
@@ -547,11 +536,11 @@ export const MirvikMvpStudio: React.FC = () => {
                 </div>
                 <div className="space-y-1 text-[#CBD5E1] font-mono">
                   <div className="flex justify-between">
-                    <span>Kesh dars & reaksiya:</span>
-                    <span className="text-emerald-400">$0.0000 (0 so‘m)</span>
+                    <span>Jonli AI so‘rovlar:</span>
+                    <span>{tokenUsage.llm_calls} ta</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Jonli AI tokenlar:</span>
+                    <span>Jami tokenlar:</span>
                     <span>{formatTokenCount(tokenUsage.total_tokens)} tok</span>
                   </div>
                   <div className="flex justify-between pt-1 border-t border-white/10 font-bold text-white">
@@ -575,59 +564,57 @@ export const MirvikMvpStudio: React.FC = () => {
             className="w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-[#CBD5E1] cursor-pointer"
             aria-label="Ovoz"
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+            {muted ? (
+              <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
       </header>
 
-      {/* Instant 20-Line AI JSON Topic Generator Bar */}
-      {newTopicOpen && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const q = newTopicQuery.trim();
-            if (!q) return;
-            setNewTopicOpen(false);
-            setNewTopicQuery('');
-            mirvikAudio.unlockFromGesture();
-            void sendOrchestratorTurn({ mode: 'new_topic', studentText: q });
-          }}
-          className="px-3 py-2 bg-[#0F172A] border-b border-white/10 flex items-center gap-2 z-20"
+      {/* EXPLICIT RED ERROR BANNER (Shown whenever LLM API key is missing or API returns error) */}
+      {apiError && (
+        <div
+          role="alert"
+          className="shrink-0 px-3.5 py-2.5 bg-red-950/95 border-b-2 border-red-500 text-red-100 flex items-start justify-between gap-3 z-30 shadow-lg"
         >
-          <input
-            type="text"
-            value={newTopicQuery}
-            onChange={(e) => setNewTopicQuery(e.target.value)}
-            placeholder="Istalgan matematik funksiya yoki mavzuni yozing (masalan: Kub funksiya, Logarifm, Kosinus)..."
-            className="flex-1 h-8 px-3 rounded-full bg-[#1E293B] border border-white/15 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8]"
-          />
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <div className="text-xs leading-snug">
+              <span className="font-extrabold text-red-300 mr-1.5">LLM API XATOSI:</span>
+              <span className="select-text break-words">{apiError}</span>
+            </div>
+          </div>
           <button
-            type="submit"
-            className="h-8 px-3.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-xs font-semibold text-white cursor-pointer"
+            type="button"
+            onClick={() => setApiError(null)}
+            className="shrink-0 w-6 h-6 rounded-full bg-red-900/60 hover:bg-red-800 flex items-center justify-center text-red-200 cursor-pointer"
+            aria-label="Yopish"
           >
-            JSON Doska Ochish
+            <X className="w-3.5 h-3.5" />
           </button>
-        </form>
+        </div>
       )}
 
       {/* MAIN ZERO-SCROLL SPLIT WORKSPACE:
           Mobile (<1024px): flex-col -> Top 58% MathBoard, Bottom 42% Mirvik
           Desktop (>=1024px): flex-row-reverse -> Left 36% Mirvik, Right 64% MathBoard */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row-reverse overflow-hidden">
-        {/* Interactive 60 FPS Mafs MathBoard (58% height on mobile, 64% width on desktop) */}
+        {/* Interactive 60 FPS Mafs + mathjs MathBoard */}
         <section className="flex-[58] lg:flex-[64] min-h-0 min-w-0 relative border-b lg:border-b-0 lg:border-l border-white/10">
           <MathBoard
             spec={boardSpec}
             disabled={turnStage === 'THINKING'}
+            onBoundsChange={handleBoundsChange}
             onUserActivity={markUserActivity}
             onBoardAction={handleBoardAction}
           />
         </section>
 
-        {/* Mirvik Character + Speech + 4-State Turn Manager Panel (42% height on mobile, 36% width on desktop) */}
+        {/* Mirvik Character + Live Chat + Voice/Text Turn Manager */}
         <section className="flex-[42] lg:flex-[36] min-h-0 min-w-0 bg-gradient-to-b from-[#0B1222] to-[#070B14] px-3.5 py-2.5 sm:p-4 flex flex-col justify-between gap-2 overflow-hidden">
-          {/* Top Row: Animated Mirvik Mascot + Turn State Badge */}
-          <div className="flex items-start gap-3 min-h-0">
+          <div className="flex items-start gap-3 min-h-0 flex-1">
             <div className="flex flex-col items-center gap-1 shrink-0">
               <MirvikMascot
                 mood={mirvikMood}
@@ -654,7 +641,9 @@ export const MirvikMvpStudio: React.FC = () => {
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
                       : vadActive
                         ? 'bg-rose-500/25 text-rose-300 border border-rose-400/50 animate-pulse'
-                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        : apiError
+                          ? 'bg-red-500/25 text-red-300 border border-red-400/40'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
                 }`}
               >
                 {turnStage === 'IDLE_START'
@@ -665,43 +654,54 @@ export const MirvikMvpStudio: React.FC = () => {
                       ? 'O‘ylayapti'
                       : vadActive
                         ? 'Eshityapti'
-                        : 'Navbat sizda'}
+                        : apiError
+                          ? 'API Xato'
+                          : 'Navbat sizda'}
               </span>
             </div>
 
             {/* Live Speech Bubble */}
-            <div className="flex-1 min-w-0 max-h-full overflow-y-auto bg-white/[0.05] border border-white/10 rounded-2xl rounded-tl-sm px-3.5 py-2.5">
+            <div className="flex-1 min-w-0 max-h-full overflow-y-auto bg-white/[0.05] border border-white/10 rounded-2xl rounded-tl-sm px-3.5 py-2.5 select-text">
               {studentTranscript && (
-                <div className="mb-1.5 text-[11px] text-[#93C5FD] font-medium truncate">
+                <div className="mb-1.5 text-[11px] text-[#38BDF8] font-semibold">
                   🎤 Siz: “{studentTranscript}”
                 </div>
               )}
               {turnStage === 'THINKING' ? (
                 <div className="flex items-center gap-2 text-xs text-[#93C5FD] py-1">
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Mirvik javob tayyorlayapti...</span>
+                  <span>Mirvik doskani va javobni tayyorlayapti...</span>
+                </div>
+              ) : apiError ? (
+                <div className="p-2 rounded-xl bg-red-950/80 border border-red-500/70 text-red-200 text-xs leading-relaxed">
+                  <strong className="text-red-300">Soxta javob berilmadi.</strong> Savolingizga javob
+                  olish uchun <code className="text-red-100">.env</code> fayliga haqiqiy{' '}
+                  <code className="text-red-100">VITE_LLM_API_KEY</code> kiriting:
+                  <div className="mt-1 font-mono text-[11px] text-red-300 break-words">
+                    {apiError}
+                  </div>
                 </div>
               ) : (
-                <p className="m-0 text-[12.5px] sm:text-[13.5px] leading-snug text-[#F1F5F9]">
+                <p className="m-0 text-[12.5px] sm:text-[13.5px] leading-relaxed text-[#F8FAFC]">
                   {renderSpeechWithInlineMath(speechDisplay)}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Quick Replies / Step Controls */}
-          <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar">
-            {turnStage === 'IDLE_START' ? (
+          {/* Quick Replies / Controls */}
+          <div className="flex items-center gap-1.5 overflow-x-auto py-0.5 no-scrollbar shrink-0">
+            {turnStage === 'IDLE_START' && !studentTranscript ? (
               <button
                 type="button"
                 onClick={() => {
                   mirvikAudio.unlockFromGesture();
                   playHosilaStep(0);
                 }}
-                className="w-full h-10 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-[13px] inline-flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(37,99,235,0.4)] cursor-pointer transition-transform active:scale-98"
+                className="w-full h-9 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-[12.5px] inline-flex items-center justify-center gap-2 shadow-[0_6px_20px_rgba(37,99,235,0.35)] cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Mirvik bilan 5 daqiqalik darsni boshlash!</span>
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Mirvik bilan darsni boshlash (yoki pastga istalgan savol yozing!)</span>
               </button>
             ) : turnStage === 'SPEAKING' || turnStage === 'REACTING' ? (
               <button
@@ -735,7 +735,7 @@ export const MirvikMvpStudio: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => playHosilaStep(stepIdx)}
-                  title="Qayta eshitish"
+                  title="Dars qadamini qayta eshitish"
                   className="shrink-0 w-7 h-7 rounded-full bg-white/5 hover:bg-white/10 flex items-center justify-center text-[#94A3B8] cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -744,7 +744,7 @@ export const MirvikMvpStudio: React.FC = () => {
             )}
           </div>
 
-          {/* Turn-Taking Voice Mic (VAD) + Text Input Bar (Strictly disabled during SPEAKING!) */}
+          {/* Unified Live AI Question / Function Input + Echo-Safe VAD Mic */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -754,7 +754,7 @@ export const MirvikMvpStudio: React.FC = () => {
               mirvikAudio.unlockFromGesture();
               void sendOrchestratorTurn({ studentText: t });
             }}
-            className="flex items-center gap-2"
+            className="flex items-center gap-2 shrink-0"
           >
             <button
               type="button"
@@ -764,7 +764,7 @@ export const MirvikMvpStudio: React.FC = () => {
                 vadActive
                   ? 'bg-rose-600 text-white shadow-[0_0_20px_rgba(225,29,72,0.5)]'
                   : turnStage === 'SPEAKING' || turnStage === 'REACTING'
-                    ? 'bg-white/5 text-[#64748B] border border-white/10'
+                    ? 'bg-white/5 text-[#94A3B8] border border-white/10'
                     : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm'
               }`}
             >
@@ -785,21 +785,19 @@ export const MirvikMvpStudio: React.FC = () => {
               type="text"
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
-              disabled={turnStage === 'SPEAKING' || turnStage === 'REACTING' || turnStage === 'THINKING' || vadActive}
+              disabled={turnStage === 'THINKING' || vadActive}
               placeholder={
-                turnStage === 'SPEAKING' || turnStage === 'REACTING'
-                  ? 'Mirvik gapiryapti (mikrofon exo bo‘lmasligi uchun o‘chiq)...'
-                  : vadActive
-                    ? 'Gapiring — 0.9s jim qolsangiz o‘zi yuboradi...'
-                    : 'Mirvikka javob yoki savol yozing...'
+                vadActive
+                  ? 'Gapiring — 0.9s jim qolsangiz o‘zi yuboradi...'
+                  : 'Savol yoki funksiya yozing (masalan: Integral nima? yoki x^3 - 3x)...'
               }
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white/[0.06] border border-white/12 text-xs text-white placeholder:text-[#64748B] focus:outline-none focus:border-[#38BDF8] disabled:opacity-55"
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-white/[0.07] border border-white/15 text-xs text-white placeholder:text-[#94A3B8] focus:outline-none focus:border-[#38BDF8] disabled:opacity-55"
             />
 
             <button
               type="submit"
-              disabled={!textInput.trim() || turnStage === 'THINKING' || vadActive}
-              className="w-10 h-10 rounded-full bg-[#38BDF8] hover:bg-[#0EA5E9] disabled:bg-white/10 disabled:text-[#64748B] text-[#060A12] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              disabled={!textInput.trim() || turnStage === 'THINKING'}
+              className="w-10 h-10 rounded-full bg-[#38BDF8] hover:bg-[#0EA5E9] disabled:opacity-35 text-[#060A12] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
               aria-label="Yuborish"
             >
               <Send className="w-4 h-4" />

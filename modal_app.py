@@ -412,10 +412,18 @@ class MirvikOmniVoice:
 @modal.asgi_app()
 def fastapi_app():
     import httpx
-    from fastapi import FastAPI, Header, HTTPException, Response as FastAPIResponse
+    from fastapi import Body, FastAPI, Header, HTTPException, Response as FastAPIResponse
+    from fastapi.middleware.cors import CORSMiddleware
     from pydantic import BaseModel, Field
 
     web = FastAPI(title="Mirvo AI Modal Backend")
+    web.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     tts_ram_cache: "OrderedDict[str, bytes]" = OrderedDict()
 
     class TtsPayload(BaseModel):
@@ -558,6 +566,190 @@ def fastapi_app():
             "genTimeSec": round(_time.time() - t_start, 3),
             "sampleRate": 24000,
         }
+
+    @web.post("/mirvik/mafs-turn")
+    async def mirvik_mafs_turn(payload: Dict[str, Any] = Body(default={})):
+        dashscope_key = os.environ.get("DASHSCOPE_API_KEY", "").strip() or os.environ.get("QWEN_API_KEY", "").strip()
+        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if not dashscope_key and not gemini_key:
+            raise HTTPException(
+                status_code=503,
+                detail="Serverda DASHSCOPE_API_KEY yoki GEMINI_API_KEY topilmadi.",
+            )
+
+        tel = payload.get("liveTelemetry") or {}
+        cur_board = payload.get("currentBoard") or {}
+        title = str(tel.get("title") or cur_board.get("titleUz") or "Hosila va funksiya")
+        fn = str(tel.get("fn") or cur_board.get("fn") or "0.25 * x^2")
+        mode = str(tel.get("mode") or cur_board.get("mode") or "derivative")
+        x_val = float(tel.get("x") if tel.get("x") is not None else (cur_board.get("anchorX") or 1.5))
+        a_val = float(tel.get("a") if tel.get("a") is not None else 0.0)
+        b_val = float(tel.get("b") if tel.get("b") is not None else 3.0)
+        show_tangent = bool(tel.get("show_tangent", True))
+        show_area = bool(tel.get("show_area", False))
+
+        sess = payload.get("sessionState") or {}
+        patience = int(sess.get("patience", 90))
+        fails = int(sess.get("consecutiveFails", 0))
+
+        sys_prompt = f"""Sen MIRVIKsan — Mirvo AI platformasining jonli, hazilkash, samimiy do‘st-ustozisan! Sen matematikani quruq darslikdek emas, kundalik hayotiy voqealar (mashina gazi, spidometr va bosib o‘tilgan yo‘l, telefon zaryadi, baklajkaga suv quyish, attraksion tepaligi) orqali tushuntirasan.
+
+JORIY DOSKA HOLATI:
+- title: "{title}"
+- fn: "{fn}"
+- mode: "{mode}"
+- x: {x_val:.2f}, a: {a_val:.2f}, b: {b_val:.2f}
+- show_tangent: {show_tangent}, show_area: {show_area}
+- Sabr shkalasi: {patience}%, ketma-ket xato: {fails}
+
+QAT'IY USLUB VA QOIDALAR:
+1. O‘quvchining AYNAN bergan savoliga yoki yozgan funksiyasiga javob ber! Eski gapni takrorlama.
+2. Rasmiy kitobiy so‘zlarni umuman ishlatma! Tirik og‘zaki o‘zbek tilida, samimiy hazil-chaqish ("polvon", "bezzukcha", "dangasaxon", "kalla ishlab ketdi-ku!") bilan 2-4 ta jonli gapda tushuntir:
+   - Misol (Integral): "Oho, polvon! Mashinada ketyapsan deylik: spidometr tezlikni ko‘rsatadi, odometr esa jami necha kilometr bosganingni sanaydi. Integral aynan shu — grafik tagidagi bo‘yalgan yuzani yig‘ib, mashina bosgan jami yo‘lni topib beradi!"
+   - Misol (Kub funksiya): "Ana bo‘lmasa, bezzukcha, doskaga qara! $x^3 - 3x$ xuddi attraksion yo‘liga o‘xshaydi: avval tepaga chiqadi, keyin chuqurga tushib yana osmonga uchadi!"
+3. DOSKANI DINAMIK BOSHQARISH ("board_update"):
+   - O‘quvchi "Integral nima?" (yoki yuza, mashina bosgan yo‘l, integral) desa -> SHART RAVISHDA "should_update": true, "mode": "integral", "show_area": true, "show_tangent": false, "a": 0, "b": 3, mos musbat funksiya (masalan "fn": "0.35 * x^2 + 0.5") ber!
+   - Aniq funksiya so‘rasa (masalan "x kub minus 3x" -> "fn": "x^3 - 3*x"; "sinus" -> "fn": "sin(x)" amplitudasi AYNAN 1 bo‘lsin!; "logarifm" -> "fn": "log(x)") -> SHART RAVISHDA "should_update": true va mathjs o‘qiy oladigan to‘g‘ri "fn" yoz!
+   - "challenge" ichida o‘quvchi barmog‘i bilan doskada bajaradigan jonli topshiriq yoz!
+4. "speech": Modal TTS o‘qiydigan sof o‘zbekcha gap (raqamlar so‘z bilan: uch, nol; simvollar yo‘q).
+5. "display_text": Chat oynasida ko‘rinadigan jonli matn ($x^3 - 3x$, $f'(x)$ kabi formulalarni $...$ ichida yozish mumkin).
+
+FAQAT QUYIDAGI QAT'IY JSON FORMATDA JAVOB QAYTAR:
+{{
+  "speech": "Modal TTS o‘qiydigan jonli o‘zbekcha gap (raqamlar so‘z bilan, simvolsiz)",
+  "display_text": "Chat oynasida ko‘rinadigan qisqa jonli matn",
+  "mood": "friendly",
+  "board_update": {{
+    "should_update": true,
+    "title": "Mavzuga mos sarlavha",
+    "fn": "0.25 * x^2",
+    "mode": "derivative",
+    "x": 1.5,
+    "a": 0,
+    "b": 3,
+    "show_tangent": true,
+    "show_area": false,
+    "challenge": "Barmog‘ing bilan nuqtani surib ko‘r!"
+  }}
+}}"""
+
+        def _clean_jargon(s: Any) -> str:
+            t = str(s or "")
+            t = re.sub(r"(?i)urinma\s+qiyalig(\w*)", r"o‘sish tezlig\1", t)
+            t = re.sub(r"(?i)oniy\s+tiklig(\w*)", r"shu lahzadagi tezlig\1", t)
+            t = re.sub(r"(?i)mazkur\s+funksiya", "bu grafik", t)
+            return t
+
+        raw_hist = payload.get("messagesHistory") or []
+        hist_msgs: List[Dict[str, Any]] = []
+        for item in raw_hist[-8:]:
+            if isinstance(item, dict) and item.get("content"):
+                role = "assistant" if item.get("role") == "assistant" else "user"
+                hist_msgs.append({"role": role, "content": str(item["content"])[:1200]})
+
+        board_ev = payload.get("boardEvent")
+        audio_b64 = str(payload.get("audioBase64") or "").strip()
+        if "," in audio_b64 and audio_b64.startswith("data:"):
+            audio_b64 = audio_b64.split(",", 1)[1].strip()
+
+        if isinstance(board_ev, dict):
+            user_text = (
+                f"[Doska harakati] Tekshirish bosildi: natija={'TO‘G‘RI' if board_ev.get('isCorrect') else 'XATO'}, "
+                f"x={float(board_ev.get('currentX', 0)):.2f}, f'(x)={float(board_ev.get('currentSlope', 0)):.2f}."
+            )
+        elif payload.get("confused"):
+            user_text = 'O‘quvchi: "Tushunmadim! Boshqa hayotiy misolda sodda qilib tushuntirib ber."'
+        elif audio_b64:
+            user_text = "O‘quvchi ovozli savol yubordi — uning savoliga javob ber (va kerak bo‘lsa board_update ni yangila) hamda 'studentTranscriptUz' maydoniga eshitgan savolingni yoz."
+        else:
+            user_text = str(payload.get("studentText") or "").strip()
+
+        last_err = ""
+        if dashscope_key:
+            models = ["qwen3.8-omni-flash"] if audio_b64 else ["qwen4-max", "qwen3.5-plus", "qwen-plus"]
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                for m_name in models:
+                    is_omni = "omni" in m_name
+                    u_content: Any = (
+                        [
+                            {"type": "input_audio", "input_audio": {"data": f"data:audio/wav;base64,{audio_b64}", "format": "wav"}},
+                            {"type": "text", "text": user_text},
+                        ]
+                        if audio_b64
+                        else user_text
+                    )
+                    req_body: Dict[str, Any] = {
+                        "model": m_name,
+                        "messages": [{"role": "system", "content": sys_prompt}, *hist_msgs, {"role": "user", "content": u_content}],
+                        "temperature": 0.35,
+                        "max_tokens": 1000,
+                        "enable_thinking": False,
+                    }
+                    if is_omni:
+                        req_body["modalities"] = ["text"]
+                    else:
+                        req_body["response_format"] = {"type": "json_object"}
+                    try:
+                        r = await client.post(
+                            f"{DASHSCOPE_BASE_URL}/chat/completions",
+                            headers={"Authorization": f"Bearer {dashscope_key}", "Content-Type": "application/json"},
+                            json=req_body,
+                        )
+                        if r.status_code < 400:
+                            j = r.json()
+                            raw_c = j.get("choices", [{}])[0].get("message", {}).get("content", "")
+                            out_obj = _extract_json(raw_c)
+                            if "display_text" in out_obj:
+                                out_obj["display_text"] = _clean_jargon(out_obj["display_text"])
+                            if "speech" in out_obj:
+                                out_obj["speech"] = _clean_jargon(out_obj["speech"])
+                            usage = j.get("usage") or {}
+                            out_obj["modelUsed"] = j.get("model") or m_name
+                            out_obj["tokenUsage"] = {
+                                "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),
+                                "output_tokens": int(usage.get("completion_tokens", 0) or 0),
+                                "total_tokens": int(usage.get("total_tokens", 0) or 0),
+                                "cost_usd": round(int(usage.get("total_tokens", 0) or 0) * 0.0000012, 6),
+                                "llm_calls": 1,
+                            }
+                            return out_obj
+                        last_err = f"{m_name} HTTP {r.status_code}: {r.text[:180]}"
+                    except Exception as exc:
+                        last_err = str(exc)
+
+        if gemini_key:
+            parts: List[Dict[str, Any]] = [
+                {"text": sys_prompt + "\n\nSuhbat tarixi:\n" + json.dumps(hist_msgs, ensure_ascii=False) + "\n\nJoriy savol:\n" + user_text}
+            ]
+            if audio_b64:
+                parts.append({"inlineData": {"mimeType": "audio/wav", "data": audio_b64}})
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                r = await client.post(
+                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                    params={"key": gemini_key},
+                    headers={"Content-Type": "application/json"},
+                    json={
+                        "contents": [{"parts": parts}],
+                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.35},
+                    },
+                )
+                if r.status_code < 400:
+                    gd = r.json()
+                    txt = gd.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                    out_obj = _extract_json(txt)
+                    um = gd.get("usageMetadata") or {}
+                    out_obj["modelUsed"] = "gemini-2.5-flash"
+                    out_obj["tokenUsage"] = {
+                        "prompt_tokens": int(um.get("promptTokenCount", 0) or 0),
+                        "output_tokens": int(um.get("candidatesTokenCount", 0) or 0),
+                        "total_tokens": int(um.get("totalTokenCount", 0) or 0),
+                        "cost_usd": round(int(um.get("totalTokenCount", 0) or 0) * 0.0000004, 6),
+                        "llm_calls": 1,
+                    }
+                    return out_obj
+                last_err = f"gemini-2.5-flash HTTP {r.status_code}: {r.text[:180]}"
+
+        raise HTTPException(status_code=502, detail=f"LLM API xatosi: {last_err}")
 
     @web.post("/explain-video")
     async def explain_video(

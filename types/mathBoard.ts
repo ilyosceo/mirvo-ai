@@ -1,28 +1,47 @@
 import type { HosilaScenarioId } from '../lib/patienceEngine';
 
+export type MathBoardMode = 'derivative' | 'integral' | 'function';
+
 export type MathChallengeType =
   | 'drag_q_to_p'
   | 'find_zero_slope'
   | 'find_steepest'
   | 'find_x_value'
-  | 'riemann_explore';
+  | 'match_area';
 
 export interface MathBoardChallenge {
   type: MathChallengeType;
   targetX?: number;
   targetSlope?: number;
+  targetArea?: number;
   tolerance?: number;
   promptUz: string;
 }
 
 /**
- * Universal 20-Line Declarative JSON Schema for MathBoard.tsx (React + Mafs + mathjs).
- * 1 Engine = 50+ Interactive 60 FPS Lessons with ZERO per-lesson HTML!
+ * Exact LLM board_update contract from user specification:
+ */
+export interface LlmBoardUpdatePayload {
+  should_update: boolean;
+  title?: string;
+  fn?: string;
+  mode?: MathBoardMode;
+  x?: number;
+  a?: number;
+  b?: number;
+  show_tangent?: boolean;
+  show_area?: boolean;
+  challenge?: string | null;
+}
+
+/**
+ * Universal Declarative State for MathBoard.tsx (React + Mafs + mathjs).
  */
 export interface MathBoardSpec {
   id: string;
   engine: 'calculus_board';
   scenario?: HosilaScenarioId;
+  mode: MathBoardMode;
   titleUz: string;
   badgeUz?: string;
   formulaLatex?: string;
@@ -32,17 +51,18 @@ export interface MathBoardSpec {
     x: [number, number];
     y: [number, number];
   };
-  fn: string; // mathjs expression in x, e.g. "0.35 * (x - 1.2)^2 + 0.4"
-  fn2?: string; // optional comparison curve
-  anchorX: number; // blue point P
-  movableX?: number; // yellow point Q (for secant -> tangent discovery)
-  anchorDraggable?: boolean; // when true, student drags P directly along curve!
+  fn: string; // ANY mathjs expression: "x^3 - 3*x", "0.25 * x^2", "sin(x)", "log(x)", "abs(x)"
+  fn2?: string;
+  anchorX: number; // draggable point P at x
+  movableX?: number; // optional second point Q for secant -> tangent
+  anchorDraggable?: boolean;
   showSecant?: boolean;
   showTangent?: boolean;
+  showArea?: boolean;
+  integralRange?: [number, number] | null; // [a, b]
   showSlopeBadge?: boolean;
-  integralRange?: [number, number] | null;
-  riemannRects?: number;
   highlightPart?: 'curve' | 'secant' | 'tangent' | 'anchor' | 'area' | null;
+  challengePromptUz?: string | null;
   challenge?: MathBoardChallenge | null;
 }
 

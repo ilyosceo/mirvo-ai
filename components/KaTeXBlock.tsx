@@ -25,9 +25,10 @@ export const KaTeXBlock: React.FC<KaTeXBlockProps> = ({
     }
   }, [latex, displayMode]);
 
+  const hasCustomColor = /\btext-/.test(className);
   return (
     <div
-      className={`overflow-visible text-slate-900 ${className}`}
+      className={`overflow-visible ${hasCustomColor ? '' : 'text-slate-900'} ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

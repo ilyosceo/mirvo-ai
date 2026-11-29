@@ -23,6 +23,22 @@ function pickReactionUrl(kind: Exclude<InstantReactionKind, null>): string {
   return list[idx];
 }
 
+const DEFAULT_MODAL_SPEAK_BASE =
+  'https://ilyosbekorolov135--mirvo-ai-backend-fastapi-app.us-east.modal.run';
+
+function resolveModalSpeakUrl(): string {
+  const viteEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })
+    .env;
+  const raw = (
+    viteEnv?.VITE_MODAL_BACKEND_URL ||
+    viteEnv?.VITE_MODAL_SPEAK_URL ||
+    DEFAULT_MODAL_SPEAK_BASE
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  return raw.endsWith('/speak') ? raw : `${raw}/speak`;
+}
+
 export type LipSyncCallback = (speaking: boolean, intensity: number) => void;
 
 class MirvikRmsAudioController {
@@ -176,32 +192,79 @@ class MirvikRmsAudioController {
     const hit = this.ttsRamCache.get(cacheKey);
     if (hit) return hit;
 
-    try {
-      const res = await fetch('/api/speech/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: cleanTts,
-          ttsMood: mood,
-        }),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as {
-        audioBase64?: string;
-        mimeType?: string;
-        fallback?: boolean;
-      };
-      if (data.fallback || !data.audioBase64) return null;
-      const dataUrl = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
+    const saveAndReturn = (b64: string, mime = 'audio/wav') => {
+      const dataUrl = `data:${mime};base64,${b64}`;
       if (this.ttsRamCache.size >= 48) {
         const first = this.ttsRamCache.keys().next().value;
         if (first) this.ttsRamCache.delete(first);
       }
       this.ttsRamCache.set(cacheKey, dataUrl);
       return dataUrl;
+    };
+
+    // 1) Try same-origin /api/speech/tts proxy first (forwards to Modal /speak)
+    try {
+      const res = await fetch('/api/speech/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanTts,
+          mood,
+          ttsMood: mood,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          audioBase64?: string;
+          mimeType?: string;
+          fallback?: boolean;
+        };
+        if (!data.fallback && data.audioBase64) {
+          return saveAndReturn(data.audioBase64, data.mimeType || 'audio/wav');
+        }
+      }
     } catch {
-      return null;
+      // fall through to direct Modal /speak
     }
+
+    // 2) Direct CORS call to Modal.com /speak endpoint (works even in pure Vite dev!)
+    try {
+      const modalRes = await fetch(resolveModalSpeakUrl(), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          text: cleanTts,
+          mood,
+          ttsMood: mood,
+        }),
+      });
+      if (modalRes.ok) {
+        const ctype = modalRes.headers.get('content-type') || '';
+        if (ctype.includes('audio/')) {
+          const buf = await modalRes.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          let bin = '';
+          for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          }
+          return saveAndReturn(btoa(bin), ctype.split(';')[0] || 'audio/wav');
+        }
+        const mData = (await modalRes.json()) as {
+          audioBase64?: string;
+          mimeType?: string;
+        };
+        if (mData.audioBase64) {
+          return saveAndReturn(mData.audioBase64, mData.mimeType || 'audio/wav');
+        }
+      }
+    } catch {
+      // ignore if offline
+    }
+
+    return null;
   }
 
   /**

@@ -65,8 +65,11 @@ app.all(['/api/speech/tts', '/speech/tts', '/tts', '/'], async (req: Request, re
       speed: speed ?? rate ?? 1.0,
     };
 
-    // Try target endpoints on Modal backend
-    const targetUrl = modalUrl.endsWith('/tts') ? modalUrl : `${modalUrl}/tts`;
+    // Target Modal /speak OmniVoice endpoint (also mounted at /tts)
+    const targetUrl =
+      modalUrl.endsWith('/speak') || modalUrl.endsWith('/tts')
+        ? modalUrl
+        : `${modalUrl}/speak`;
     const upstream = await fetch(targetUrl, {
       method: 'POST',
       headers,

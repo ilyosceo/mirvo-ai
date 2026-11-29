@@ -1,5 +1,31 @@
+import fs from 'fs';
 import path from 'path';
 import express from 'express';
+
+// Load .env and .env.local into process.env for local `tsx server.ts` runs
+for (const envFile of ['.env.local', '.env']) {
+  const fullPath = path.resolve(process.cwd(), envFile);
+  if (fs.existsSync(fullPath)) {
+    const content = fs.readFileSync(fullPath, 'utf8');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) continue;
+      const key = line.slice(0, eqIdx).trim();
+      let val = line.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
 import { GoogleGenAI } from '@google/genai';
 import { createTutorResolveRouter } from './tutor/resolve.js';
 import { generateQwenOmni3DLesson } from './lib/qwenOmni3DDirector.js';
@@ -270,6 +296,8 @@ async function startServer() {
   app.use('/api/tutor/mirvik-mafs', mirvikMafsApp);
   app.use('/api/speech/tts', ttsProxyApp);
   app.use('/api/tts', ttsProxyApp);
+  app.use('/api/speak', ttsProxyApp);
+  app.use('/speak', ttsProxyApp);
 
   // Proxy RCSB PDB files for 3Dmol.js molecule viewer
   app.get('/api/chem/pdb/:id', async (req, res) => {

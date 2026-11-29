@@ -1,16 +1,12 @@
 import type { HosilaScenarioId } from '../lib/patienceEngine';
 import type { MathBoardSpec, MirvikStepSpec } from '../types/mathBoard';
 
-/**
- * Flagship 5-Minute Live Hosila Lesson (4 Steps + 4 Real-Life Scenarios)
- * + Instant Declarative JSON Catalog proving "1 Engine = 50+ Free Lessons".
- */
 export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
   {
     stepIndex: 0,
-    titleUz: '1. Hayotiy ilmoq: Radar va jarima',
+    titleUz: '1. Radar va jarima',
     speechDisplay:
-      'Voy, dangasaxon, nihoyat kirdingmi? Tasavvur qil: Toshkentdan Samarqandgacha 300 km yo‘lni 3 soatda bosding — o‘rtacha tezliging 100 km/soat. Lekin radar seni 120 bilan tushirib jarima yozdi! Doskadagi to‘q sariq chiziqqa qara.',
+      'Voy, dangasaxon, nihoyat kirdingmi? Tasavvur qil: Toshkentdan Samarqandgacha $300\\text{ km}$ yo‘lni $3\\text{ soat}$da bosding — o‘rtacha tezliging $100$. Lekin radar seni $120$ bilan ushlab jarima yozdi! Doskadagi sariq chiziqqa qara.',
     speechTts:
       'Voy, dangasaxon, nihoyat kirdingmi? Tasavvur qil: Toshkentdan Samarqandgacha uch yuz kilometrni uch soatda bosding, ya’ni o‘rtacha tezliging yuz. Lekin radar seni bir yuz yigirma bilan tushirib jarima yozdi! Doskadagi to‘q sariq chiziqqa qara.',
     cachedAudioUrl: '/audio/lessons/hosila/radar_step_0.wav',
@@ -21,6 +17,7 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       id: 'hosila-radar-0',
       engine: 'calculus_board',
       scenario: 'radar',
+      mode: 'derivative',
       titleUz: 'Toshkent – Samarqand: O‘rtacha tezlik',
       badgeUz: '1 / 4 · Hayotiy ilmoq',
       formulaLatex: 'v_{\\text{o‘rt}} = \\frac{\\Delta s}{\\Delta t} = \\frac{300}{3} = 100',
@@ -33,17 +30,18 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       anchorDraggable: false,
       showSecant: true,
       showTangent: false,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'secant',
       challenge: null,
     },
-    quickReplies: ['Keyingi qadam →', 'Nega radar 100 ni olmagan?', 'Tushunmadim'],
+    quickReplies: ['Keyingi qadam →', 'Integral nima, mashina misolida tushuntir', 'x^3 - 3x grafigini chiz'],
   },
   {
     stepIndex: 1,
-    titleUz: '2. Qo‘l bilan sina: Vaqtni qisqartir!',
+    titleUz: '2. Barmoq bilan surib ko‘r!',
     speechDisplay:
-      'Qarab o‘tirma, barmog‘ing bilan sariq nuqtani ushla-da, ko‘k nuqtaga yopishtirib kel! Oraliq qisqargan sari chiziq haqiqiy lahzalik tezlikni ko‘rsata boshlaydi.',
+      'Bezzukchaday qarab o‘tirma — barmog‘ing bilan sariq $Q$ nuqtani ushla-da, ko‘k $P$ nuqtaga yopishtirib kel! Vaqt oralig‘i qisqargan sari haqiqiy lahzalik tezlik ochiladi.',
     speechTts:
       'Qarab o‘tirma, barmog‘ing bilan sariq nuqtani ushla-da, ko‘k nuqtaga yopishtirib kel! Oraliq qisqargan sari chiziq haqiqiy tezlikni ko‘rsata boshlaydi.',
     cachedAudioUrl: '/audio/lessons/hosila/radar_step_1.wav',
@@ -54,8 +52,9 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       id: 'hosila-radar-1',
       engine: 'calculus_board',
       scenario: 'radar',
-      titleUz: 'Sariq nuqtani ko‘k nuqtaga surib yaqinlashtir!',
-      badgeUz: '2 / 4 · Barmoq bilan surish',
+      mode: 'derivative',
+      titleUz: 'Sariq Q nuqtani ko‘k P nuqtaga yopishtir!',
+      badgeUz: '2 / 4 · Tajriba',
       formulaLatex: '\\Delta t \\to 0',
       xAxisLabel: 't (soat)',
       yAxisLabel: 's (×100 km)',
@@ -66,6 +65,7 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       anchorDraggable: false,
       showSecant: true,
       showTangent: false,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'secant',
       challenge: {
@@ -75,13 +75,13 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
         promptUz: 'Sariq Q nuqtani ko‘k P nuqtaga yopishtir (Δt → 0)!',
       },
     },
-    quickReplies: ['Tushunmadim', 'Kesuvchi nima degani?'],
+    quickReplies: ['Tushunmadim', 'Nega ikkita nuqta bor?'],
   },
   {
     stepIndex: 2,
-    titleUz: '3. «Aha!» ko‘prigi: Urinma = Hosila!',
+    titleUz: '3. Aha! Lahzalik tezlik = Hosila',
     speechDisplay:
-      'Ana xolos! $\\Delta t \\to 0$ bo‘lganda kesuvchi chiziq yo‘lga shundoq urinma bo‘lib yopishdi! Mana shu radar ushlagan lahzalik tezlik — olimlar bunga hosila, ya’ni $f\'(x)$ deb nom qo‘yishgan!',
+      'Ana xolos! Vaqt oralig‘i nolga yaqinlashganda yashil chiziq yo‘lga shundoq tegib o‘tdi — mana shu radar ushlagan haqiqiy tezlik! Olimlar shunga hosila, ya’ni $f\'(x)$ deb nom qo‘yib yurishadi.',
     speechTts:
       'Ana xolos! Vaqt oralig‘i nolga yaqinlashganda chiziq yo‘lga shundoq urinma bo‘lib yopishdi! Mana shu radar ushlagan lahzalik tezlik, olimlar bunga hosila, ya’ni ef shtrix iks deb nom qo‘yishgan!',
     cachedAudioUrl: '/audio/lessons/hosila/radar_step_2.wav',
@@ -92,9 +92,10 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       id: 'hosila-radar-2',
       engine: 'calculus_board',
       scenario: 'radar',
-      titleUz: 'Aha! Kesuvchi urinmaga aylandi — bu f\'(x)!',
+      mode: 'derivative',
+      titleUz: 'Aha! Lahzalik tezlik — f\'(x)',
       badgeUz: '3 / 4 · Aha! lahzasi',
-      formulaLatex: 'v(t) = \\lim_{\\Delta t \\to 0} \\frac{\\Delta s}{\\Delta t} = f\'(t)',
+      formulaLatex: 'v(t) = f\'(t)',
       xAxisLabel: 't (soat)',
       yAxisLabel: 's (×100 km)',
       viewBox: { x: [-0.3, 3.5], y: [-0.4, 3.8] },
@@ -103,17 +104,18 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       anchorDraggable: true,
       showSecant: false,
       showTangent: true,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'tangent',
       challenge: null,
     },
-    quickReplies: ['Sinov masalasiga o‘tish →', 'Boshqa hayotiy misol ko‘rsat'],
+    quickReplies: ['Sinov masalasiga o‘tish →', 'Integral nima?'],
   },
   {
     stepIndex: 3,
-    titleUz: '4. Sinov: Hosila qayerda nolga teng?',
+    titleUz: '4. Sinov: Eng pastki tubni top!',
     speechDisplay:
-      'Endi o‘zingni ko‘rsat, polvon! Ko‘k nuqtani egri chiziqning eng pastki tubiga surib bor-chi: yashil urinma tekis yotib qolsin, o‘sha nuqtada $f\'(x) = 0$ bo‘ladi!',
+      'Endi o‘zingni ko‘rsat, polvon! Ko‘k $P$ nuqtani chuqurning eng pastki tubiga olib bor — yashil chiziq tekis yotib qolsin ($f\'(x) = 0$)!',
     speechTts:
       'Endi o‘zingni ko‘rsat, polvon! Ko‘k nuqtani egri chiziqning eng pastki tubiga surib bor-chi: yashil urinma tekis yotib qolsin, o‘sha nuqtada hosila nechaga teng bo‘ladi?',
     cachedAudioUrl: '/audio/lessons/hosila/radar_step_3.wav',
@@ -124,9 +126,10 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       id: 'hosila-radar-3',
       engine: 'calculus_board',
       scenario: 'radar',
-      titleUz: 'Sinov: f\'(x) = 0 bo‘ladigan eng pastki tubni top!',
-      badgeUz: '4 / 4 · Amaliy sinov',
-      formulaLatex: 'f\'(x) = 0 \\implies \\text{yotiq urinma}',
+      mode: 'derivative',
+      titleUz: 'Sinov: f\'(x) = 0 bo‘ladigan tub nuqtani top!',
+      badgeUz: '4 / 4 · Sinov',
+      formulaLatex: 'f\'(x) = 0',
       xAxisLabel: 'x',
       yAxisLabel: 'f(x)',
       viewBox: { x: [-2.8, 3.4], y: [-1.2, 4.0] },
@@ -135,6 +138,7 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
       anchorDraggable: true,
       showSecant: false,
       showTangent: true,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'tangent',
       challenge: {
@@ -142,19 +146,19 @@ export const HOSILA_RADAR_STEPS: readonly MirvikStepSpec[] = [
         targetX: 0.5,
         targetSlope: 0,
         tolerance: 0.22,
-        promptUz: 'Ko‘k P nuqtani f\'(x) = 0 bo‘ladigan eng pastki tubga sur va «Tekshirish» ni bos!',
+        promptUz: 'Ko‘k P nuqtani eng pastki tubga (f\'(x) = 0) sur va «Tekshirish» ni bos!',
       },
     },
-    quickReplies: ['Tushunmadim', 'Yordam ber!'],
+    quickReplies: ['Tushunmadim', 'sin(x) grafigini ko‘rsat'],
   },
 ];
 
 export const HOSILA_ALT_SCENARIOS: Record<Exclude<HosilaScenarioId, 'radar'>, MirvikStepSpec> = {
   fast_charge: {
     stepIndex: 1,
-    titleUz: 'Telefon Fast Charge: Qayerda eng tez to‘ladi?',
+    titleUz: 'Telefon Fast Charge',
     speechDisplay:
-      'Bo‘ldi, hazilni yig‘ishtirdik, asabiylashma. Kel telefonning tez zaryadidan ko‘ramiz: $0\\% \\to 50\\%$ zaryad uchib to‘ladi, $80\\%$ dan keyin esa sekinlashadi. Ko‘k nuqtani eng tik ko‘tarilayotgan joyga surib ko‘r!',
+      'Bo‘ldi, hazilni yig‘ishtirdik, asabiylashma. Telefonning tez zaryadini esla: $0\\%$ dan $50\\%$ gacha batareya uchib to‘ladi, $80\\%$ dan keyin esa sudraladi. Ko‘k nuqtani zaryad eng tez ketayotgan joyga sur-chi!',
     speechTts:
       'Bo‘ldi, hazilni yig‘ishtirdik, asabiylashma. Kel telefonning tez zaryadidan ko‘ramiz: noldan ellik foizgacha batareya uchib to‘ladi, sakson foizdan keyin esa sekinlashib qoladi. Nuqtani eng tik ko‘tarilayotgan joyga surib ko‘r!',
     cachedAudioUrl: '/audio/lessons/hosila/fast_charge_intro.wav',
@@ -165,33 +169,35 @@ export const HOSILA_ALT_SCENARIOS: Record<Exclude<HosilaScenarioId, 'radar'>, Mi
       id: 'hosila-fast-charge',
       engine: 'calculus_board',
       scenario: 'fast_charge',
-      titleUz: 'Fast Charge: Zaryad tezligi = Urinma tikligi!',
-      badgeUz: 'Sharoit #2 · Fast Charge',
-      formulaLatex: 'Q(t) = 3.5(1 - e^{-0.9t})',
+      mode: 'derivative',
+      titleUz: 'Telefon Fast Charge: Zaryad tezligi',
+      badgeUz: 'Fast Charge misoli',
+      formulaLatex: 'Q(t) = 3.4(1 - e^{-0.95t})',
       xAxisLabel: 't (soat)',
-      yAxisLabel: 'Zaryad (×30%)',
+      yAxisLabel: 'Zaryad',
       viewBox: { x: [-0.3, 4.2], y: [-0.4, 4.0] },
       fn: '3.4 * (1 - exp(-0.95 * max(0, x)))',
       anchorX: 2.8,
       anchorDraggable: true,
       showSecant: false,
       showTangent: true,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'tangent',
       challenge: {
         type: 'find_steepest',
         targetX: 0.2,
         tolerance: 0.45,
-        promptUz: 'Ko‘k nuqtani zaryad ENG TEZ o‘sayotgan boshlang‘ich qismga sur!',
+        promptUz: 'Ko‘k P nuqtani zaryad ENG TEZ to‘layotgan boshlang‘ich joyga sur!',
       },
     },
-    quickReplies: ['Boshqa misol (Baklajka)', 'Asosiy sinovga qaytish'],
+    quickReplies: ['Boshqa misol (Baklajka)', 'Integral nima?'],
   },
   baklajka: {
     stepIndex: 1,
-    titleUz: 'Baklajkaga suv quyish: Tor bo‘g‘iz siri',
+    titleUz: 'Baklajkaga suv quyish',
     speechDisplay:
-      'Kel unda oddiy baklajkaga suv quyishdan ko‘ramiz! Keng tagida suv sekin ko‘tariladi, tor bo‘g‘ziga kelganda esa shuv etib tepaga chiqadi. Grafikning eng tik joyini barmog‘ing bilan top-chi!',
+      'Kel unda oddiy baklajkaga suv quyishdan ko‘ramiz! Keng qornida suv sekin ko‘tariladi, tor bo‘g‘ziga kelganda esa «shuv» etib tepaga otiladi. O‘sha eng tez otiladigan joyni top-chi!',
     speechTts:
       'Kel unda oddiy baklajkaga suv quyishdan ko‘ramiz! Keng tagida suv sekin ko‘tariladi, tor bo‘g‘ziga kelganda esa shuv etib tepaga chiqadi. Grafikning eng tik joyini barmog‘ing bilan top-chi!',
     cachedAudioUrl: '/audio/lessons/hosila/baklajka_intro.wav',
@@ -202,9 +208,10 @@ export const HOSILA_ALT_SCENARIOS: Record<Exclude<HosilaScenarioId, 'radar'>, Mi
       id: 'hosila-baklajka',
       engine: 'calculus_board',
       scenario: 'baklajka',
-      titleUz: 'Baklajka: Tor bo‘g‘izda sath tezligi portlaydi!',
-      badgeUz: 'Sharoit #3 · Baklajka',
-      formulaLatex: 'h\'(t) — \\text{suv ko‘tarilish tezligi}',
+      mode: 'derivative',
+      titleUz: 'Baklajka: Tor bo‘g‘izda sath tezligi',
+      badgeUz: 'Baklajka misoli',
+      formulaLatex: 'h(t) = 0.35t + 0.09t^{3.2}',
       xAxisLabel: 't (vaqt)',
       yAxisLabel: 'h (suv sathi)',
       viewBox: { x: [-0.3, 3.6], y: [-0.4, 4.2] },
@@ -213,22 +220,23 @@ export const HOSILA_ALT_SCENARIOS: Record<Exclude<HosilaScenarioId, 'radar'>, Mi
       anchorDraggable: true,
       showSecant: false,
       showTangent: true,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'tangent',
       challenge: {
         type: 'find_steepest',
         targetX: 2.9,
         tolerance: 0.45,
-        promptUz: 'Suv sathi eng tez otilib ko‘tariladigan tor bo‘g‘iz nuqtasini top!',
+        promptUz: 'Suv eng tez otilib ko‘tariladigan tor bo‘g‘iz nuqtasiga sur!',
       },
     },
-    quickReplies: ['Boshqa misol (Reels)', 'Asosiy sinovga qaytish'],
+    quickReplies: ['Boshqa misol (Reels)', 'x^3 - 3x grafigini chiz'],
   },
   reels: {
     stepIndex: 1,
-    titleUz: 'Reels / Telegram Trendi: Virusli portlash nuqtasi',
+    titleUz: 'Reels Trend Portlashi',
     speechDisplay:
-      'Unda Reels prosmotridan olamiz! Videoning jami ko‘rilishi boshqa narsa, ayni daqiqada trendga chiqib uchayotgan tezligi boshqa narsa. Nuqtani surib eng tez o‘sayotgan lahzani ushla!',
+      'Unda Reels prosmotridan olamiz! Videoning jami ko‘rilishi boshqa narsa, ayni daqiqada trendga tushib uchayotgan tezligi boshqa narsa. Nuqtani surib eng tez portlagan lahzani ushla!',
     speechTts:
       'Unda Reels prosmotridan olamiz! Videoning jami ko‘rilishi boshqa narsa, ayni daqiqada trendga chiqib uchayotgan tezligi boshqa narsa. Nuqtani surib eng tez o‘sayotgan lahzani ushla!',
     cachedAudioUrl: '/audio/lessons/hosila/reels_intro.wav',
@@ -239,123 +247,54 @@ export const HOSILA_ALT_SCENARIOS: Record<Exclude<HosilaScenarioId, 'radar'>, Mi
       id: 'hosila-reels',
       engine: 'calculus_board',
       scenario: 'reels',
-      titleUz: 'Reels Trendi: Eng tik nuqta = Algoritm portlashi!',
-      badgeUz: 'Sharoit #4 · Reels Trend',
+      mode: 'derivative',
+      titleUz: 'Reels Trendi: Algoritm portlash nuqtasi',
+      badgeUz: 'Reels misoli',
       formulaLatex: 'V(t) = \\frac{3.6}{1 + e^{-2.4(t - 1.8)}}',
       xAxisLabel: 't (soat)',
-      yAxisLabel: 'Prosmotr (×100 ming)',
+      yAxisLabel: 'Prosmotr',
       viewBox: { x: [-0.2, 3.8], y: [-0.4, 4.0] },
       fn: '3.6 / (1 + exp(-2.4 * (x - 1.8)))',
       anchorX: 0.5,
       anchorDraggable: true,
       showSecant: false,
       showTangent: true,
+      showArea: false,
       showSlopeBadge: true,
       highlightPart: 'tangent',
       challenge: {
         type: 'find_steepest',
         targetX: 1.8,
         tolerance: 0.35,
-        promptUz: 'Video algoritmga tushib ENG TEZ o‘sgan (t ≈ 1.8) nuqtani top!',
+        promptUz: 'Video algoritmga tushib ENG TEZ o‘sgan (t ≈ 1.8) joyni top!',
       },
     },
-    quickReplies: ['Radar misoliga qaytish', 'Asosiy sinovga o‘tish'],
+    quickReplies: ['Radar misoliga qaytish', 'Integral nima?'],
   },
 };
 
-export interface PresetJsonTopic {
-  id: string;
-  labelUz: string;
-  spec: MathBoardSpec;
-  introDisplay: string;
-  introTts: string;
-}
-
-export const INSTANT_JSON_MATH_PRESETS: readonly PresetJsonTopic[] = [
-  {
-    id: 'parabola-vertex',
-    labelUz: 'Parabola uchi',
-    introDisplay:
-      'Kvadrat funksiya parabolasi! Ko‘k nuqtani surib parabola uchida urinma qanday yotiq bo‘lishini ko‘r.',
-    introTts:
-      'Kvadrat funksiya parabolasi! Ko‘k nuqtani surib parabola uchida urinma qanday yotiq bo‘lishini ko‘r.',
-    spec: {
-      id: 'preset-parabola',
-      engine: 'calculus_board',
-      titleUz: 'Kvadrat funksiya va ekstremum',
-      badgeUz: 'JSON Preset · 0.05s',
-      formulaLatex: 'f(x) = 0.5x^2 - x - 0.5',
-      xAxisLabel: 'x',
-      yAxisLabel: 'y',
-      viewBox: { x: [-2.5, 4.5], y: [-2.0, 4.0] },
-      fn: '0.5 * x^2 - x - 0.5',
-      anchorX: 3.0,
-      anchorDraggable: true,
-      showTangent: true,
-      showSlopeBadge: true,
-      challenge: {
-        type: 'find_zero_slope',
-        targetX: 1.0,
-        tolerance: 0.2,
-        promptUz: 'Parabola uchini (f\'(x) = 0) barmog‘ing bilan top!',
-      },
-    },
+export const EXACT_SIN_COS_SPEC: MathBoardSpec = {
+  id: 'exact-sin-cos',
+  engine: 'calculus_board',
+  mode: 'derivative',
+  titleUz: 'Sinus to‘lqini: f(x) = sin(x), f\'(x) = cos(x)',
+  badgeUz: 'f(x) = sin(x)',
+  formulaLatex: '(\\sin x)\' = \\cos x',
+  xAxisLabel: 'x (rad)',
+  yAxisLabel: 'y',
+  viewBox: { x: [-1.6, 6.4], y: [-1.6, 1.8] },
+  fn: 'sin(x)', // EXACT amplitude 1.0 so f'(0.81) = cos(0.81) = 0.69!
+  fn2: 'cos(x)',
+  anchorX: 0.81,
+  anchorDraggable: true,
+  showSecant: false,
+  showTangent: true,
+  showArea: false,
+  showSlopeBadge: true,
+  challenge: {
+    type: 'find_zero_slope',
+    targetX: 1.5708,
+    tolerance: 0.2,
+    promptUz: 'Ko‘k P nuqtani to‘lqinning eng baland cho‘qqisiga (x ≈ 1.57) olib bor!',
   },
-  {
-    id: 'integral-riemann',
-    labelUz: 'Integral va yuza',
-    introDisplay:
-      'Integral — egri chiziq ostidagi yuzani ustunchalar yordamida o‘lchash! Ko‘k chegarani surib yuzaning qanday o‘zgarishini sinab ko‘r.',
-    introTts:
-      'Integral bu egri chiziq ostidagi yuzani ustunchalar yordamida o‘lchashdir! Ko‘k chegarani surib yuzaning qanday o‘zgarishini sinab ko‘r.',
-    spec: {
-      id: 'preset-integral',
-      engine: 'calculus_board',
-      titleUz: 'Aniq integral va Riman yig‘indisi',
-      badgeUz: 'JSON Preset · Integral',
-      formulaLatex: 'S = \\int_0^{b} (0.3x^2 + 0.6)\\,dx',
-      xAxisLabel: 'x',
-      yAxisLabel: 'f(x)',
-      viewBox: { x: [-0.5, 3.8], y: [-0.5, 4.2] },
-      fn: '0.3 * x^2 + 0.6',
-      anchorX: 2.6,
-      anchorDraggable: true,
-      showTangent: false,
-      showSlopeBadge: false,
-      integralRange: [0, 2.6],
-      riemannRects: 10,
-      highlightPart: 'area',
-      challenge: null,
-    },
-  },
-  {
-    id: 'sin-wave',
-    labelUz: 'Sinus va kosinus',
-    introDisplay:
-      'Qiziq sirni qara: $\\sin(x)$ grafigining har bir nuqtasidagi urinma qiyaligi aynan $\\cos(x)$ ga teng! Cho‘qqida hosila nol bo‘lishini tekshir.',
-    introTts:
-      'Qiziq sirni qara: sinus iks grafigining har bir nuqtasidagi urinma qiyaligi aynan kosinus iksga teng! Cho‘qqida hosila nol bo‘lishini tekshir.',
-    spec: {
-      id: 'preset-sin',
-      engine: 'calculus_board',
-      titleUz: 'Trigonometriya: (sin x)\' = cos x',
-      badgeUz: 'JSON Preset · Sinus',
-      formulaLatex: '(\\sin x)\' = \\cos x',
-      xAxisLabel: 'x (rad)',
-      yAxisLabel: 'y',
-      viewBox: { x: [-1.0, 5.2], y: [-2.2, 2.5] },
-      fn: '1.5 * sin(x)',
-      fn2: '1.5 * cos(x)',
-      anchorX: 0.4,
-      anchorDraggable: true,
-      showTangent: true,
-      showSlopeBadge: true,
-      challenge: {
-        type: 'find_zero_slope',
-        targetX: 1.57,
-        tolerance: 0.22,
-        promptUz: 'Sinus to‘lqinining eng baland cho‘qqisini (f\'(x) = 0) top!',
-      },
-    },
-  },
-];
+};
