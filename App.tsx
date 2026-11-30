@@ -109,6 +109,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { buildOfflineObjectLesson } from './lib/pwa';
 import { MirvikMvpStudio } from './components/mirvik/MirvikMvpStudio';
+import { MirvoHybridStemApp } from './src-hybrid/main';
 import {
   NonJsonResponseError,
   safeParseJson,
@@ -1849,7 +1850,7 @@ export default function App() {
       />
 
       {viewMode === 'mirvik-mvp' ? (
-        <MirvikMvpStudio />
+        <MirvoHybridStemApp />
       ) : viewMode === 'home' ? (
         <FigmaLandingOverview
           userEmail={user?.email ?? null}

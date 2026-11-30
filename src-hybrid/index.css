@@ -1,0 +1,49 @@
+/* Scoped 3Blue1Brown Dark-Mode Mafs Stage + Mobile Touch-Action Shield */
+.mirvo-hybrid-root .MafsView {
+  --mafs-bg: #0B1120 !important;
+  --mafs-fg: #E2E8F0 !important;
+  --mafs-origin-color: rgba(148, 163, 184, 0.55) !important;
+  --mafs-line-color: rgba(148, 163, 184, 0.14) !important;
+  --mafs-line-stroke-dash-style: 3, 3;
+  --grid-line-subdivision-color: rgba(148, 163, 184, 0.07) !important;
+  touch-action: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mirvo-hybrid-root .MafsView svg text {
+  fill: #CBD5E1 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 12px !important;
+}
+
+/* Strict Dark-Mode KaTeX High-Contrast Shield (NEVER black-on-black!) */
+.mirvo-hybrid-root .katex {
+  color: #F8FAFC !important;
+  font-size: 1.04em;
+}
+
+.mirvo-hybrid-root .mirvo-katex-cyan .katex,
+.mirvo-hybrid-root .mirvo-katex-cyan .katex * {
+  color: #38BDF8 !important;
+}
+
+.mirvo-hybrid-root .mirvo-katex-violet .katex,
+.mirvo-hybrid-root .mirvo-katex-violet .katex * {
+  color: #C4B5FD !important;
+}
+
+.mirvo-hybrid-root .mirvo-katex-green .katex,
+.mirvo-hybrid-root .mirvo-katex-green .katex * {
+  color: #4ADE80 !important;
+}
+
+.mirvo-hybrid-root .mirvo-katex-amber .katex,
+.mirvo-hybrid-root .mirvo-katex-amber .katex * {
+  color: #FBBF24 !important;
+}
+
+.mirvo-hybrid-root .mirvo-katex-bright .katex,
+.mirvo-hybrid-root .mirvo-katex-bright .katex * {
+  color: #F8FAFC !important;
+}

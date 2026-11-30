@@ -21,7 +21,9 @@
     "components/**/*.tsx",
     "data/**/*.ts",
     "lib/**/*.ts",
-    "types/**/*.ts"
+    "types/**/*.ts",
+    "src-hybrid/**/*.ts",
+    "src-hybrid/**/*.tsx"
   ],
   "exclude": ["node_modules", "dist", "_archive"]
 }
