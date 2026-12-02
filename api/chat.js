@@ -85,11 +85,62 @@ function sanitizeJargon(text) {
     .replace(/mazkur\s+funksiya/gi, 'bu grafik');
 }
 
-function repairLatexJsonEscapes(str) {
-  // Repair unescaped LaTeX commands inside JSON strings (e.g. "\frac", "\tan", "\sin", "\pm")
-  return str
+function repairLooseLlmJson(str) {
+  // 1) Remove trailing commas before } or ]
+  let out = str.replace(/,\s*([}\]])/g, '$1');
+
+  // 2) Repair unescaped inner double-quotes inside JSON string values
+  //    e.g. "challenge": "Pushti P nuqtani "Tekshirish" tugmasini bos!"
+  let rebuilt = '';
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+
+    if (escaped) {
+      rebuilt += ch;
+      escaped = false;
+      continue;
+    }
+
+    if (ch === '\\') {
+      rebuilt += ch;
+      if (inString) escaped = true;
+      continue;
+    }
+
+    if (ch === '"') {
+      if (!inString) {
+        inString = true;
+        rebuilt += ch;
+      } else {
+        // Check if this quote legitimately closes a JSON key or string value:
+        // Valid followers: `:`, `}`, `]`, `,` followed by `"` or `{` or number/end
+        const rest = out.slice(i + 1);
+        const isClosingQuote = /^\s*(?::|\}|\]|,\s*"[a-zA-Z0-9_]+"\s*:|$)/.test(rest);
+        if (isClosingQuote) {
+          inString = false;
+          rebuilt += ch;
+        } else {
+          rebuilt += '\\"';
+        }
+      }
+      continue;
+    }
+
+    if (inString && (ch === '\n' || ch === '\r')) {
+      rebuilt += ' ';
+      continue;
+    }
+
+    rebuilt += ch;
+  }
+
+  // 3) Repair unescaped LaTeX backslashes inside JSON strings (e.g. "\frac", "\tan", "\sin", "\pm")
+  return rebuilt
     .replace(
-      /\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx)/g,
+      /(?<!\\)\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx)/g,
       '\\\\$1'
     )
     .replace(/(?<!\\)\\(?![\\"\/bfnrtu])/g, '\\\\');
@@ -118,7 +169,7 @@ function extractJsonObject(raw) {
     } catch (e) {
       lastErr = e;
       try {
-        return JSON.parse(repairLatexJsonEscapes(cand));
+        return JSON.parse(repairLooseLlmJson(cand));
       } catch (e2) {
         lastErr = e2;
       }
@@ -134,7 +185,7 @@ Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: yangi mavzu
   }
 QOIDALAR:
 1. "speech": MAKSIMAL 1–2 ta qisqa, jonli og‘zaki o‘zbekcha gap (15–22 so‘z!). Raqamlar SO‘Z bilan ("bir yarim", "nol"), formula belgilari va inglizcha so‘zlarsiz!
-2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap (KaTeX yozganda JSON ichida ikkita teskari chiziq ishlat: "\\\\sin(x)", "\\\\frac{1}{2}").${
+2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap (qo‘shtirnoq uchun FAQAT «...» ishlat, ichki " belgisini ishlatma; KaTeX uchun "\\\\sin(x)").${
     hasAudio
       ? '\n3. "transcript": O‘quvchining ovozli xabarini aniq o‘zbekcha matnga yoz.'
       : ''
