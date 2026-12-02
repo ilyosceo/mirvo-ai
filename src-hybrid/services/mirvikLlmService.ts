@@ -95,7 +95,19 @@ export async function requestMirvikLlmTurn(
       ? data.transcript.trim()
       : undefined;
 
-  const validMoods: MirvikMood[] = ['friendly', 'angry', 'celebrate', 'calm', 'thinking'];
+  const validMoods: MirvikMood[] = [
+    'friendly',
+    'angry',
+    'teasing',
+    'thinking',
+    'celebrate',
+    'deadpan',
+    'shocked',
+    'eureka',
+    'sleepy',
+    'teacher',
+    'calm',
+  ];
   const rawMood = String(data.mood || 'friendly').toLowerCase() as MirvikMood;
   const mood: MirvikMood = validMoods.includes(rawMood) ? rawMood : 'friendly';
 

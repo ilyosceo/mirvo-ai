@@ -35,15 +35,18 @@ import {
   computeBoardTelemetry,
   parseAndValidateBoardJson,
 } from './utils/mathEngine';
+import { mirvikReflexEngine, useMirvikReflex } from './utils/reflexEngine';
 import { MirvikApiError, requestMirvikLlmTurn } from './services/mirvikLlmService';
 import { modalTtsPlayer } from './services/modalTtsService';
 import { startWavVoiceRecorder, type WavVoiceRecorderHandle } from './services/uzbekSttService';
 import { DevInspectorModal } from './components/DevInspectorModal';
 import { InlineMathText } from './components/Latex';
 import { MathBoard } from './components/MathBoard';
-import { MirvikMascot } from './components/MirvikMascot';
+import { MirvikMascot, type MirvikLookAt } from './components/MirvikMascot';
 
 type ViewStage = 'intro' | 'studio';
+
+const VOICE_TEXT_SYNC_TIMEOUT_MS = 1800;
 
 export const App: React.FC = () => {
   const isDevQueryEnabled = useMemo(() => {
@@ -79,7 +82,7 @@ export const App: React.FC = () => {
   // Autonomous teaching choreography state
   const [isAutoTeaching, setIsAutoTeaching] = useState<boolean>(false);
   const [autoTeachingTarget, setAutoTeachingTarget] = useState<'x' | 'b' | 'a'>('x');
-  const [autoTeachingMood, setAutoTeachingMood] = useState<MirvikMood>('friendly');
+  const [autoTeachingMood, setAutoTeachingMood] = useState<MirvikMood>('teacher');
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const studioBoardPanelRef = useRef<HTMLElement | null>(null);
@@ -87,11 +90,21 @@ export const App: React.FC = () => {
   const introCardRef = useRef<HTMLDivElement | null>(null);
   const wavRecorderRef = useRef<WavVoiceRecorderHandle | null>(null);
   const choreoTimelineRef = useRef<gsap.core.Timeline | null>(null);
+  const pendingRevealTimerRef = useRef<number | null>(null);
+  const turnSeqRef = useRef<number>(0);
+  const lookAtRef = useRef<MirvikLookAt>({ x: DEFAULT_BOARD_CONFIG.x, y: 0.72 });
   const mutedRef = useRef<boolean>(isMuted);
   mutedRef.current = isMuted;
 
   const model = useMemo(() => compileMathExpression(config.fn), [config.fn]);
   const telemetry = useMemo(() => computeBoardTelemetry(config, model), [config, model]);
+
+  const clearPendingRevealTimer = useCallback(() => {
+    if (pendingRevealTimerRef.current !== null) {
+      window.clearTimeout(pendingRevealTimerRef.current);
+      pendingRevealTimerRef.current = null;
+    }
+  }, []);
 
   const stopChoreography = useCallback(() => {
     if (choreoTimelineRef.current) {
@@ -101,18 +114,41 @@ export const App: React.FC = () => {
     setIsAutoTeaching(false);
   }, []);
 
+  const triggerReflexMood = useCallback((nextMood: MirvikMood) => {
+    setMood(nextMood);
+    setReactionNonce((n) => n + 1);
+  }, []);
+
+  const {
+    triggerThinkingReflex,
+    handleStudentPointDrag,
+    resetReflexZonesForNewBoard,
+  } = useMirvikReflex({
+    enabled: viewStage === 'studio',
+    mode: config.mode,
+    currentMood: mood,
+    isMainSpeaking: isSpeaking,
+    isMuted,
+    isAutoTeaching,
+    isLoadingLlm,
+    isRecordingVoice,
+    onReflexMood: triggerReflexMood,
+  });
+
   useEffect(() => {
     modalTtsPlayer.setListener((speaking, level) => {
       setIsSpeaking(speaking);
       setMouthLevel(level);
     });
     return () => {
+      clearPendingRevealTimer();
       stopChoreography();
       modalTtsPlayer.stop();
+      mirvikReflexEngine.stopActiveClip();
       modalTtsPlayer.setListener(null);
       wavRecorderRef.current?.cancel();
     };
-  }, [stopChoreography]);
+  }, [clearPendingRevealTimer, stopChoreography]);
 
   // 0.4s GPU-only GSAP Split Studio entrance animation
   useLayoutEffect(() => {
@@ -178,7 +214,12 @@ export const App: React.FC = () => {
   }, [messages, isLoadingLlm, errorState]);
 
   const runBoardChoreography = useCallback(
-    (actions: BoardChoreoAction[], startX: number, startBounds: [number, number], baseMood: MirvikMood) => {
+    (
+      actions: BoardChoreoAction[],
+      startX: number,
+      startBounds: [number, number],
+      baseMood: MirvikMood
+    ) => {
       stopChoreography();
 
       const validSteps = actions.filter(
@@ -261,7 +302,6 @@ export const App: React.FC = () => {
         cursorSec = startAt + duration;
       });
 
-      // Keep pointer visible briefly on the destination point so the learner sees where Mirvik stopped
       tl.to({}, { duration: 0.45 });
     },
     [stopChoreography]
@@ -301,14 +341,18 @@ export const App: React.FC = () => {
       const next = !prev;
       if (next) {
         modalTtsPlayer.stop();
+        mirvikReflexEngine.stopActiveClip();
       }
       return next;
     });
   }, []);
 
   const handleResetToNewTopic = useCallback(() => {
+    turnSeqRef.current += 1;
+    clearPendingRevealTimer();
     stopChoreography();
     modalTtsPlayer.stop();
+    mirvikReflexEngine.stopActiveClip();
     wavRecorderRef.current?.cancel();
     wavRecorderRef.current = null;
     setIsRecordingVoice(false);
@@ -319,12 +363,13 @@ export const App: React.FC = () => {
     setMood('friendly');
     setAttempts(0);
     setViewStage('intro');
-  }, [stopChoreography]);
+  }, [clearPendingRevealTimer, stopChoreography]);
 
   const executeStudentTurn = useCallback(
     async (opts: { text?: string; audioBase64?: string; isCheckAction?: boolean }) => {
       if (isLoadingLlm) return;
 
+      clearPendingRevealTimer();
       stopChoreography();
       modalTtsPlayer.stop();
       modalTtsPlayer.unlockAudio();
@@ -334,6 +379,11 @@ export const App: React.FC = () => {
       const cleanUserText = (opts.text || '').trim();
       const hasAudio = Boolean(opts.audioBase64 && opts.audioBase64.length > 64);
       if (!opts.isCheckAction && !cleanUserText && !hasAudio) return;
+
+      const myTurnId = ++turnSeqRef.current;
+
+      // 0ms Thinking Reflex (`thinking` face + `hmm_1` / `hmm_2` SFX)
+      triggerThinkingReflex();
 
       const isCheck = Boolean(opts.isCheckAction);
       const nextAttempts = isCheck
@@ -360,7 +410,6 @@ export const App: React.FC = () => {
       const priorHistory = messages;
       setMessages((prev) => [...prev, userMsg]);
       setIsLoadingLlm(true);
-      setMood('thinking');
 
       const snapshot: StudentBoardSnapshot = {
         fn: telemetry.fn,
@@ -382,6 +431,8 @@ export const App: React.FC = () => {
           currentChallenge: challengeText,
         });
 
+        if (myTurnId !== turnSeqRef.current) return;
+
         // Update voice bubble with exact Uzbek transcript if returned by Qwen 3.8 Omni Flash
         if (hasAudio && result.transcript) {
           setMessages((prev) =>
@@ -390,7 +441,7 @@ export const App: React.FC = () => {
         }
 
         setPatience((prev) => Math.max(5, Math.min(100, prev + result.patience_delta)));
-        if (result.mood === 'celebrate' || result.mood === 'calm') {
+        if (result.mood === 'celebrate' || result.mood === 'teacher' || result.mood === 'calm') {
           setAttempts(0);
         } else if (isCheck) {
           setAttempts(nextAttempts);
@@ -401,7 +452,10 @@ export const App: React.FC = () => {
           ? result.board_update.bounds
           : config.bounds;
 
+        // 1. Update board immediately as soon as LLM JSON arrives
         if (result.board_update.should_update) {
+          const nextCompiled = compileMathExpression(result.board_update.fn);
+          resetReflexZonesForNewBoard(nextX, nextCompiled.derivAt(nextX));
           setConfig({
             engine: 'mafs_calculus',
             fn: result.board_update.fn,
@@ -418,29 +472,51 @@ export const App: React.FC = () => {
           setChallengeText(result.board_update.challenge);
         }
 
-        setMood(result.mood);
-        setReactionNonce((n) => n + 1);
-
-        const assistantMsg: ChatMessage = {
-          id: `a-${Date.now()}`,
-          role: 'assistant',
-          content: result.display_text,
-        };
-        setMessages((prev) => [...prev, assistantMsg]);
-        setIsLoadingLlm(false);
-
         // Transition smoothly from Chat-First Intro -> Split Studio in 0.4s
         if (viewStage === 'intro') {
           setViewStage('studio');
           setStudioTransitionNonce((n) => n + 1);
         }
 
-        // Start Sentence-Pipelined OmniVoice MP3 + Autonomous Board Choreography concurrently!
-        void modalTtsPlayer.speak(result.speech, result.mood, mutedRef.current);
-        if (result.actions.length > 0) {
-          runBoardChoreography(result.actions, nextX, nextBounds, result.mood);
+        const assistantMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: result.display_text,
+        };
+
+        let revealed = false;
+        const revealTurnTextAndChoreo = () => {
+          if (revealed || myTurnId !== turnSeqRef.current) return;
+          revealed = true;
+          clearPendingRevealTimer();
+          mirvikReflexEngine.stopActiveClip();
+          setMood(result.mood);
+          setReactionNonce((n) => n + 1);
+          setMessages((prev) => [...prev, assistantMsg]);
+          setIsLoadingLlm(false);
+          if (result.actions.length > 0) {
+            runBoardChoreography(result.actions, nextX, nextBounds, result.mood);
+          }
+        };
+
+        // 2. Sync chat text reveal with voice start (or max 1.8s timeout) when Mute is OFF
+        if (mutedRef.current || !result.speech.trim()) {
+          revealTurnTextAndChoreo();
+        } else {
+          pendingRevealTimerRef.current = window.setTimeout(
+            revealTurnTextAndChoreo,
+            VOICE_TEXT_SYNC_TIMEOUT_MS
+          );
+          void modalTtsPlayer.speak(
+            result.speech,
+            result.mood,
+            false,
+            revealTurnTextAndChoreo
+          );
         }
       } catch (err: unknown) {
+        if (myTurnId !== turnSeqRef.current) return;
+        clearPendingRevealTimer();
         setIsLoadingLlm(false);
         setMood('friendly');
         modalTtsPlayer.stop();
@@ -462,14 +538,17 @@ export const App: React.FC = () => {
     [
       attempts,
       challengeText,
+      clearPendingRevealTimer,
       config.bounds,
       config.x,
       isLoadingLlm,
       messages,
       patience,
+      resetReflexZonesForNewBoard,
       runBoardChoreography,
       stopChoreography,
       telemetry,
+      triggerThinkingReflex,
       viewStage,
     ]
   );
@@ -489,6 +568,8 @@ export const App: React.FC = () => {
     if (isLoadingLlm) return;
 
     modalTtsPlayer.stop();
+    mirvikReflexEngine.stopActiveClip();
+    mirvikReflexEngine.unlockAndPreload();
     modalTtsPlayer.unlockAudio();
     modalTtsPlayer.triggerIntentPrewarm();
 
@@ -545,6 +626,8 @@ export const App: React.FC = () => {
       stopChoreography();
       const compiled = compileMathExpression(nextFn);
       if (!compiled.ok) return compiled.errorUz || 'Formula xato.';
+      const targetX = presetPatch ? presetPatch.x : config.x;
+      resetReflexZonesForNewBoard(targetX, compiled.derivAt(targetX));
       setConfig((prev) => ({
         ...prev,
         fn: compiled.normalizedExpr,
@@ -557,7 +640,7 @@ export const App: React.FC = () => {
       }
       return null;
     },
-    [stopChoreography, viewStage]
+    [config.x, resetReflexZonesForNewBoard, stopChoreography, viewStage]
   );
 
   const handleDevMode = useCallback(
@@ -703,7 +786,7 @@ export const App: React.FC = () => {
               reactionNonce={reactionNonce}
               isSpeaking={isSpeaking}
               mouthLevel={mouthLevel}
-              size={98}
+              size={104}
             />
 
             <div className="space-y-2 max-w-lg">
@@ -826,10 +909,10 @@ export const App: React.FC = () => {
         </main>
       ) : (
         /* =====================================================================
-           STAGE 2: SPLIT INTERACTIVE STUDIO (Left: Mafs + Auto Pointer, Right: Mirvik + Chat)
+           STAGE 2: SPLIT INTERACTIVE STUDIO (Left: Mafs + Auto Pointer, Right: 10-State Mirvik + Chat)
            ===================================================================== */
         <main className="flex-1 min-h-0 p-3 sm:p-4 flex flex-col lg:flex-row gap-3 sm:gap-4 overflow-hidden">
-          {/* LEFT: Interactive Mafs Board + Autonomous Mini Mirvik Choreography */}
+          {/* LEFT: Interactive Mafs Board + 60 FPS lookAtRef + 0ms Student Reflex Triggers */}
           <section ref={studioBoardPanelRef} className="flex-[54] lg:flex-[62] min-h-0 min-w-0">
             <MathBoard
               config={config}
@@ -840,7 +923,9 @@ export const App: React.FC = () => {
               autoTeachingActive={isAutoTeaching}
               autoTeachingTarget={autoTeachingTarget}
               autoTeachingMood={autoTeachingMood}
+              lookAtRef={lookAtRef}
               onUserPointerInterrupt={stopChoreography}
+              onStudentPointDrag={handleStudentPointDrag}
               onCheckChallenge={() => void executeStudentTurn({ isCheckAction: true })}
               onPointChange={(nx) =>
                 setConfig((prev) => (prev.x === nx ? prev : { ...prev, x: nx }))
@@ -849,12 +934,12 @@ export const App: React.FC = () => {
             />
           </section>
 
-          {/* RIGHT: Minimalist Circle Mirvik + Patience + Live Chat + WAV Mic */}
+          {/* RIGHT: 10-State Mirvik + Patience + Voice-Synced Chat + WAV Mic */}
           <section
             ref={studioChatPanelRef}
             className="flex-[46] lg:flex-[38] min-h-0 min-w-0 bg-white border border-[#E2E8F0] rounded-[24px] shadow-[0_10px_32px_rgba(15,23,42,0.06)] flex flex-col overflow-hidden"
           >
-            {/* Companion Header: Minimalist Circle Mirvik + Sabr Shkalasi */}
+            {/* Companion Header: 10-State Mirvik + Sabr Shkalasi */}
             <div className="shrink-0 px-4 py-3 bg-gradient-to-r from-[#F0F9FF] via-[#FFFFFF] to-[#FFFBEB] border-b border-[#F1F5F9] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <MirvikMascot
@@ -863,7 +948,8 @@ export const App: React.FC = () => {
                   isSpeaking={isSpeaking}
                   mouthLevel={mouthLevel}
                   telemetry={telemetry}
-                  size={68}
+                  lookAtRef={lookAtRef}
+                  size={74}
                 />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">

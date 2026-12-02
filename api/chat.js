@@ -110,8 +110,8 @@ function extractJsonObject(raw) {
 
 function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake, hasAudio) {
   return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, do‘stona hazil-chaqish ("polvon", "dangasaxon", "bezzukcha") bilan matematikani doskada O‘ZING HARAKATLANIB tushuntiradigan AI ustozsan. Quruq darslik so‘zlari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") QAT'IYAN TAQIQLANGAN.
-Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: 1-xato->friendly(-10), 2-marta shoshqaloq xato->angry(-15), 3+ xato yoki "tushunmadim"->calm(+10, yumshoq sodda hayotiy misol), to‘g‘ri(|derivative|<0.08)->celebrate(+15).${
-    forceCalmAutoBrake ? ' HOZIR SHART RAVISHDA mood="calm"!' : ''
+Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: yangi mavzu tushuntirganda->"teacher" yoki "friendly", kashfiyot/siri ochilganda->"eureka", 1-xato->"teasing"(-10), 2-marta shoshqaloq xato->"angry"(-15), 3+ xato yoki "tushunmadim"->"teacher"(+10, yumshoq sodda hayotiy misol), to‘g‘ri(|derivative|<0.08)->"celebrate"(+15).${
+    forceCalmAutoBrake ? ' HOZIR SHART RAVISHDA mood="teacher"!' : ''
   }
 QOIDALAR:
 1. "speech": MAKSIMAL 1–2 ta qisqa, jonli og‘zaki o‘zbekcha gap (15–22 so‘z!). Raqamlar SO‘Z bilan ("bir yarim", "nol"), formula belgilari va inglizcha so‘zlarsiz!
@@ -404,10 +404,22 @@ export default async function handler(req, res) {
           continue;
         }
 
-        const validMoods = ['friendly', 'angry', 'celebrate', 'calm', 'thinking'];
+        const validMoods = [
+          'friendly',
+          'angry',
+          'teasing',
+          'thinking',
+          'celebrate',
+          'deadpan',
+          'shocked',
+          'eureka',
+          'sleepy',
+          'teacher',
+          'calm',
+        ];
         const parsedMood = String(parsed.mood || 'friendly').toLowerCase();
         const mood = forceCalmAutoBrake
-          ? 'calm'
+          ? 'teacher'
           : validMoods.includes(parsedMood)
             ? parsedMood
             : 'friendly';

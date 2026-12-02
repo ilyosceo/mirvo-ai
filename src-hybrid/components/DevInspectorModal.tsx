@@ -42,11 +42,16 @@ const MODE_TABS: Array<{ id: BoardMode; label: string; icon: React.ReactNode }> 
 ];
 
 const MOOD_BUTTONS: Array<{ id: MirvikMood; label: string; dotClass: string }> = [
-  { id: 'friendly', label: 'Samimiy', dotClass: 'bg-[#2563EB]' },
-  { id: 'angry', label: 'Jahldor', dotClass: 'bg-[#F43F5E]' },
-  { id: 'celebrate', label: 'Quvonchli', dotClass: 'bg-[#22C55E]' },
-  { id: 'calm', label: 'Bosiq', dotClass: 'bg-[#7C3AED]' },
-  { id: 'thinking', label: 'O‘ylayapti', dotClass: 'bg-[#F59E0B]' },
+  { id: 'friendly', label: 'Friendly', dotClass: 'bg-[#3B66F5]' },
+  { id: 'angry', label: 'Angry', dotClass: 'bg-[#F0442C]' },
+  { id: 'teasing', label: 'Teasing', dotClass: 'bg-[#6366F1]' },
+  { id: 'thinking', label: 'Thinking', dotClass: 'bg-[#F59E0B]' },
+  { id: 'celebrate', label: 'Celebrate', dotClass: 'bg-[#22C55E]' },
+  { id: 'deadpan', label: 'Deadpan', dotClass: 'bg-[#64748B]' },
+  { id: 'shocked', label: 'Shocked', dotClass: 'bg-[#EC4899]' },
+  { id: 'eureka', label: 'Eureka', dotClass: 'bg-[#EAB308]' },
+  { id: 'sleepy', label: 'Sleepy', dotClass: 'bg-[#38BDF8]' },
+  { id: 'teacher', label: 'Teacher', dotClass: 'bg-[#1D4ED8]' },
 ];
 
 export const DevInspectorModal: React.FC<DevInspectorModalProps> = ({

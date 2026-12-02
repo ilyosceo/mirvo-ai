@@ -165,7 +165,14 @@ class ModalOmniVoicePlayer {
     signal: AbortSignal
   ): Promise<Blob | null> {
     const directBase = resolveDirectModalBaseUrl();
-    const ttsMood = mood === 'thinking' ? 'friendly' : mood;
+    const ttsMood =
+      mood === 'angry' || mood === 'shocked'
+        ? 'angry'
+        : mood === 'celebrate' || mood === 'eureka'
+          ? 'celebrate'
+          : mood === 'teacher' || mood === 'calm' || mood === 'sleepy' || mood === 'deadpan'
+            ? 'calm'
+            : 'friendly';
     const payload = JSON.stringify({
       text: sentence,
       mood: ttsMood,
@@ -231,20 +238,35 @@ class ModalOmniVoicePlayer {
    * Splits `speech` into sentences, dispatches Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
    * while Sentence 2+ preloads in the background for seamless back-to-back playback.
    */
-  async speak(speech: string, mood: MirvikMood, muted = false): Promise<void> {
+  async speak(
+    speech: string,
+    mood: MirvikMood,
+    muted = false,
+    onFirstPlaybackStart?: () => void
+  ): Promise<void> {
     this.stop();
 
     if (muted || !speech.trim()) {
+      onFirstPlaybackStart?.();
       return;
     }
 
     const sentences = splitIntoPipelineSentences(speech);
-    if (sentences.length === 0) return;
+    if (sentences.length === 0) {
+      onFirstPlaybackStart?.();
+      return;
+    }
 
     this.lastWarmupAt = Date.now();
     const myToken = this.tokenCounter;
     const controller = new AbortController();
     this.abortController = controller;
+    let notifiedStart = false;
+    const fireFirstStart = () => {
+      if (notifiedStart) return;
+      notifiedStart = true;
+      onFirstPlaybackStart?.();
+    };
 
     // Kick off Sentence 1 immediately and preload Sentence 2+ concurrently in background!
     const sentencePromises = sentences.map((sent) =>
@@ -264,9 +286,12 @@ class ModalOmniVoicePlayer {
       this.activeObjectUrl = playUrl;
 
       const isLast = i === sentencePromises.length - 1;
-      await this.playAudioUrl(playUrl, myToken, isLast);
+      await this.playAudioUrl(playUrl, myToken, isLast, i === 0 ? fireFirstStart : undefined);
       this.lastWarmupAt = Date.now();
     }
+
+    // Ensure text still reveals even if network/TTS failed
+    fireFirstStart();
 
     if (myToken === this.tokenCounter) {
       this.listener?.(false, 0);
@@ -276,7 +301,8 @@ class ModalOmniVoicePlayer {
   private playAudioUrl(
     src: string,
     activeToken: number,
-    resetListenerOnEnd: boolean
+    resetListenerOnEnd: boolean,
+    onStarted?: () => void
   ): Promise<void> {
     return new Promise((resolve) => {
       if (activeToken !== this.tokenCounter) {
@@ -337,7 +363,15 @@ class ModalOmniVoicePlayer {
       this.listener?.(true, 0.35);
       this.rafId = requestAnimationFrame(tick);
 
-      audio.play().catch(() => cleanup());
+      audio
+        .play()
+        .then(() => {
+          onStarted?.();
+        })
+        .catch(() => {
+          onStarted?.();
+          cleanup();
+        });
     });
   }
 }

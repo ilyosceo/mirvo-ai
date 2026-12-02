@@ -17,7 +17,7 @@ import {
   type CompiledMathModel,
 } from '../utils/mathEngine';
 import { InlineMathText, Latex } from './Latex';
-import { MiniMirvikPointer } from './MirvikMascot';
+import { MiniMirvikPointer, type MirvikLookAt } from './MirvikMascot';
 
 export interface MathBoardProps {
   config: BoardConfig;
@@ -28,7 +28,9 @@ export interface MathBoardProps {
   autoTeachingActive?: boolean;
   autoTeachingTarget?: 'x' | 'b' | 'a';
   autoTeachingMood?: MirvikMood;
+  lookAtRef?: React.MutableRefObject<MirvikLookAt>;
   onUserPointerInterrupt?: () => void;
+  onStudentPointDrag?: (x: number, fx: number, dfx: number) => void;
   onCheckChallenge: () => void;
   onPointChange: (nextX: number) => void;
   onBoundsChange: (nextBounds: [number, number]) => void;
@@ -52,14 +54,29 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   autoTeachingActive = false,
   autoTeachingTarget = 'x',
   autoTeachingMood = 'friendly',
+  lookAtRef,
   onUserPointerInterrupt,
+  onStudentPointDrag,
   onCheckChallenge,
   onPointChange,
   onBoundsChange,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const pointerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const userPointerDownRef = useRef<boolean>(false);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 720, h: 460 });
+
+  useEffect(() => {
+    const clearDrag = () => {
+      userPointerDownRef.current = false;
+    };
+    window.addEventListener('pointerup', clearDrag, { passive: true });
+    window.addEventListener('pointercancel', clearDrag, { passive: true });
+    return () => {
+      window.removeEventListener('pointerup', clearDrag);
+      window.removeEventListener('pointercancel', clearDrag);
+    };
+  }, []);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -111,8 +128,16 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   });
 
   useEffect(() => {
+    const nx = Number(pMovable.x.toFixed(3));
+    const ny = safeCurveY(nx);
+    if (lookAtRef) {
+      lookAtRef.current = { x: nx, y: ny };
+    }
     if (Math.abs(pMovable.x - config.x) > 1e-3) {
-      onPointChange(Number(pMovable.x.toFixed(3)));
+      onPointChange(nx);
+      if (userPointerDownRef.current && !autoTeachingActive) {
+        onStudentPointDrag?.(nx, ny, model.derivAt(nx));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pMovable.x]);
@@ -149,6 +174,9 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   const rawPy = model.evalAt(px);
   const hasValidPoint = Number.isFinite(rawPy);
   const py = hasValidPoint ? rawPy : 0;
+  if (lookAtRef) {
+    lookAtRef.current = { x: px, y: py };
+  }
   const slope = model.derivAt(px);
   const hasValidTangent = hasValidPoint && Number.isFinite(slope);
 
@@ -229,6 +257,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
     <div
       ref={stageRef}
       onPointerDownCapture={() => {
+        userPointerDownRef.current = true;
         onUserPointerInterrupt?.();
       }}
       style={{ touchAction: 'none' }}

@@ -1,6 +1,30 @@
 export type BoardMode = 'hybrid' | 'derivative' | 'integral' | 'json';
 
-export type MirvikMood = 'friendly' | 'angry' | 'celebrate' | 'calm' | 'thinking';
+export type MirvikMood =
+  | 'friendly'
+  | 'angry'
+  | 'teasing'
+  | 'thinking'
+  | 'celebrate'
+  | 'deadpan'
+  | 'shocked'
+  | 'eureka'
+  | 'sleepy'
+  | 'teacher'
+  | 'calm';
+
+export const MIRVIK_TEN_MOODS: ReadonlyArray<Exclude<MirvikMood, 'calm'>> = [
+  'friendly',
+  'angry',
+  'teasing',
+  'thinking',
+  'celebrate',
+  'deadpan',
+  'shocked',
+  'eureka',
+  'sleepy',
+  'teacher',
+];
 
 export interface BoardLayersConfig {
   derivative: boolean;
