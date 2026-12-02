@@ -34,6 +34,8 @@ import { adaptMirvoSceneWithQwen } from './lib/qwenSceneAdapter.js';
 import { runMirvikTurn, type MirvikTurnRequest } from './lib/mirvikTutorEngine.js';
 import mirvikMafsApp from './api/tutor/mirvik-mafs.js';
 import ttsProxyApp from './api/speech/tts.js';
+import chatProxyHandler from './api/chat.js';
+import speakProxyHandler from './api/speak.js';
 import {
   applyRateLimitHeaders,
   checkIpRateLimit,
@@ -293,6 +295,12 @@ async function startServer() {
     }
   });
 
+  app.post('/api/chat', (req, res) => {
+    void chatProxyHandler(req, res);
+  });
+  app.post('/api/speak', (req, res) => {
+    void speakProxyHandler(req, res);
+  });
   app.use('/api/tutor/mirvik-mafs', mirvikMafsApp);
   app.use('/api/speech/tts', ttsProxyApp);
   app.use('/api/tts', ttsProxyApp);

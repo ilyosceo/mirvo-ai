@@ -103,7 +103,7 @@ export const FORMULA_PRESETS: FormulaPresetItem[] = [
 ];
 
 export const INITIAL_LESSON_CHALLENGE =
-  "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor va «Tekshirish» ni bos!";
+  "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor!";
 
 export const INITIAL_MIRVIK_GREETING =
   "Salom polvon! Doskadagi ko‘k $\\sin(x)$ to‘lqinini ko‘ryapsanmi? Pushti P nuqtani barmog‘ing bilan eng baland cho‘qqiga surib ko‘r — yoki pastdan istalgan savolingni so‘ra!";

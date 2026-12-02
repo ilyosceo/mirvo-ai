@@ -3,11 +3,11 @@ import type { MirvikMood } from '../types/board';
 export type SpeakingStateListener = (isSpeaking: boolean, mouthLevel: number) => void;
 
 /**
- * Modal.com OmniVoice Audio Controller (`/speak`).
+ * Same-origin `/api/speak` Modal OmniVoice Audio Controller.
+ * - Zero CORS issues (proxied via Vercel `/api/speak`).
  * - Strictly NEVER uses `window.speechSynthesis`.
- * - Gracefully runs in silent text-only mode if `VITE_MODAL_TTS_URL` is empty.
- * - Supports instant barge-in cancellation ("To‘xta" button or new student question).
- * - Drives 60 FPS GSAP mouth sync via Web Audio API AnalyserNode.
+ * - Gracefully stays silent when `/api/speak` returns 204 or when muted.
+ * - Supports instant barge-in cancellation ("To‘xta" button or new question).
  */
 class ModalOmniVoicePlayer {
   private audioEl: HTMLAudioElement | null = null;
@@ -66,9 +66,6 @@ class ModalOmniVoicePlayer {
     return this.audioEl;
   }
 
-  /**
-   * Immediately stops any active or in-flight Modal TTS audio (barge-in).
-   */
   stop() {
     this.tokenCounter += 1;
     if (this.abortController) {
@@ -96,14 +93,10 @@ class ModalOmniVoicePlayer {
     this.listener?.(false, 0);
   }
 
-  async speak(speech: string, mood: MirvikMood): Promise<void> {
+  async speak(speech: string, mood: MirvikMood, muted = false): Promise<void> {
     this.stop();
 
-    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-    const rawModalUrl = (env?.VITE_MODAL_TTS_URL || '').trim().replace(/\/+$/, '');
-
-    // If VITE_MODAL_TTS_URL is empty, work silently in text mode (NEVER use speechSynthesis!)
-    if (!rawModalUrl || !speech.trim()) {
+    if (muted || !speech.trim()) {
       return;
     }
 
@@ -111,12 +104,8 @@ class ModalOmniVoicePlayer {
     const controller = new AbortController();
     this.abortController = controller;
 
-    const speakEndpoint = rawModalUrl.endsWith('/speak')
-      ? rawModalUrl
-      : `${rawModalUrl}/speak`;
-
     try {
-      const resp = await fetch(speakEndpoint, {
+      const resp = await fetch('/api/speak', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -129,7 +118,7 @@ class ModalOmniVoicePlayer {
         signal: controller.signal,
       });
 
-      if (!resp.ok || myToken !== this.tokenCounter) {
+      if (resp.status === 204 || !resp.ok || myToken !== this.tokenCounter) {
         return;
       }
 
@@ -144,8 +133,7 @@ class ModalOmniVoicePlayer {
         };
         const b64 = json.audioBase64 || json.audio_base64 || '';
         if (!b64) return;
-        const mime = json.mimeType || 'audio/mpeg';
-        playSrc = `data:${mime};base64,${b64}`;
+        playSrc = `data:${json.mimeType || 'audio/mpeg'};base64,${b64}`;
       } else {
         const blob = await resp.blob();
         if (!blob.size) return;
@@ -163,7 +151,6 @@ class ModalOmniVoicePlayer {
 
       await this.playAudioUrl(playSrc, myToken);
     } catch {
-      // Silent graceful degradation if network/Modal is unreachable or aborted
       if (myToken === this.tokenCounter) {
         this.listener?.(false, 0);
       }
@@ -213,11 +200,7 @@ class ModalOmniVoicePlayer {
               sumSq += norm * norm;
             }
             const rms = Math.sqrt(sumSq / samples.length);
-            if (rms > 0.008) {
-              level = Math.min(1, rms * 4.5);
-            } else {
-              level = 0.08;
-            }
+            level = rms > 0.008 ? Math.min(1, rms * 4.5) : 0.08;
           }
           this.listener?.(true, level);
         }

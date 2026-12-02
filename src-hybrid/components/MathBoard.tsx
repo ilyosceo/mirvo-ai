@@ -9,7 +9,7 @@ import {
   Text as MafsText,
   useMovablePoint,
 } from 'mafs';
-import { Target } from 'lucide-react';
+import { CheckCircle2, Target } from 'lucide-react';
 import type { BoardConfig, BoardTelemetry } from '../types/board';
 import {
   computeIntegralAndPolygons,
@@ -23,6 +23,8 @@ export interface MathBoardProps {
   model: CompiledMathModel;
   telemetry: BoardTelemetry;
   challengeText: string;
+  isChecking?: boolean;
+  onCheckChallenge: () => void;
   onPointChange: (nextX: number) => void;
   onBoundsChange: (nextBounds: [number, number]) => void;
 }
@@ -41,6 +43,8 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   model,
   telemetry,
   challengeText,
+  isChecking = false,
+  onCheckChallenge,
   onPointChange,
   onBoundsChange,
 }) => {
@@ -348,7 +352,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
         </MafsText>
       </Mafs>
 
-      {/* Clean 1-Line Lesson Challenge Pill (strictly overflow: visible — zero KaTeX scrollbars!) */}
+      {/* Clean 1-Line Lesson Challenge Pill + "Tekshirish" Button (overflow: visible — zero KaTeX scrollbars!) */}
       {challengeText && (
         <div
           style={{ overflow: 'visible' }}
@@ -356,14 +360,29 @@ export const MathBoard: React.FC<MathBoardProps> = ({
         >
           <div
             style={{ overflow: 'visible' }}
-            className="max-w-full px-3.5 py-2 rounded-xl bg-[#070B14]/92 border border-slate-700/80 backdrop-blur-md shadow-lg flex items-center gap-2 text-xs sm:text-[13px] text-[#F8FAFC] overflow-visible"
+            className="pointer-events-auto max-w-full px-3.5 py-2 rounded-2xl bg-[#070B14]/95 border border-slate-700/85 backdrop-blur-md shadow-xl flex items-center justify-between gap-3 text-xs sm:text-[13px] text-[#F8FAFC] overflow-visible"
           >
-            <Target className="w-4 h-4 text-[#F43F5E] shrink-0" />
-            <InlineMathText
-              text={challengeText}
-              mathTone="green"
-              className="leading-snug overflow-visible"
-            />
+            <div
+              style={{ overflow: 'visible' }}
+              className="flex items-center gap-2 min-w-0 overflow-visible"
+            >
+              <Target className="w-4 h-4 text-[#F43F5E] shrink-0" />
+              <InlineMathText
+                text={challengeText}
+                mathTone="green"
+                className="leading-snug overflow-visible"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={isChecking}
+              onClick={onCheckChallenge}
+              className="h-8 sm:h-9 px-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 active:scale-[0.98] text-[#070B14] font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all shadow-[0_0_14px_rgba(34,197,94,0.28)]"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Tekshirish</span>
+            </button>
           </div>
         </div>
       )}
