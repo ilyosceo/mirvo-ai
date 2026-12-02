@@ -85,27 +85,46 @@ function sanitizeJargon(text) {
     .replace(/mazkur\s+funksiya/gi, 'bu grafik');
 }
 
+function repairLatexJsonEscapes(str) {
+  // Repair unescaped LaTeX commands inside JSON strings (e.g. "\frac", "\tan", "\sin", "\pm")
+  return str
+    .replace(
+      /\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx)/g,
+      '\\\\$1'
+    )
+    .replace(/(?<!\\)\\(?![\\"\/bfnrtu])/g, '\\\\');
+}
+
 function extractJsonObject(raw) {
   const trimmed = String(raw || '').trim();
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    // continue
-  }
+  const candidates = [trimmed];
+
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced?.[1]) {
-    try {
-      return JSON.parse(fenced[1].trim());
-    } catch {
-      // continue
-    }
+    candidates.push(fenced[1].trim());
   }
+
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');
   if (start >= 0 && end > start) {
-    return JSON.parse(trimmed.slice(start, end + 1));
+    candidates.push(trimmed.slice(start, end + 1));
   }
-  throw new Error('LLM yaroqli JSON qaytarmadi.');
+
+  let lastErr = null;
+  for (const cand of candidates) {
+    if (!cand) continue;
+    try {
+      return JSON.parse(cand);
+    } catch (e) {
+      lastErr = e;
+      try {
+        return JSON.parse(repairLatexJsonEscapes(cand));
+      } catch (e2) {
+        lastErr = e2;
+      }
+    }
+  }
+  throw lastErr || new Error('LLM yaroqli JSON qaytarmadi.');
 }
 
 function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake, hasAudio) {
@@ -115,33 +134,32 @@ Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: yangi mavzu
   }
 QOIDALAR:
 1. "speech": MAKSIMAL 1–2 ta qisqa, jonli og‘zaki o‘zbekcha gap (15–22 so‘z!). Raqamlar SO‘Z bilan ("bir yarim", "nol"), formula belgilari va inglizcha so‘zlarsiz!
-2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap ($x^3 - 3x$, $f'(x) = 0$ kabi KaTeX mumkin).${
+2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap (KaTeX yozganda JSON ichida ikkita teskari chiziq ishlat: "\\\\sin(x)", "\\\\frac{1}{2}").${
     hasAudio
       ? '\n3. "transcript": O‘quvchining ovozli xabarini aniq o‘zbekcha matnga yoz.'
       : ''
   }
 4. "board_update": Mavzuga mos funksiya tanla ("Hosila nima?" -> fn:"0.25 * x^2", mode:"derivative", layers.tangent:true; "Integral siri" -> fn:"sin(x)", mode:"integral", bounds:[0, 3.14], layers.integral:true, layers.riemann:true, layers.tangent:false; "Parabola uchi" -> fn:"0.5 * x^2 - 1.5", mode:"derivative", layers.tangent:true; "x^3 - 3x grafigi" -> fn:"x^3 - 3*x", mode:"derivative", layers.tangent:true). Yangi mavzu/funksiya bo‘lsa "should_update": true, aks holda false.
-5. "actions" (AVTONOM DARS XOREOGRAFIYASI): Gapirib tushuntirayotgan paytingda doskadagi P nuqtani ("move_x") yoki integral chegarasini ("move_b") 2–3 qadamda silliq yurgizib ko‘rsat! Masalan hosilada P ni qiya joydan cho‘qqiga olib bor, integralda move_b ni 0.6 dan 3.14 gacha kengaytir!
+5. "actions" (AVTONOM DARS XOREOGRAFIYASI): Gapirib tushuntirayotgan paytingda doskadagi P nuqtani ("move_x") yoki integral chegarasini ("move_b") 2–3 qadamda silliq yurgizib ko‘rsat!
 
-FAQAT QAT'IY JSON QAYTAR:
-{
-  "transcript": "",
+FAQAT QAT'IY JSON QAYTAR (boshqa hech qanday izoh yozma):
+{${hasAudio ? '\n  "transcript": "O‘quvchining aytgan gapi",' : ''}
   "speech": "Qisqa jonli o‘zbekcha gap, raqamlar so‘z bilan",
   "display_text": "Chatdagi qisqa tushunarli matn",
-  "mood": "friendly",
+  "mood": "teacher",
   "patience_delta": 0,
   "board_update": {
     "should_update": true,
-    "fn": "sin(x)",
+    "fn": "0.25 * x^2",
     "mode": "derivative",
-    "x": 0.4,
+    "x": 1.6,
     "bounds": [0, 3.14],
     "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 20 },
-    "challenge": "Qisqa amaliy topshiriq"
+    "challenge": "Pushti P nuqtani f'(x) = 0 bo‘ladigan joyga olib bor!"
   },
   "actions": [
-    { "delay": 0.2, "move_x": 0.5, "mood": "friendly" },
-    { "delay": 1.6, "move_x": 1.57, "mood": "celebrate" }
+    { "delay": 0.2, "move_x": 1.6, "mood": "teacher" },
+    { "delay": 1.4, "move_x": 0.0, "mood": "eureka" }
   ]
 }`;
 }
@@ -151,8 +169,8 @@ function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
   if (configuredModel) list.push(configuredModel);
   if (baseUrl.includes('aliyuncs.com')) {
     const defaults = hasAudio
-      ? ['qwen3.8-omni-flash', 'qwen-omni-turbo']
-      : ['qwen3.8-omni-flash', 'qwen-flash', 'qwen-plus'];
+      ? ['qwen3.8-omni-flash', 'qwen3-omni-flash', 'qwen-omni-turbo']
+      : ['qwen3.8-omni-flash', 'qwen3.5-plus', 'qwen-plus'];
     for (const m of defaults) {
       if (!list.includes(m)) list.push(m);
     }
@@ -170,22 +188,26 @@ function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
 async function postChatCompletionWithRetry(endpoint, apiKey, basePayload, isDashScope, isOmni) {
   const attempts = [];
 
-  // Attempt 1: Full fast non-thinking config
+  // Attempt 1: Optimal fast non-thinking config tailored to Omni vs Text models
   const firstPayload = { ...basePayload };
   if (isDashScope) {
     firstPayload.enable_thinking = false;
     if (isOmni) {
+      // DashScope Qwen Omni models require modalities=['text'] and reject response_format
       firstPayload.modalities = ['text'];
+      delete firstPayload.response_format;
     }
   } else {
     firstPayload.reasoning_effort = 'none';
   }
   attempts.push(firstPayload);
 
-  // Attempt 2: Fallback without provider-specific thinking/response_format flags if provider returns 400
+  // Attempt 2: Strip optional flags only if upstream rejects unknown params with 400/422
   const fallbackPayload = { ...basePayload };
   if (isOmni && isDashScope) {
     fallbackPayload.modalities = ['text'];
+    delete fallbackPayload.response_format;
+  } else if (!isDashScope) {
     delete fallbackPayload.response_format;
   }
   attempts.push(fallbackPayload);
@@ -368,8 +390,8 @@ export default async function handler(req, res) {
           ...historyMessages,
           { role: 'user', content: userContent },
         ],
-        temperature: 0.35,
-        max_tokens: 280,
+        temperature: 0.3,
+        max_tokens: 550,
         response_format: { type: 'json_object' },
       };
 
