@@ -182,9 +182,6 @@ export const App: React.FC = () => {
       setMessages((prev) => [...prev, userMsg]);
       setIsLoadingLlm(true);
 
-      // 0.1s instant alive thinking reaction ("Hmm, qani ko‘raylik...") while LLM runs
-      modalTtsPlayer.playQuickThinkReaction(mutedRef.current);
-
       const snapshot: StudentBoardSnapshot = {
         fn: telemetry.fn,
         x: telemetry.x,

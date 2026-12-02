@@ -46,7 +46,7 @@ export default async function handler(req, res) {
 
   const text = String(body.text || '').trim();
   const mood = String(body.mood || 'friendly').trim().toLowerCase();
-  const num_step = Math.max(14, Math.min(32, Number(body.num_step) || 18));
+  const num_step = Math.max(8, Math.min(32, Number(body.num_step) || 12));
 
   if (!text) {
     res.status(204).end();

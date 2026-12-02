@@ -334,7 +334,7 @@ class MirvikOmniVoice:
         self,
         text: str,
         speed: float = 1.0,
-        num_step: int = 18,
+        num_step: int = 12,
         mood: str = "friendly",
     ) -> Any:
         import numpy as np
@@ -349,7 +349,7 @@ class MirvikOmniVoice:
         speed_mul = 1.0 if has_dedicated_ref else float(EMOTION_SPECS[mood_key]["speed_mul"])
 
         safe_speed = max(0.75, min(1.45, float(speed or 1.0) * speed_mul))
-        safe_steps = max(14, min(32, int(num_step or 18)))
+        safe_steps = max(8, min(32, int(num_step or 12)))
 
         prompts = [prompt_obj for _ in chunks]
         langs = ["uz" for _ in chunks]
@@ -388,7 +388,7 @@ class MirvikOmniVoice:
         self,
         text: str,
         speed: float = 1.0,
-        num_step: int = 18,
+        num_step: int = 12,
         mood: str = "friendly",
         out_format: str = "mp3",
     ) -> tuple[bytes, str]:
@@ -399,7 +399,7 @@ class MirvikOmniVoice:
             return b"", "audio/mpeg"
         eff_mood = mood if mood in EMOTION_SPECS else "friendly"
         eff_speed = round(max(0.75, min(1.45, float(speed or 1.0))), 2)
-        eff_steps = max(14, min(32, int(num_step or 18)))
+        eff_steps = max(8, min(32, int(num_step or 12)))
         fmt = "wav" if out_format == "wav" else "mp3"
 
         cache_key = f"{fmt}:{eff_mood}:{eff_speed}:{eff_steps}:{clean_text}"
@@ -431,11 +431,20 @@ class MirvikOmniVoice:
         return wav_bytes, "audio/wav"
 
     @modal.method()
+    def ping(self) -> Dict[str, Any]:
+        return {
+            "ok": True,
+            "warm": True,
+            "gpu": getattr(self, "gpu_name", "cuda"),
+            "sampleRate": getattr(self, "sample_rate", 24000),
+        }
+
+    @modal.method()
     def synthesize(
         self,
         text: str,
         speed: float = 1.0,
-        num_step: int = 18,
+        num_step: int = 12,
         mood: str = "friendly",
         out_format: str = "mp3",
     ) -> bytes:
@@ -465,7 +474,7 @@ class MirvikOmniVoice:
             mood: Optional[str] = "friendly"
             ttsMood: Optional[str] = None
             speed: Optional[float] = 1.0
-            num_step: Optional[int] = 18
+            num_step: Optional[int] = 12
             format: Optional[str] = "mp3"
 
         @gpu_web.get("/health")
@@ -491,7 +500,7 @@ class MirvikOmniVoice:
             audio_bytes, mime = self._synthesize_encoded(
                 text=raw_text,
                 speed=float(payload.speed or 1.0),
-                num_step=int(payload.num_step or 18),
+                num_step=int(payload.num_step or 12),
                 mood=eff_mood,
                 out_format=out_fmt,
             )
@@ -597,7 +606,7 @@ def fastapi_app():
         pitch: Optional[float] = 1.0
         speed: Optional[float] = 1.0
         rate: Optional[float] = None
-        num_step: Optional[int] = 18
+        num_step: Optional[int] = 12
 
     class BatchSpeakItem(BaseModel):
         id: str
@@ -652,6 +661,13 @@ def fastapi_app():
             "voice_ref": "mirvik_ref.wav",
         }
 
+    @web.get("/warmup")
+    @web.post("/warmup")
+    async def warmup_gpu():
+        synth = MirvikOmniVoice()
+        info = await synth.ping.remote.aio()
+        return info
+
     @web.post("/speak")
     @web.post("/tts")
     @web.post("/api/speech/tts")
@@ -676,7 +692,7 @@ def fastapi_app():
             eff_mood = "friendly"
         eff_speed = float(payload.rate if payload.rate is not None else (payload.speed or 1.0))
         eff_speed = round(max(0.75, min(1.45, eff_speed)), 2)
-        eff_steps = max(14, min(32, int(payload.num_step or 18)))
+        eff_steps = max(8, min(32, int(payload.num_step or 12)))
 
         cache_key = f"mp3:{eff_mood}:{eff_speed}:{eff_steps}:{raw_text}"
         audio_bytes = tts_ram_cache.get(cache_key)

@@ -2,20 +2,52 @@ import type { MirvikMood } from '../types/board';
 
 export type SpeakingStateListener = (isSpeaking: boolean, mouthLevel: number) => void;
 
-const GPU_DIRECT_MODAL_URL =
+const DEFAULT_GPU_DIRECT_MODAL_URL =
   'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 
-const QUICK_THINK_CLIPS = [
-  '/audio/reactions/think_quick_1.mp3',
-  '/audio/reactions/think_quick_2.mp3',
-];
+function resolveDirectModalBaseUrl(): string {
+  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const configured = (env?.VITE_MODAL_TTS_URL || '').trim().replace(/\/+$/, '');
+  if (configured && !/PASTE_YOUR_MODAL_URL/i.test(configured)) {
+    return configured.replace(/\/(speak|tts|warmup)$/, '');
+  }
+  return DEFAULT_GPU_DIRECT_MODAL_URL;
+}
 
 /**
- * Low-Latency Direct Modal GPU MP3 Audio Controller:
- * - Pre-warms GPU container on page load (`/warmup`) so cold-start finishes behind the scenes.
- * - Plays instant <50ms cached thinking reaction (`think_quick_*.mp3`) while LLM thinks.
- * - Calls Modal GPU `/speak` (96 kbps MP3, CORS enabled) directly — zero Vercel/CPU relay hops,
- *   with seamless `/api/speak` fallback.
+ * Splits spoken Uzbek text into natural sentence chunks for low-latency sentence pipelining.
+ *Sentence 1 plays immediately while Sentence 2 preloads concurrently in the background.
+ */
+export function splitIntoPipelineSentences(rawSpeech: string): string[] {
+  const cleaned = (rawSpeech || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
+
+  const rawParts = cleaned
+    .split(/(?<=[.!?…])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (rawParts.length <= 1) {
+    return [cleaned];
+  }
+
+  const merged: string[] = [];
+  for (const part of rawParts) {
+    if (merged.length > 0 && merged[merged.length - 1].length < 16) {
+      merged[merged.length - 1] = `${merged[merged.length - 1]} ${part}`;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged.slice(0, 4);
+}
+
+/**
+ * Ultra-Low-Latency Modal OmniVoice Audio Controller:
+ * - Pre-warms GPU container silently on page mount (`/warmup`).
+ * - Sentence Pipelining: splits `speech` into sentences, starts Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
+ *   while preloading Sentence 2 in parallel in the background.
+ * - Connects directly to `VITE_MODAL_TTS_URL` / GPU-direct Modal `/speak` (CORS `*`), falling back cleanly to `/api/speak`.
  * - Strictly NEVER uses `window.speechSynthesis`.
  */
 class ModalOmniVoicePlayer {
@@ -27,7 +59,6 @@ class ModalOmniVoicePlayer {
   private activeObjectUrl: string | null = null;
   private rafId: number | null = null;
   private tokenCounter = 0;
-  private thinkIdx = 0;
   private warmedUp = false;
   private listener: SpeakingStateListener | null = null;
 
@@ -44,17 +75,19 @@ class ModalOmniVoicePlayer {
   }
 
   /**
-   * Fires a silent background warmup ping to wake the NVIDIA L4 Modal GPU container
-   * as soon as the student opens the page.
+   * Silently wakes the Modal GPU container on page load so the 10–14s cold start
+   * completes behind the scenes before the student sends their first message.
    */
   warmupModalGpu() {
     if (this.warmedUp || typeof window === 'undefined') return;
     this.warmedUp = true;
-    void fetch(`${GPU_DIRECT_MODAL_URL}/warmup`, {
-      method: 'GET',
-      mode: 'cors',
-    }).catch(() => {
-      // ignore offline or cold timeout
+    const directBase = resolveDirectModalBaseUrl();
+    fetch(`${directBase}/warmup`, { method: 'GET', mode: 'cors' }).catch(() => {
+      void fetch('/api/speak', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ warmup: true }),
+      }).catch(() => {});
     });
   }
 
@@ -86,7 +119,7 @@ class ModalOmniVoicePlayer {
         this.analyser.connect(this.audioCtx.destination);
       }
     } catch {
-      // Audio element plays cleanly even if WebAudio graph is restricted
+      // Audio element still plays cleanly if WebAudio graph is restricted
     }
 
     return this.audioEl;
@@ -119,102 +152,128 @@ class ModalOmniVoicePlayer {
     this.listener?.(false, 0);
   }
 
-  /**
-   * Plays an instant (~0.1s) local cached thinking phrase ("Hmm, qani ko‘raylik...")
-   * so Mirvik reacts alive immediately while LLM + TTS run in parallel.
-   */
-  playQuickThinkReaction(muted = false) {
-    this.stop();
-    if (muted) return;
-    const myToken = this.tokenCounter;
-    const clipUrl = QUICK_THINK_CLIPS[this.thinkIdx % QUICK_THINK_CLIPS.length];
-    this.thinkIdx += 1;
-    void this.playAudioUrl(clipUrl, myToken, false);
-  }
-
-  /**
-   * Fetches 96 kbps MP3 directly from Modal GPU-direct `/speak` (falling back to `/api/speak`),
-   * then seamlessly plays it while syncing GSAP lip-sync.
-   */
-  async speak(speech: string, mood: MirvikMood, muted = false): Promise<void> {
-    if (muted || !speech.trim()) {
-      this.stop();
-      return;
-    }
-
-    // Abort only prior fetch (let a short thinking clip finish naturally until MP3 is ready!)
-    if (this.abortController) {
-      this.abortController.abort();
-      this.abortController = null;
-    }
-    const fetchToken = ++this.tokenCounter;
-    const controller = new AbortController();
-    this.abortController = controller;
-
+  private async fetchSentenceBlob(
+    sentence: string,
+    mood: MirvikMood,
+    signal: AbortSignal
+  ): Promise<Blob | null> {
+    const directBase = resolveDirectModalBaseUrl();
     const payload = JSON.stringify({
-      text: speech,
+      text: sentence,
       mood,
-      num_step: 18,
+      num_step: 12,
       format: 'mp3',
     });
 
-    let blob: Blob | null = null;
-
-    // 1) Direct single-hop Modal GPU `/speak` (96 kbps MP3, saves ~1.8s vs Vercel+CPU relay)
-    try {
-      const resp = await fetch(`${GPU_DIRECT_MODAL_URL}/speak`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        signal: controller.signal,
-      });
-      if (resp.ok && fetchToken === this.tokenCounter) {
-        const b = await resp.blob();
-        if (b.size > 0) blob = b;
+    // 1) Direct Modal `/speak` (uses VITE_MODAL_TTS_URL if configured, else GPU-direct Modal endpoint)
+    if (directBase) {
+      try {
+        const resp = await fetch(`${directBase}/speak`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'audio/mpeg, audio/*',
+          },
+          body: payload,
+          signal,
+        });
+        if (resp.ok) {
+          const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+          if (ctype.includes('application/json')) {
+            const j = (await resp.json()) as { audioBase64?: string; mimeType?: string };
+            if (j.audioBase64) {
+              const bin = atob(j.audioBase64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              return new Blob([bytes], { type: j.mimeType || 'audio/mpeg' });
+            }
+          } else {
+            const b = await resp.blob();
+            if (b.size > 0) return b;
+          }
+        }
+      } catch {
+        if (signal.aborted) return null;
       }
-    } catch {
-      // fall through to /api/speak if aborted=false
-      if (controller.signal.aborted) return;
     }
 
-    // 2) Fallback to same-origin `/api/speak` proxy if direct call failed
-    if (!blob && fetchToken === this.tokenCounter && !controller.signal.aborted) {
+    // 2) Fallback to Vercel `/api/speak` proxy
+    if (!signal.aborted) {
       try {
         const resp = await fetch('/api/speak', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: payload,
-          signal: controller.signal,
+          signal,
         });
-        if (resp.ok && resp.status !== 204 && fetchToken === this.tokenCounter) {
+        if (resp.ok && resp.status !== 204) {
           const b = await resp.blob();
-          if (b.size > 0) blob = b;
+          if (b.size > 0) return b;
         }
       } catch {
         // silent fallback
       }
     }
 
-    if (!blob || fetchToken !== this.tokenCounter) {
+    return null;
+  }
+
+  /**
+   * Sentence-pipelined playback:
+   * Splits `speech` into sentences, dispatches Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
+   * while Sentence 2+ preloads in the background for seamless back-to-back playback.
+   */
+  async speak(speech: string, mood: MirvikMood, muted = false): Promise<void> {
+    this.stop();
+
+    if (muted || !speech.trim()) {
       return;
     }
 
-    // Now seamlessly interrupt any tail of the thinking clip and play the full response MP3
-    if (this.activeObjectUrl) {
-      URL.revokeObjectURL(this.activeObjectUrl);
-      this.activeObjectUrl = null;
+    const sentences = splitIntoPipelineSentences(speech);
+    if (sentences.length === 0) return;
+
+    const myToken = this.tokenCounter;
+    const controller = new AbortController();
+    this.abortController = controller;
+
+    // Kick off Sentence 1 immediately and preload Sentence 2+ concurrently in background!
+    const sentencePromises = sentences.map((sent) =>
+      this.fetchSentenceBlob(sent, mood, controller.signal)
+    );
+
+    for (let i = 0; i < sentencePromises.length; i++) {
+      if (myToken !== this.tokenCounter || controller.signal.aborted) break;
+      const blob = await sentencePromises[i];
+      if (!blob || myToken !== this.tokenCounter || controller.signal.aborted) continue;
+
+      if (this.activeObjectUrl) {
+        URL.revokeObjectURL(this.activeObjectUrl);
+        this.activeObjectUrl = null;
+      }
+      const playUrl = URL.createObjectURL(blob);
+      this.activeObjectUrl = playUrl;
+
+      const isLast = i === sentencePromises.length - 1;
+      await this.playAudioUrl(playUrl, myToken, isLast);
     }
-    const playUrl = URL.createObjectURL(blob);
-    this.activeObjectUrl = playUrl;
-    await this.playAudioUrl(playUrl, fetchToken, true);
+
+    if (myToken === this.tokenCounter) {
+      this.listener?.(false, 0);
+    }
   }
 
   private playAudioUrl(
     src: string,
     activeToken: number,
-    revokeWhenDone: boolean
+    resetListenerOnEnd: boolean
   ): Promise<void> {
     return new Promise((resolve) => {
+      if (activeToken !== this.tokenCounter) {
+        resolve();
+        return;
+      }
+
       const audio = this.ensureAudioGraph();
       const analyser = this.analyser;
       const samples = analyser ? new Uint8Array(analyser.fftSize) : null;
@@ -229,18 +288,18 @@ class ModalOmniVoicePlayer {
         }
         audio.onended = null;
         audio.onerror = null;
-        if (revokeWhenDone && this.activeObjectUrl === src) {
+        if (this.activeObjectUrl === src) {
           URL.revokeObjectURL(src);
           this.activeObjectUrl = null;
         }
-        if (activeToken === this.tokenCounter) {
+        if (resetListenerOnEnd && activeToken === this.tokenCounter) {
           this.listener?.(false, 0);
         }
         resolve();
       };
 
       const tick = (now: number) => {
-        if (finished) return;
+        if (finished || activeToken !== this.tokenCounter) return;
         if (!audio.paused) {
           let level = 0.45 + 0.35 * Math.abs(Math.sin(now * 0.016));
           if (analyser && samples) {
