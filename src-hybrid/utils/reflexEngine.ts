@@ -220,13 +220,8 @@ const WARM_VARIANTS = [
 ];
 
 const OVERSHOOT_VARIANTS = [
-  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood, hint: 'E, o‘tib ketding-ku!' },
+  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood, hint: 'Cho‘qqidan o‘tib ketding!' },
   { clip: 'overshoot_2' as const, mood: 'shocked' as MirvikMood, hint: 'Voy, sal ortga qayt!' },
-];
-
-const HMM_VARIANTS = [
-  { clip: 'hmm_1' as const, mood: 'thinking' as MirvikMood, hint: 'Hmm, qani ko‘raylik...' },
-  { clip: 'hmm_2' as const, mood: 'thinking' as MirvikMood, hint: 'Shoshma-chi, hozir!' },
 ];
 
 export function useMirvikReflex({
@@ -378,7 +373,9 @@ export function useMirvikReflex({
   ]);
 
   /**
-   * 0ms reflex when the student sends a question / check turn (`thinking` + `hmm_1/2`)
+   * 0ms visual thinking reflex when the student sends a question / check turn.
+   * NOTE: Does NOT spam "Shoshma-chi, hozir!" (`hmm_2`) on every submit — switches straight to
+   * the `thinking` pose visually so Mirvik's main answer speaks cleanly without repetitive openers!
    */
   const triggerThinkingReflex = useCallback(() => {
     clearBullseyeTimer();
@@ -388,13 +385,7 @@ export function useMirvikReflex({
     }
     const st = stateRef.current;
     mirvikReflexEngine.unlockAndPreload();
-    const chosen = mirvikReflexEngine.pickNonRepeating('hmm', HMM_VARIANTS);
-    st.onReflexMood('thinking', chosen.hint);
-    mirvikReflexEngine.playClip(chosen.clip, {
-      bypassCooldown: true,
-      isMuted: st.isMuted,
-      isMainSpeaking: st.isMainSpeaking,
-    });
+    st.onReflexMood('thinking');
   }, [clearBullseyeTimer]);
 
   /**
@@ -502,6 +493,39 @@ export function useMirvikReflex({
           // Warm zone entry: |f'(x)| enters < 0.20
           warmArmedRef.current = false;
           const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
+          st.onReflexMood(chosen.mood, chosen.hint);
+          mirvikReflexEngine.playClip(chosen.clip, {
+            isMuted: st.isMuted,
+            isMainSpeaking: st.isMainSpeaking,
+          });
+        }
+      } else if (st.mode === 'integral') {
+        // Integral mode drag reflexes on bound `b` (passed as `x`, `integral` passed as `_fx`)
+        const distPi = Math.abs(x - 3.14);
+        if (distPi > 0.45) {
+          warmArmedRef.current = true;
+        }
+        if (distPi > 0.35) {
+          bullseyeLatchedRef.current = false;
+        }
+        if (distPi < 0.08 && !bullseyeLatchedRef.current) {
+          bullseyeLatchedRef.current = true;
+          st.onReflexMood('celebrate', 'Ana xolos, to‘liq to‘lqin yuzasi!');
+          mirvikReflexEngine.playClip('bullseye', {
+            bypassCooldown: true,
+            isMuted: st.isMuted,
+            isMainSpeaking: st.isMainSpeaking,
+          });
+        } else if (distPi >= 0.08 && distPi < 0.32 && warmArmedRef.current) {
+          warmArmedRef.current = false;
+          const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
+          st.onReflexMood(chosen.mood, chosen.hint);
+          mirvikReflexEngine.playClip(chosen.clip, {
+            isMuted: st.isMuted,
+            isMainSpeaking: st.isMainSpeaking,
+          });
+        } else if (prev.x < 3.14 && x > 3.28) {
+          const chosen = mirvikReflexEngine.pickNonRepeating('overshoot', OVERSHOOT_VARIANTS);
           st.onReflexMood(chosen.mood, chosen.hint);
           mirvikReflexEngine.playClip(chosen.clip, {
             isMuted: st.isMuted,

@@ -242,7 +242,8 @@ class ModalOmniVoicePlayer {
     speech: string,
     mood: MirvikMood,
     muted = false,
-    onFirstPlaybackStart?: () => void
+    onFirstPlaybackStart?: () => void,
+    onSentenceIndexStart?: (sentenceIdx: number, totalSentences: number) => void
   ): Promise<void> {
     this.stop();
 
@@ -286,7 +287,10 @@ class ModalOmniVoicePlayer {
       this.activeObjectUrl = playUrl;
 
       const isLast = i === sentencePromises.length - 1;
-      await this.playAudioUrl(playUrl, myToken, isLast, i === 0 ? fireFirstStart : undefined);
+      await this.playAudioUrl(playUrl, myToken, isLast, () => {
+        if (i === 0) fireFirstStart();
+        onSentenceIndexStart?.(i, sentencePromises.length);
+      });
       this.lastWarmupAt = Date.now();
     }
 
