@@ -17,10 +17,16 @@
   font-size: 12px !important;
 }
 
-/* Strict Dark-Mode KaTeX High-Contrast Shield (NEVER black-on-black!) */
-.mirvo-hybrid-root .katex {
+/* Strict Dark-Mode KaTeX High-Contrast + Overflow Visible Shield (ZERO scrollbars!) */
+.mirvo-hybrid-root .katex,
+.mirvo-hybrid-root .katex-display,
+.mirvo-hybrid-root .katex-html {
   color: #F8FAFC !important;
-  font-size: 1.04em;
+  overflow: visible !important;
+}
+
+.mirvo-hybrid-root .katex {
+  font-size: 1.02em;
 }
 
 .mirvo-hybrid-root .mirvo-katex-cyan .katex,

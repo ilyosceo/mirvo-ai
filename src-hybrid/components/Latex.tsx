@@ -19,8 +19,7 @@ const TONE_CLASS: Record<LatexTone, string> = {
 };
 
 /**
- * High-contrast dark-mode KaTeX renderer.
- * Guarantees formulas are ALWAYS bright (#F8FAFC / #38BDF8 / #4ADE80 / #FBBF24) and never black-on-black.
+ * High-contrast dark-mode KaTeX renderer with strict overflow: visible (zero ugly scrollbars).
  */
 export const Latex: React.FC<LatexProps> = ({
   math,
@@ -46,8 +45,40 @@ export const Latex: React.FC<LatexProps> = ({
 
   return (
     <span
-      className={`inline-block max-w-full overflow-x-auto align-middle ${TONE_CLASS[tone]} ${className}`}
+      style={{ overflow: 'visible' }}
+      className={`inline-block align-middle overflow-visible ${TONE_CLASS[tone]} ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
+  );
+};
+
+/**
+ * Renders text containing inline $...$ LaTeX segments cleanly with overflow: visible.
+ */
+export const InlineMathText: React.FC<{
+  text: string;
+  mathTone?: LatexTone;
+  className?: string;
+}> = ({ text, mathTone = 'cyan', className = '' }) => {
+  if (!text || !text.includes('$')) {
+    return <span className={className}>{text}</span>;
+  }
+  const parts = text.split(/(\$[^$]+\$)/g);
+  return (
+    <span className={`overflow-visible ${className}`} style={{ overflow: 'visible' }}>
+      {parts.map((part, idx) => {
+        if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
+          return (
+            <Latex
+              key={idx}
+              math={part.slice(1, -1)}
+              tone={mathTone}
+              className="mx-0.5 overflow-visible"
+            />
+          );
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+      })}
+    </span>
   );
 };

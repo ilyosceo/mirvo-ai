@@ -11,7 +11,7 @@ export interface BoardLayersConfig {
 }
 
 /**
- * Universal 15-Line JSON Engine Schema (Phase 1 Core + Phase 2 LLM/Modal Ready)
+ * Universal 15-Line JSON Engine Schema
  */
 export interface BoardConfig {
   engine: 'mafs_calculus';
@@ -50,6 +50,43 @@ export interface BoardTelemetry {
   isNearExtremum: boolean;
 }
 
+/**
+ * Live state snapshot sent to the LLM on every turn
+ */
+export interface StudentBoardSnapshot {
+  fn: string;
+  x: number;
+  y: number;
+  derivative: number;
+  integral: number;
+  attempts: number;
+  patience: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface MirvikBoardUpdatePayload {
+  should_update: boolean;
+  fn: string;
+  mode: 'derivative' | 'integral' | 'hybrid';
+  x: number;
+  bounds: [number, number];
+  layers: BoardLayersConfig;
+  challenge: string;
+}
+
+export interface MirvikLlmTurnResult {
+  speech: string;
+  display_text: string;
+  mood: MirvikMood;
+  patience_delta: number;
+  board_update: MirvikBoardUpdatePayload;
+}
+
 export interface FormulaPresetItem {
   label: string;
   fn: string;
@@ -65,17 +102,23 @@ export const FORMULA_PRESETS: FormulaPresetItem[] = [
   { label: 'log(abs(x) + 1)', fn: 'log(abs(x) + 1)', x: 1.2, bounds: [-2, 3] },
 ];
 
+export const INITIAL_LESSON_CHALLENGE =
+  "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor va «Tekshirish» ni bos!";
+
+export const INITIAL_MIRVIK_GREETING =
+  "Salom polvon! Doskadagi ko‘k $\\sin(x)$ to‘lqinini ko‘ryapsanmi? Pushti P nuqtani barmog‘ing bilan eng baland cho‘qqiga surib ko‘r — yoki pastdan istalgan savolingni so‘ra!";
+
 export const DEFAULT_BOARD_CONFIG: BoardConfig = {
   engine: 'mafs_calculus',
   fn: 'sin(x)',
-  mode: 'hybrid',
+  mode: 'derivative',
   x: 0.8,
   bounds: [0, 3.14],
   layers: {
-    derivative: true,
+    derivative: false,
     tangent: true,
-    integral: true,
+    integral: false,
     riemann: false,
-    riemannN: 12,
+    riemannN: 20,
   },
 };
