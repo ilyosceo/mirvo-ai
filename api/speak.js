@@ -1,5 +1,8 @@
 export const maxDuration = 60;
 
+const DEFAULT_GPU_DIRECT_MODAL_URL =
+  'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method Not Allowed' });
@@ -9,12 +12,11 @@ export default async function handler(req, res) {
   const rawModalUrl = (
     process.env.MODAL_TTS_URL ||
     process.env.MODAL_BACKEND_URL ||
-    ''
+    DEFAULT_GPU_DIRECT_MODAL_URL
   )
     .trim()
     .replace(/\/+$/, '');
 
-  // If MODAL_TTS_URL is not configured yet, return 204 cleanly so frontend stays in silent mode
   if (!rawModalUrl || /PASTE_YOUR_MODAL_URL/i.test(rawModalUrl)) {
     res.status(204).end();
     return;
@@ -30,9 +32,21 @@ export default async function handler(req, res) {
   }
   body = body || {};
 
+  // Lightweight GPU pre-warm ping
+  if (body.warmup === true) {
+    const warmupUrl = rawModalUrl.replace(/\/(speak|tts)$/, '') + '/warmup';
+    try {
+      const r = await fetch(warmupUrl, { method: 'GET' });
+      res.status(200).json({ ok: r.ok, warm: true });
+    } catch {
+      res.status(200).json({ ok: false, warm: false });
+    }
+    return;
+  }
+
   const text = String(body.text || '').trim();
   const mood = String(body.mood || 'friendly').trim().toLowerCase();
-  const num_step = Math.max(12, Math.min(32, Number(body.num_step) || 20));
+  const num_step = Math.max(14, Math.min(32, Number(body.num_step) || 18));
 
   if (!text) {
     res.status(204).end();
@@ -58,7 +72,7 @@ export default async function handler(req, res) {
     const upstream = await fetch(speakEndpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ text, mood, num_step }),
+      body: JSON.stringify({ text, mood, num_step, format: 'mp3' }),
     });
 
     if (!upstream.ok) {

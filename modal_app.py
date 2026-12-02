@@ -74,6 +74,7 @@ omnivoice_image = (
         remote_path=MIRVIK_REF_WAV_REMOTE,
         copy=True,
     )
+    .pip_install("fastapi[standard]>=0.115.0")
 )
 
 DASHSCOPE_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
@@ -213,11 +214,49 @@ def _split_uzbek_tts_chunks(raw_text: str, max_chars: int = 240) -> List[str]:
     return chunks[:8]
 
 
+def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
+    import subprocess
+    import numpy as np
+
+    clipped = np.clip(np.asarray(float_wav, dtype=np.float32), -1.0, 1.0)
+    pcm16 = (clipped * 32767.0).astype("<i2").tobytes()
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "s16le",
+            "-ar",
+            str(sample_rate),
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-codec:a",
+            "libmp3lame",
+            "-b:a",
+            "96k",
+            "-f",
+            "mp3",
+            "pipe:1",
+        ],
+        input=pcm16,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout:
+        return proc.stdout
+    return b""
+
+
 @app.cls(
     image=omnivoice_image,
     gpu=["L4", "A10G", "T4"],
     volumes={"/refs": refs_volume},
-    scaledown_window=45,
+    scaledown_window=300,
     timeout=180,
 )
 @modal.concurrent(max_inputs=8)
@@ -287,22 +326,22 @@ class MirvikOmniVoice:
                 self.emotion_bank[mood_key] = base_prompt
 
         self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
+        self.gpu_name = torch.cuda.get_device_name(0)
+        self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
         print(f"[MirvikOmniVoice] EMOTION_BANK ready in {time.time() - t1:.2f}s (sr={self.sample_rate})", flush=True)
 
-    @modal.method()
-    def synthesize(
+    def _generate_waveform(
         self,
         text: str,
         speed: float = 1.0,
         num_step: int = 18,
         mood: str = "friendly",
-    ) -> bytes:
+    ) -> Any:
         import numpy as np
-        import soundfile as sf
 
         chunks = _split_uzbek_tts_chunks(text, max_chars=240)
         if not chunks:
-            return b""
+            return None
 
         mood_key = mood if mood in EMOTION_SPECS else "friendly"
         prompt_obj = self.emotion_bank.get(mood_key, self.mirvik_prompt)
@@ -326,7 +365,7 @@ class MirvikOmniVoice:
         )
 
         wav_parts: List[Any] = []
-        pause = np.zeros(int(self.sample_rate * 0.14), dtype=np.float32)
+        pause = np.zeros(int(self.sample_rate * 0.12), dtype=np.float32)
         for idx, item in enumerate(audios):
             arr = item.detach().cpu().float().numpy() if hasattr(item, "detach") else item
             arr = np.asarray(arr, dtype=np.float32).squeeze()
@@ -337,16 +376,138 @@ class MirvikOmniVoice:
                 wav_parts.append(pause)
 
         if not wav_parts:
-            return b""
+            return None
 
         full_wav = np.concatenate(wav_parts) if len(wav_parts) > 1 else wav_parts[0]
         peak = float(np.max(np.abs(full_wav))) if full_wav.size > 0 else 0.0
         if peak > 0.98:
             full_wav = full_wav * (0.96 / peak)
+        return full_wav
+
+    def _synthesize_encoded(
+        self,
+        text: str,
+        speed: float = 1.0,
+        num_step: int = 18,
+        mood: str = "friendly",
+        out_format: str = "mp3",
+    ) -> tuple[bytes, str]:
+        import soundfile as sf
+
+        clean_text = (text or "").strip()[:1200]
+        if not clean_text:
+            return b"", "audio/mpeg"
+        eff_mood = mood if mood in EMOTION_SPECS else "friendly"
+        eff_speed = round(max(0.75, min(1.45, float(speed or 1.0))), 2)
+        eff_steps = max(14, min(32, int(num_step or 18)))
+        fmt = "wav" if out_format == "wav" else "mp3"
+
+        cache_key = f"{fmt}:{eff_mood}:{eff_speed}:{eff_steps}:{clean_text}"
+        cached = self.audio_cache.get(cache_key)
+        if cached is not None:
+            self.audio_cache.move_to_end(cache_key)
+            return cached, ("audio/wav" if fmt == "wav" else "audio/mpeg")
+
+        full_wav = self._generate_waveform(
+            clean_text, speed=eff_speed, num_step=eff_steps, mood=eff_mood
+        )
+        if full_wav is None:
+            return b"", "audio/mpeg"
+
+        if fmt == "mp3":
+            mp3_bytes = _pcm_to_mp3_96k(full_wav, self.sample_rate)
+            if mp3_bytes:
+                self.audio_cache[cache_key] = mp3_bytes
+                if len(self.audio_cache) > 128:
+                    self.audio_cache.popitem(last=False)
+                return mp3_bytes, "audio/mpeg"
 
         buf = io.BytesIO()
         sf.write(buf, full_wav, self.sample_rate, format="WAV", subtype="PCM_16")
-        return buf.getvalue()
+        wav_bytes = buf.getvalue()
+        self.audio_cache[cache_key] = wav_bytes
+        if len(self.audio_cache) > 128:
+            self.audio_cache.popitem(last=False)
+        return wav_bytes, "audio/wav"
+
+    @modal.method()
+    def synthesize(
+        self,
+        text: str,
+        speed: float = 1.0,
+        num_step: int = 18,
+        mood: str = "friendly",
+        out_format: str = "mp3",
+    ) -> bytes:
+        audio_bytes, _ = self._synthesize_encoded(
+            text=text, speed=speed, num_step=num_step, mood=mood, out_format=out_format
+        )
+        return audio_bytes
+
+    @modal.asgi_app()
+    def tts_app(self):
+        import time as _time
+        from fastapi import FastAPI, HTTPException, Response as FastAPIResponse
+        from fastapi.middleware.cors import CORSMiddleware
+        from pydantic import BaseModel
+
+        gpu_web = FastAPI(title="Mirvik GPU Direct OmniVoice")
+        gpu_web.add_middleware(
+            CORSMiddleware,
+            allow_origins=["*"],
+            allow_credentials=False,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+        class DirectSpeakPayload(BaseModel):
+            text: Optional[str] = ""
+            mood: Optional[str] = "friendly"
+            ttsMood: Optional[str] = None
+            speed: Optional[float] = 1.0
+            num_step: Optional[int] = 18
+            format: Optional[str] = "mp3"
+
+        @gpu_web.get("/health")
+        @gpu_web.get("/warmup")
+        @gpu_web.post("/warmup")
+        def warmup():
+            return {
+                "ok": True,
+                "warm": True,
+                "gpu": getattr(self, "gpu_name", "cuda"),
+                "sampleRate": getattr(self, "sample_rate", 24000),
+            }
+
+        @gpu_web.post("/speak")
+        @gpu_web.post("/tts")
+        def direct_speak(payload: DirectSpeakPayload):
+            t0 = _time.time()
+            raw_text = (payload.text or "").strip()
+            if not raw_text:
+                raise HTTPException(status_code=400, detail="Text is required")
+            eff_mood = (payload.ttsMood or payload.mood or "friendly").strip().lower()
+            out_fmt = "wav" if (payload.format or "mp3").lower() == "wav" else "mp3"
+            audio_bytes, mime = self._synthesize_encoded(
+                text=raw_text,
+                speed=float(payload.speed or 1.0),
+                num_step=int(payload.num_step or 18),
+                mood=eff_mood,
+                out_format=out_fmt,
+            )
+            if not audio_bytes:
+                raise HTTPException(status_code=502, detail="Empty audio")
+            gen_sec = _time.time() - t0
+            return FastAPIResponse(
+                content=audio_bytes,
+                media_type=mime,
+                headers={
+                    "X-Gen-Time": f"{gen_sec:.3f}s",
+                    "Cache-Control": "public, max-age=3600",
+                },
+            )
+
+        return gpu_web
 
     @modal.method()
     def synthesize_batch(
@@ -517,34 +678,36 @@ def fastapi_app():
         eff_speed = round(max(0.75, min(1.45, eff_speed)), 2)
         eff_steps = max(14, min(32, int(payload.num_step or 18)))
 
-        cache_key = f"{eff_mood}:{eff_speed}:{eff_steps}:{raw_text}"
-        wav_bytes = tts_ram_cache.get(cache_key)
-        if wav_bytes is not None:
+        cache_key = f"mp3:{eff_mood}:{eff_speed}:{eff_steps}:{raw_text}"
+        audio_bytes = tts_ram_cache.get(cache_key)
+        if audio_bytes is not None:
             tts_ram_cache.move_to_end(cache_key)
         else:
             synth = MirvikOmniVoice()
-            wav_bytes = await synth.synthesize.remote.aio(
-                raw_text, speed=eff_speed, num_step=eff_steps, mood=eff_mood
+            audio_bytes = await synth.synthesize.remote.aio(
+                raw_text, speed=eff_speed, num_step=eff_steps, mood=eff_mood, out_format="mp3"
             )
-            if not wav_bytes:
+            if not audio_bytes:
                 raise HTTPException(status_code=502, detail="OmniVoice returned empty audio")
-            tts_ram_cache[cache_key] = wav_bytes
+            tts_ram_cache[cache_key] = audio_bytes
             if len(tts_ram_cache) > 96:
                 tts_ram_cache.popitem(last=False)
 
         gen_sec = _time.time() - t_start
         response.headers["X-Gen-Time"] = f"{gen_sec:.3f}s"
+        is_wav = audio_bytes[:4] == b"RIFF"
+        media_mime = "audio/wav" if is_wav else "audio/mpeg"
 
-        if accept and "audio/wav" in accept.lower() and "application/json" not in accept.lower():
+        if accept and ("audio/" in accept.lower()) and "application/json" not in accept.lower():
             return FastAPIResponse(
-                content=wav_bytes,
-                media_type="audio/wav",
+                content=audio_bytes,
+                media_type=media_mime,
                 headers={"X-Gen-Time": f"{gen_sec:.3f}s"},
             )
 
         return {
-            "audioBase64": base64.b64encode(wav_bytes).decode("ascii"),
-            "mimeType": "audio/wav",
+            "audioBase64": base64.b64encode(audio_bytes).decode("ascii"),
+            "mimeType": media_mime,
             "voice": "mirvik-omnivoice",
             "mood": eff_mood,
             "genTimeSec": round(gen_sec, 3),

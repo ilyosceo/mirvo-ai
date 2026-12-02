@@ -92,6 +92,8 @@ export const App: React.FC = () => {
       setIsSpeaking(speaking);
       setMouthLevel(level);
     });
+    // Silently pre-warm Modal GPU container on page load so cold-start finishes in background
+    modalTtsPlayer.warmupModalGpu();
     return () => {
       modalTtsPlayer.stop();
       modalTtsPlayer.setListener(null);
@@ -180,6 +182,9 @@ export const App: React.FC = () => {
       setMessages((prev) => [...prev, userMsg]);
       setIsLoadingLlm(true);
 
+      // 0.1s instant alive thinking reaction ("Hmm, qani ko‘raylik...") while LLM runs in parallel
+      modalTtsPlayer.playQuickThinkReaction(mutedRef.current);
+
       const snapshot: StudentBoardSnapshot = {
         fn: telemetry.fn,
         x: telemetry.x,
@@ -237,6 +242,7 @@ export const App: React.FC = () => {
         void modalTtsPlayer.speak(result.speech, result.mood, mutedRef.current);
       } catch (err: unknown) {
         setIsLoadingLlm(false);
+        modalTtsPlayer.stop();
         if (err instanceof MirvikApiError) {
           setErrorState({
             studentMessage: err.studentMessage,

@@ -58,6 +58,8 @@ function cleanSpeechForModalTts(rawSpeech) {
     .replace(/\$[^$]+\$/g, ' ')
     .replace(/f'\(x\)/gi, 'ef shtrix iks')
     .replace(/f\(x\)/gi, 'ef iks')
+    .replace(/\bsin\s*\(\s*x\s*\)/gi, 'sinus iks')
+    .replace(/\bcos\s*\(\s*x\s*\)/gi, 'kosinus iks')
     .replace(/-?\d+(?:[.,]\d+)?/g, (match) => {
       const normalized = match.replace(',', '.');
       const isNeg = normalized.startsWith('-');
@@ -106,52 +108,18 @@ function extractJsonObject(raw) {
   throw new Error('LLM yaroqli JSON qaytarmadi.');
 }
 
-function buildSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake) {
-  return `Sen MIRVIKsan — o‘quvchiga matematikani jonli, samimiy do‘st sifatida o‘rgatadigan AI ustozsan!
-
-XARAKTER VA TIL QOIDALARI:
-- Jonli og‘zaki o‘zbek tilida gapir, o‘rinli joyda do‘stona hazil-chaqish ("dangasaxon", "bezzukcha", "polvon") ishlat.
-- Quruq maktab va darslik atamalari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya", "differensiallanuvchi") QAT'IYAN TAQIQLANGAN!
-- O‘quvchining AYNAN bergan savoliga yoki doskadagi amaliy harakatiga javob ber — mavzudan qochma.
-
-SABR SHKALASI (PATIENCE) QOIDASI:
-- Joriy sabr: ${boardState.patience}%, ketma-ket urinishlar (attempts): ${boardState.attempts}.
-- 1-xatoda: yengil hazil va ko‘mak ("mood": "friendly", "patience_delta": -10).
-- Takroriy shoshqaloq xatoda (2-urinish): sho‘x tutaqish ("mood": "angry", "patience_delta": -15).
-- Ketma-ket 3 marta qiynalsa (attempts >= 3) YOKI o‘quvchi "tushunmadim" / "qiyin" desa: AVTOMATIK TORMOZ — darhol hazil-chaqishni to‘xtatib, yumshoq "calm" kayfiyatga o‘t ("mood": "calm", "patience_delta": 10) va eng oddiy hayotiy misolda (mashina spidometri, telefon zaryadi, tepalikka chiqish) boshidan sodda tushuntir!${
-    forceCalmAutoBrake
-      ? '\n- DIQQAT: Hozir avtomatik tormoz ishga tushdi — SHART RAVISHDA "mood": "calm" qilib, juda mehribon va sodda tushuntir!'
-      : ''
+function buildCompactSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake) {
+  return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, hazil-chaqish ("polvon", "dangasaxon", "bezzukcha") bilan matematikani hayotiy misolda tushuntiradigan AI ustozsan. Quruq darslik so‘zlari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") TAQIQLANGAN.
+Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: 1-xato->friendly(-10), 2-xato->angry(-15), 3+ xato yoki "tushunmadim"->calm(+10, yumshoq sodda tushuntir), to‘g‘ri(|derivative|<0.08)->celebrate(+15).${
+    forceCalmAutoBrake ? ' HOZIR SHART RAVISHDA mood="calm"!' : ''
   }
-- To‘g‘ri topsa (masalan ekstremum topshirig‘ida |derivative| < 0.08 bo‘lsa): chin dildan olqishla ("mood": "celebrate", "patience_delta": 15) va yangi qiziq topshiriq ber!
-
-DOSKANI AVTOMATIK BOSHQARISH ("board_update"):
-- Joriy topshiriq: "${currentChallenge}"
-- Agar o‘quvchi yangi tushuncha yoki funksiya so‘rasa, "should_update": true qilib doskani o‘zgartir:
-  * "Integral nima?" desa -> "should_update": true, "mode": "integral", "bounds": [0, 3.14], "layers": { "derivative": false, "tangent": false, "integral": true, "riemann": true, "riemannN": 18 }, va yuzani surib ko‘rish haqida "challenge" yoz.
-  * "x^3 - 3x ni chiz" yoki "x kub chiz" (yoki istalgan funksiya) desa -> "should_update": true, "fn": "x^3 - 3*x" (mathjs o‘qiy oladigan toza formula: sin(x), x^3 - 3*x, 0.25*x^2, abs(x), exp(-0.3*x^2), log(abs(x)+1)), mos "mode", "x", "bounds", "layers" va yangi "challenge" ber!
-  * Agar joriy grafik ustida suhbat ketayotgan bo‘lsa -> "should_update": false qoldir.
-
-"speech" QOIDASI (JUDA MUHIM):
-- "speech" Modal OmniVoice TTS tomonidan o‘qiladi: ichida BITTA HAM raqam (0, 1, 3.14 emas — "nol", "bir", "uch butun o‘n to‘rt"), formula belgisi (=, ^, *, $) yoki inglizcha so‘z BO‘LMASIN!
-- "display_text": Chat oynasida ko‘rinadigan qisqa, tushunarli matn (bunda $f'(x) = 0$ kabi qisqa KaTeX yozish mumkin).
-
-FAQAT QUYIDAGI QAT'IY JSON FORMATNI QAYTAR:
-{
-  "speech": "Modal TTS o‘qiydigan jonli o‘zbekcha gap (raqamlar SO‘Z bilan, formula va inglizcha belgilarsiz)",
-  "display_text": "Chatda ko‘rinadigan qisqa matn",
-  "mood": "friendly",
-  "patience_delta": 0,
-  "board_update": {
-    "should_update": false,
-    "fn": "${boardState.fn}",
-    "mode": "derivative",
-    "x": ${boardState.x},
-    "bounds": [0, 3.14],
-    "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 20 },
-    "challenge": "${currentChallenge}"
-  }
-}`;
+MUHIM TEZLIK QOIDASI:
+- "speech": FAQAT 1–2 ta qisqa gap (MAKSIMAL 18–20 ta so‘z!), raqamlar so‘z bilan, simvol va inglizcha so‘zlarsiz.
+- "display_text": 1–2 ta qisqa gap ($x^3-3x$ kabi qisqa KaTeX mumkin).
+- Yangi mavzu/funksiya so‘ralsa ("Integral nima?"->mode:"integral",layers.integral:true,layers.riemann:true,layers.tangent:false; "x^3 - 3x"->fn:"x^3 - 3*x"): "should_update":true va yangi qisqa "challenge" ber; aks holda "should_update":false.
+Joriy topshiriq: "${currentChallenge}".
+Faqat JSON qaytar:
+{"speech":"...","display_text":"...","mood":"friendly","patience_delta":0,"board_update":{"should_update":false,"fn":"${boardState.fn}","mode":"derivative","x":${boardState.x},"bounds":[0,3.14],"layers":{"derivative":false,"tangent":true,"integral":false,"riemann":false,"riemannN":20},"challenge":"${currentChallenge}"}}`;
 }
 
 export default async function handler(req, res) {
@@ -187,7 +155,7 @@ export default async function handler(req, res) {
   }
 
   const explicitBaseUrl = (process.env.LLM_BASE_URL || '').trim().replace(/\/+$/, '');
-  const model = (process.env.LLM_MODEL || 'qwen-plus').trim();
+  const model = (process.env.LLM_MODEL || 'qwen-turbo').trim();
 
   let body = req.body;
   if (typeof body === 'string') {
@@ -210,13 +178,13 @@ export default async function handler(req, res) {
 
   const boardState = {
     fn: String(rawBoard.fn || 'sin(x)'),
-    x: Number.isFinite(Number(rawBoard.x)) ? Number(Number(rawBoard.x).toFixed(3)) : 0.8,
-    y: Number.isFinite(Number(rawBoard.y)) ? Number(Number(rawBoard.y).toFixed(3)) : 0.717,
+    x: Number.isFinite(Number(rawBoard.x)) ? Number(Number(rawBoard.x).toFixed(2)) : 0.8,
+    y: Number.isFinite(Number(rawBoard.y)) ? Number(Number(rawBoard.y).toFixed(2)) : 0.72,
     derivative: Number.isFinite(Number(rawBoard.derivative))
-      ? Number(Number(rawBoard.derivative).toFixed(3))
+      ? Number(Number(rawBoard.derivative).toFixed(2))
       : 0,
     integral: Number.isFinite(Number(rawBoard.integral))
-      ? Number(Number(rawBoard.integral).toFixed(3))
+      ? Number(Number(rawBoard.integral).toFixed(2))
       : 0,
     attempts: Number.isFinite(Number(rawBoard.attempts)) ? Number(rawBoard.attempts) : 0,
     patience: Number.isFinite(Number(rawBoard.patience)) ? Number(rawBoard.patience) : 85,
@@ -229,25 +197,26 @@ export default async function handler(req, res) {
     lowerUser.includes('sodda tushuntir') ||
     boardState.attempts >= 3;
 
-  const systemPrompt = buildSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake);
+  const systemPrompt = buildCompactSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake);
 
   const historyMessages = rawMessages
-    .slice(-10)
+    .slice(-6)
     .filter((m) => m && typeof m.content === 'string')
     .map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content.slice(0, 1500),
+      content: m.content.slice(0, 600),
     }));
 
   const userPromptContent = isCheckAction
-    ? `[O‘quvchi «Tekshirish» tugmasini bosdi]\nJoriy topshiriq: "${currentChallenge}"\nJoriy doska holati: ${JSON.stringify(boardState)}\nDoska qiymatlariga qarab o‘quvchining javobini tekshir va Mirvik uslubida javob qaytar.`
-    : `O‘quvchi xabari: "${userText}"\nJoriy doska holati: ${JSON.stringify(boardState)}`;
+    ? `[Tekshirish] holat=${JSON.stringify(boardState)}. Topshiriq: "${currentChallenge}". Bahola!`
+    : `Savol: "${userText}" | holat=${JSON.stringify(boardState)}`;
 
   const candidateBaseUrls = explicitBaseUrl
     ? [explicitBaseUrl]
     : DASHSCOPE_REGIONAL_URLS;
 
   let lastDetail = 'Upstream javob qaytarmadi.';
+  const tStart = Date.now();
 
   for (const baseUrl of candidateBaseUrls) {
     const endpoint = baseUrl.endsWith('/chat/completions')
@@ -262,11 +231,14 @@ export default async function handler(req, res) {
         { role: 'user', content: userPromptContent },
       ],
       temperature: 0.35,
+      max_tokens: 220,
       response_format: { type: 'json_object' },
     };
 
     if (baseUrl.includes('aliyuncs.com')) {
       llmPayload.enable_thinking = false;
+    } else if (baseUrl.includes('generativelanguage.googleapis.com') && model.includes('2.5')) {
+      llmPayload.reasoning_effort = 'none';
     }
 
     try {
@@ -323,6 +295,10 @@ export default async function handler(req, res) {
         parsed.board_update && typeof parsed.board_update === 'object'
           ? parsed.board_update
           : {};
+
+      const elapsedMs = Date.now() - tStart;
+      res.setHeader('X-LLM-Model', data?.model || model);
+      res.setHeader('X-LLM-Ms', String(elapsedMs));
 
       res.status(200).json({
         speech: cleanSpeechForModalTts(rawSpeech),
