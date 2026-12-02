@@ -4,11 +4,6 @@ const DEFAULT_GPU_DIRECT_MODAL_URL =
   'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method Not Allowed' });
-    return;
-  }
-
   const rawModalUrl = (
     process.env.MODAL_TTS_URL ||
     process.env.MODAL_BACKEND_URL ||
@@ -16,6 +11,28 @@ export default async function handler(req, res) {
   )
     .trim()
     .replace(/\/+$/, '');
+
+  // Support GET /api/speak?warmup=1 for Intent Pre-warm
+  if (req.method === 'GET') {
+    const urlObj = new URL(req.url || '/', 'http://localhost');
+    if (urlObj.searchParams.get('warmup') === '1') {
+      const warmupUrl = rawModalUrl.replace(/\/(speak|tts)$/, '') + '/warmup';
+      try {
+        const r = await fetch(warmupUrl, { method: 'GET' });
+        res.status(200).json({ ok: r.ok, warm: true });
+      } catch {
+        res.status(200).json({ ok: false, warm: false });
+      }
+      return;
+    }
+    res.status(405).json({ error: 'Method Not Allowed' });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method Not Allowed' });
+    return;
+  }
 
   if (!rawModalUrl || /PASTE_YOUR_MODAL_URL/i.test(rawModalUrl)) {
     res.status(204).end();

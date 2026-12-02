@@ -7,67 +7,73 @@ export interface MirvikMascotProps {
   reactionNonce: number;
   isSpeaking: boolean;
   mouthLevel: number;
-  telemetry: BoardTelemetry;
+  telemetry?: BoardTelemetry;
   size?: number;
 }
 
-const MOOD_THEME: Record<
+const CIRCLE_MOOD_PALETTE: Record<
   MirvikMood,
   {
-    bgClass: string;
-    borderClass: string;
-    accent: string;
-    accentDark: string;
-    eye: string;
-    cheek: string;
-    shellStroke: string;
+    bgGradient: string;
+    borderColor: string;
+    borderRadius: string;
+    ringStroke: string;
+    cheekColor: string;
   }
 > = {
   friendly: {
-    bgClass: 'from-[#E0F2FE] via-[#EFF6FF] to-[#DBEAFE]',
-    borderClass: 'border-[#BFDBFE]',
-    accent: '#2563EB',
-    accentDark: '#1D4ED8',
-    eye: '#38BDF8',
-    cheek: '#FB7185',
-    shellStroke: '#93C5FD',
+    bgGradient: 'linear-gradient(145deg, #38BDF8 0%, #2563EB 100%)',
+    borderColor: '#93C5FD',
+    borderRadius: '50%',
+    ringStroke: '#60A5FA',
+    cheekColor: '#FDA4AF',
   },
   angry: {
-    bgClass: 'from-[#FFE4E6] via-[#FFF1F2] to-[#FECDD3]',
-    borderClass: 'border-[#FDA4AF]',
-    accent: '#F43F5E',
-    accentDark: '#E11D48',
-    eye: '#FB7185',
-    cheek: '#F43F5E',
-    shellStroke: '#FDA4AF',
+    bgGradient: 'linear-gradient(145deg, #FB7185 0%, #E11D48 100%)',
+    borderColor: '#FDA4AF',
+    borderRadius: '26%',
+    ringStroke: '#F43F5E',
+    cheekColor: '#FECDD3',
   },
   celebrate: {
-    bgClass: 'from-[#DCFCE7] via-[#FEF9C3] to-[#D1FAE5]',
-    borderClass: 'border-[#86EFAC]',
-    accent: '#10B981',
-    accentDark: '#059669',
-    eye: '#4ADE80',
-    cheek: '#FBBF24',
-    shellStroke: '#6EE7B7',
+    bgGradient: 'linear-gradient(145deg, #34D399 0%, #059669 100%)',
+    borderColor: '#6EE7B7',
+    borderRadius: '50%',
+    ringStroke: '#10B981',
+    cheekColor: '#FDE047',
   },
   calm: {
-    bgClass: 'from-[#EDE9FE] via-[#F5F3FF] to-[#E0E7FF]',
-    borderClass: 'border-[#C4B5FD]',
-    accent: '#7C3AED',
-    accentDark: '#6D28D9',
-    eye: '#A78BFA',
-    cheek: '#C084FC',
-    shellStroke: '#C4B5FD',
+    bgGradient: 'linear-gradient(145deg, #A78BFA 0%, #7C3AED 100%)',
+    borderColor: '#DDD6FE',
+    borderRadius: '50%',
+    ringStroke: '#8B5CF6',
+    cheekColor: '#E9D5FF',
+  },
+  thinking: {
+    bgGradient: 'linear-gradient(145deg, #FBBF24 0%, #D97706 100%)',
+    borderColor: '#FDE68A',
+    borderRadius: '50%',
+    ringStroke: '#F59E0B',
+    cheekColor: '#FED7AA',
   },
 };
 
-const SPARKLE_ANGLES = Array.from({ length: 12 }, (_, idx) => (idx * Math.PI * 2) / 12);
+const SPARKLE_DIRS = [
+  { x: -42, y: -34, color: '#F59E0B' },
+  { x: 0, y: -48, color: '#22C55E' },
+  { x: 42, y: -34, color: '#2563EB' },
+  { x: 48, y: 6, color: '#F43F5E' },
+  { x: 34, y: 40, color: '#F59E0B' },
+  { x: -34, y: 40, color: '#10B981' },
+  { x: -48, y: 6, color: '#3B82F6' },
+];
 
 /**
- * Glossy 2.5D Duolingo/Apple-grade GSAP Mirvik Hero Companion:
- * - Soft ceramic-white body, cobalt glass visor, rosy cheeks, shadow ground bounce
- * - 60 FPS breathing, natural blinking, dual pupil tracking (mouse + pink P on board)
- * - Expressive 4-mood GSAP reactions + 12-star celebration confetti burst + audio lip-sync
+ * Minimalist Circle Mirvik (Ultra-Fast GPU Composite Only):
+ * - Animates strictly `transform`, `opacity`, and `border-radius` (ZERO `blur()` or `box-shadow` animations!).
+ * - Supports 5 expressive live moods: `friendly`, `angry` (rounded-square morph + top SVG flame),
+ *   `celebrate` (bounce + SVG sparkles), `calm` (expanding thin SVG ring), `thinking` (gentle sway).
+ * - Dual eye tracking (cursor + point P on board) and 60 FPS GPU `scaleY` lip-sync.
  */
 export const MirvikMascot: React.FC<MirvikMascotProps> = ({
   mood,
@@ -75,78 +81,105 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
   isSpeaking,
   mouthLevel,
   telemetry,
-  size = 82,
+  size = 80,
 }) => {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const floatGroupRef = useRef<SVGGElement | null>(null);
-  const shadowRef = useRef<SVGEllipseElement | null>(null);
-  const shakeGroupRef = useRef<SVGGElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const calmRingRef = useRef<SVGCircleElement | null>(null);
+  const flameRef = useRef<SVGGElement | null>(null);
   const pupilsRef = useRef<SVGGElement | null>(null);
   const eyelidsRef = useRef<SVGGElement | null>(null);
   const leftBrowRef = useRef<SVGLineElement | null>(null);
   const rightBrowRef = useRef<SVGLineElement | null>(null);
-  const antennaBulbRef = useRef<SVGCircleElement | null>(null);
-  const speakingMouthRef = useRef<SVGEllipseElement | null>(null);
+  const mouthSpeakRef = useRef<SVGEllipseElement | null>(null);
   const sparkleRefs = useRef<Array<SVGCircleElement | null>>([]);
   const pointerOffsetRef = useRef<{ x: number; y: number } | null>(null);
 
-  // 1. Continuous 60 FPS GSAP Breathing + Shadow Scale + Natural Blinking
+  const palette = CIRCLE_MOOD_PALETTE[mood] || CIRCLE_MOOD_PALETTE.friendly;
+
+  // 1. Continuous GPU-only idle breathing / sway / flame / calm ring + natural blinking
   useEffect(() => {
     const ctx = gsap.context(() => {
-      const dur = mood === 'calm' ? 2.5 : 1.55;
-      if (floatGroupRef.current) {
-        gsap.to(floatGroupRef.current, {
-          y: mood === 'calm' ? -3 : -5.5,
-          scaleY: 1.022,
-          scaleX: 0.988,
-          transformOrigin: '50% 80%',
-          duration: dur,
-          repeat: -1,
-          yoyo: true,
-          ease: 'sine.inOut',
+      if (bodyRef.current) {
+        gsap.to(bodyRef.current, {
+          borderRadius: palette.borderRadius,
+          duration: 0.28,
+          ease: 'power2.out',
         });
+
+        if (mood === 'thinking') {
+          gsap.to(bodyRef.current, {
+            rotation: 6.5,
+            y: -3,
+            duration: 0.65,
+            repeat: -1,
+            yoyo: true,
+            ease: 'sine.inOut',
+          });
+        } else {
+          gsap.set(bodyRef.current, { rotation: 0 });
+          gsap.to(bodyRef.current, {
+            y: mood === 'calm' ? -2.5 : -4.5,
+            scaleX: 0.985,
+            scaleY: 1.022,
+            duration: mood === 'calm' ? 2.4 : 1.5,
+            repeat: -1,
+            yoyo: true,
+            ease: 'sine.inOut',
+          });
+        }
       }
-      if (shadowRef.current) {
-        gsap.to(shadowRef.current, {
-          scaleX: 0.86,
-          opacity: 0.14,
-          transformOrigin: '50% 50%',
-          duration: dur,
-          repeat: -1,
-          yoyo: true,
-          ease: 'sine.inOut',
-        });
+
+      if (mood === 'calm' && calmRingRef.current) {
+        gsap.fromTo(
+          calmRingRef.current,
+          { scale: 0.92, opacity: 0.55, transformOrigin: '50% 50%' },
+          {
+            scale: 1.28,
+            opacity: 0,
+            transformOrigin: '50% 50%',
+            duration: 2.2,
+            repeat: -1,
+            ease: 'sine.out',
+          }
+        );
       }
-      if (antennaBulbRef.current) {
-        gsap.to(antennaBulbRef.current, {
-          scale: isSpeaking ? 1.32 : 1.16,
-          transformOrigin: '50% 50%',
-          duration: isSpeaking ? 0.34 : 0.9,
-          repeat: -1,
-          yoyo: true,
-          ease: 'sine.inOut',
-        });
+
+      if (mood === 'angry' && flameRef.current) {
+        gsap.fromTo(
+          flameRef.current,
+          { scaleY: 0.88, scaleX: 0.95, rotation: -4, transformOrigin: '50% 100%' },
+          {
+            scaleY: 1.16,
+            scaleX: 1.05,
+            rotation: 4,
+            transformOrigin: '50% 100%',
+            duration: 0.22,
+            repeat: -1,
+            yoyo: true,
+            ease: 'sine.inOut',
+          }
+        );
       }
 
       let active = true;
       let blinkCall: gsap.core.Tween | null = null;
       const scheduleBlink = () => {
         if (!active) return;
-        blinkCall = gsap.delayedCall(2.2 + Math.random() * 2.8, () => {
+        blinkCall = gsap.delayedCall(2.3 + Math.random() * 2.6, () => {
           if (!active || !eyelidsRef.current) return;
           gsap
             .timeline({ onComplete: scheduleBlink })
             .to(eyelidsRef.current, {
               scaleY: 0.08,
               transformOrigin: '50% 50%',
-              duration: 0.085,
+              duration: 0.075,
               ease: 'power2.in',
             })
             .to(eyelidsRef.current, {
-              scaleY: mood === 'calm' ? 0.86 : 1,
+              scaleY: mood === 'calm' ? 0.88 : 1,
               transformOrigin: '50% 50%',
-              duration: 0.12,
+              duration: 0.11,
               ease: 'power2.out',
             });
         });
@@ -160,54 +193,63 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
     }, rootRef);
 
     return () => ctx.revert();
-  }, [isSpeaking, mood]);
+  }, [mood, palette.borderRadius]);
 
-  // 2. Smooth GSAP Lip-Sync Mouth Animation synced to Modal MP3 RMS
+  // 2. GPU Transform-Only Lip-Sync (`scaleX` / `scaleY`)
   useEffect(() => {
-    if (!speakingMouthRef.current) return;
+    if (!mouthSpeakRef.current) return;
     if (isSpeaking) {
-      const openRy = 2.4 + Math.max(0.1, Math.min(1, mouthLevel)) * 6.0;
-      gsap.to(speakingMouthRef.current, {
-        attr: { ry: openRy, rx: 8.6 + mouthLevel * 2.2 },
-        duration: 0.055,
+      const clamped = Math.max(0.12, Math.min(1, mouthLevel));
+      gsap.to(mouthSpeakRef.current, {
+        scaleY: 0.45 + clamped * 1.35,
+        scaleX: 0.9 + clamped * 0.25,
+        transformOrigin: '50% 50%',
+        duration: 0.05,
         ease: 'power1.out',
         overwrite: 'auto',
       });
     } else {
-      gsap.to(speakingMouthRef.current, {
-        attr: { ry: 1.5, rx: 7 },
-        duration: 0.1,
+      gsap.to(mouthSpeakRef.current, {
+        scaleY: 0.35,
+        scaleX: 0.85,
+        transformOrigin: '50% 50%',
+        duration: 0.09,
         overwrite: 'auto',
       });
     }
   }, [isSpeaking, mouthLevel]);
 
-  // 3. Dual Smooth Pupil Tracking (Mouse Pointer + Pink Point P on MathBoard)
+  // 3. Dual Smooth Eye Tracking (Cursor + Point P on MathBoard)
   useEffect(() => {
     if (!pupilsRef.current) return;
-    const xTo = gsap.quickTo(pupilsRef.current, 'x', { duration: 0.18, ease: 'power2.out' });
-    const yTo = gsap.quickTo(pupilsRef.current, 'y', { duration: 0.18, ease: 'power2.out' });
+    const xTo = gsap.quickTo(pupilsRef.current, 'x', { duration: 0.16, ease: 'power2.out' });
+    const yTo = gsap.quickTo(pupilsRef.current, 'y', { duration: 0.16, ease: 'power2.out' });
 
-    const boardNormX = Math.max(-1, Math.min(1, telemetry.x / 4.5));
-    const boardNormY = Math.max(-1, Math.min(1, -telemetry.fx / 3.2));
-    if (!pointerOffsetRef.current) {
-      xTo(boardNormX * 5.0);
-      yTo(boardNormY * 3.6);
+    if (mood === 'thinking') {
+      xTo(2.4);
+      yTo(-3.4);
     } else {
-      xTo(pointerOffsetRef.current.x * 0.65 + boardNormX * 1.8);
-      yTo(pointerOffsetRef.current.y * 0.65 + boardNormY * 1.5);
+      const boardNormX = telemetry ? Math.max(-1, Math.min(1, telemetry.x / 4.5)) : 0;
+      const boardNormY = telemetry ? Math.max(-1, Math.min(1, -telemetry.fx / 3.2)) : 0;
+      if (!pointerOffsetRef.current) {
+        xTo(boardNormX * 4.2);
+        yTo(boardNormY * 3.2);
+      } else {
+        xTo(pointerOffsetRef.current.x * 0.7 + boardNormX * 1.4);
+        yTo(pointerOffsetRef.current.y * 0.7 + boardNormY * 1.2);
+      }
     }
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!svgRef.current) return;
-      const rect = svgRef.current.getBoundingClientRect();
+      if (!rootRef.current || mood === 'thinking') return;
+      const rect = rootRef.current.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 240));
-      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 240));
-      pointerOffsetRef.current = { x: dx * 5.2, y: dy * 3.8 };
-      xTo(dx * 5.2);
-      yTo(dy * 3.8);
+      const dx = Math.max(-1, Math.min(1, (e.clientX - cx) / 220));
+      const dy = Math.max(-1, Math.min(1, (e.clientY - cy) / 220));
+      pointerOffsetRef.current = { x: dx * 4.5, y: dy * 3.5 };
+      xTo(dx * 4.5);
+      yTo(dy * 3.5);
     };
 
     const handlePointerLeave = () => {
@@ -220,80 +262,76 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerleave', handlePointerLeave);
     };
-  }, [telemetry.x, telemetry.fx]);
+  }, [mood, telemetry?.x, telemetry?.fx]);
 
-  // 4. Mood Transitions & Confetti Star Burst / Playful Angry Shake
+  // 4. Instant Mood Reaction Bursts (Angry Shake / Celebrate Bounce + Sparkles)
   useEffect(() => {
     const ctx = gsap.context(() => {
       if (leftBrowRef.current && rightBrowRef.current) {
         if (mood === 'angry') {
-          gsap.to(leftBrowRef.current, { rotation: 20, y: 2, transformOrigin: '50% 50%', duration: 0.22 });
-          gsap.to(rightBrowRef.current, { rotation: -20, y: 2, transformOrigin: '50% 50%', duration: 0.22 });
+          gsap.to(leftBrowRef.current, { rotation: 22, y: 2.5, transformOrigin: '50% 50%', duration: 0.2 });
+          gsap.to(rightBrowRef.current, { rotation: -22, y: 2.5, transformOrigin: '50% 50%', duration: 0.2 });
         } else if (mood === 'celebrate') {
           gsap.to([leftBrowRef.current, rightBrowRef.current], {
             rotation: 0,
-            y: -3,
+            y: -2.5,
             transformOrigin: '50% 50%',
-            duration: 0.25,
+            duration: 0.22,
           });
-        } else if (mood === 'calm') {
-          gsap.to(leftBrowRef.current, { rotation: -5, y: 0.5, transformOrigin: '50% 50%', duration: 0.3 });
-          gsap.to(rightBrowRef.current, { rotation: 5, y: 0.5, transformOrigin: '50% 50%', duration: 0.3 });
+        } else if (mood === 'thinking') {
+          gsap.to(leftBrowRef.current, { rotation: -10, y: -2, transformOrigin: '50% 50%', duration: 0.22 });
+          gsap.to(rightBrowRef.current, { rotation: 6, y: 0.5, transformOrigin: '50% 50%', duration: 0.22 });
         } else {
           gsap.to([leftBrowRef.current, rightBrowRef.current], {
             rotation: 0,
             y: 0,
             transformOrigin: '50% 50%',
-            duration: 0.25,
+            duration: 0.22,
           });
         }
       }
 
-      if (!shakeGroupRef.current) return;
+      if (!bodyRef.current) return;
 
       if (mood === 'angry') {
         gsap.fromTo(
-          shakeGroupRef.current,
+          bodyRef.current,
           { x: 0 },
           {
             keyframes: [
-              { x: -7, rotation: -4, duration: 0.06 },
-              { x: 7, rotation: 4, duration: 0.06 },
-              { x: -5, rotation: -3, duration: 0.06 },
-              { x: 5, rotation: 3, duration: 0.06 },
-              { x: -2, rotation: -1, duration: 0.06 },
-              { x: 0, rotation: 0, duration: 0.08 },
+              { x: -6, duration: 0.05 },
+              { x: 6, duration: 0.05 },
+              { x: -5, duration: 0.05 },
+              { x: 5, duration: 0.05 },
+              { x: 0, duration: 0.06 },
             ],
-            transformOrigin: '50% 60%',
             ease: 'power2.inOut',
           }
         );
       } else if (mood === 'celebrate') {
         gsap.fromTo(
-          shakeGroupRef.current,
-          { y: 0, scale: 1 },
+          bodyRef.current,
+          { scale: 0.94 },
           {
             keyframes: [
-              { y: -14, scale: 1.09, duration: 0.2, ease: 'power2.out' },
-              { y: 0, scale: 1, duration: 0.55, ease: 'elastic.out(1.15, 0.42)' },
+              { y: -12, scale: 1.1, duration: 0.18, ease: 'power2.out' },
+              { y: 0, scale: 1, duration: 0.45, ease: 'back.out(2)' },
             ],
-            transformOrigin: '50% 70%',
           }
         );
 
-        sparkleRefs.current.forEach((node, idx) => {
-          if (!node) return;
-          const angle = SPARKLE_ANGLES[idx];
-          const dist = 48 + (idx % 3) * 10;
+        sparkleRefs.current.forEach((el, idx) => {
+          const spec = SPARKLE_DIRS[idx];
+          if (!el || !spec) return;
           gsap.fromTo(
-            node,
-            { x: 0, y: 0, scale: 0.25, opacity: 1 },
+            el,
+            { x: 0, y: 0, scale: 0.2, opacity: 1 },
             {
-              x: Math.cos(angle) * dist,
-              y: Math.sin(angle) * dist,
-              scale: 1.4,
+              x: spec.x,
+              y: spec.y,
+              scale: 1.25,
               opacity: 0,
-              duration: 0.78,
+              duration: 0.68,
               ease: 'power3.out',
             }
           );
@@ -304,44 +342,44 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
     return () => ctx.revert();
   }, [mood, reactionNonce]);
 
-  const theme = MOOD_THEME[mood];
-
   const idleMouthPath =
     mood === 'celebrate'
-      ? 'M 46 72 Q 60 86 74 72 Z'
+      ? 'M 36 63 Q 50 78 64 63 Z'
       : mood === 'angry'
-        ? 'M 47 77 Q 54 71 60 76 Q 66 80 73 74'
-        : mood === 'calm'
-          ? 'M 50 74 Q 60 79 70 74'
-          : 'M 48 73 Q 60 83 72 73';
+        ? 'M 38 69 Q 50 59 62 69'
+        : mood === 'thinking'
+          ? 'M 44 66 Q 50 64 56 67'
+          : mood === 'calm'
+            ? 'M 40 65 Q 50 71 60 65'
+            : 'M 38 64 Q 50 75 62 64';
 
   return (
     <div
       ref={rootRef}
       style={{ width: size, height: size }}
-      className={`relative shrink-0 flex items-center justify-center rounded-[22px] bg-gradient-to-br ${theme.bgClass} border-2 ${theme.borderClass} shadow-[0_6px_18px_rgba(37,99,235,0.12)] transition-colors duration-300`}
+      className="relative shrink-0 flex items-center justify-center select-none overflow-visible"
     >
+      {/* Decorative Zero-Blur SVG Layer (Calm Ring + Sparkles) */}
       <svg
-        ref={svgRef}
-        viewBox="0 0 120 120"
-        className="w-full h-full overflow-visible"
-        aria-label="Mirvik AI Ustoz"
+        viewBox="0 0 100 100"
+        className="pointer-events-none absolute inset-0 w-full h-full overflow-visible"
+        aria-hidden="true"
       >
-        <defs>
-          <linearGradient id="mirvikShellGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="72%" stopColor="#F1F5F9" />
-            <stop offset="100%" stopColor="#DBEAFE" />
-          </linearGradient>
-          <linearGradient id="mirvikVisorGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#1E293B" />
-            <stop offset="100%" stopColor="#0F172A" />
-          </linearGradient>
-        </defs>
+        {mood === 'calm' && (
+          <circle
+            ref={calmRingRef}
+            cx={50}
+            cy={50}
+            r={44}
+            fill="none"
+            stroke={palette.ringStroke}
+            strokeWidth={2}
+            opacity={0}
+          />
+        )}
 
-        {/* Confetti Sparkle Burst */}
-        <g transform="translate(60, 56)">
-          {SPARKLE_ANGLES.map((_, idx) => (
+        <g transform="translate(50, 50)">
+          {SPARKLE_DIRS.map((sp, idx) => (
             <circle
               key={idx}
               ref={(el) => {
@@ -349,166 +387,170 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
               }}
               cx={0}
               cy={0}
-              r={idx % 2 === 0 ? 3.5 : 2.5}
-              fill={
-                idx % 4 === 0
-                  ? '#F59E0B'
-                  : idx % 4 === 1
-                    ? '#22C55E'
-                    : idx % 4 === 2
-                      ? '#2563EB'
-                      : '#F43F5E'
-              }
+              r={idx % 2 === 0 ? 3.4 : 2.6}
+              fill={sp.color}
               opacity={0}
             />
           ))}
         </g>
-
-        {/* Soft Floating Ground Shadow */}
-        <ellipse ref={shadowRef} cx={60} cy={103} rx={26} ry={5} fill="#0F172A" opacity={0.18} />
-
-        <g ref={floatGroupRef}>
-          <g ref={shakeGroupRef}>
-            {/* Antenna Stem + Glowing Orb */}
-            <line
-              x1={60}
-              y1={24}
-              x2={60}
-              y2={13}
-              stroke="#64748B"
-              strokeWidth={3.5}
-              strokeLinecap="round"
-            />
-            <circle cx={60} cy={11} r={8.5} fill={theme.accent} opacity={0.18} />
-            <circle ref={antennaBulbRef} cx={60} cy={11} r={5.4} fill={theme.accent} />
-            <circle cx={58.3} cy={9.3} r={1.6} fill="#FFFFFF" opacity={0.85} />
-
-            {/* Side Rounded Ear Pods */}
-            <rect x={15} y={47} width={9} height={22} rx={4.5} fill={theme.accent} />
-            <rect x={96} y={47} width={9} height={22} rx={4.5} fill={theme.accent} />
-
-            {/* Ceramic Pearl-White 2.5D Head Shell */}
-            <rect
-              x={22}
-              y={23}
-              width={76}
-              height={70}
-              rx={26}
-              fill="url(#mirvikShellGrad)"
-              stroke={theme.shellStroke}
-              strokeWidth={2.5}
-            />
-
-            {/* Top Glossy Specular Highlight */}
-            <path
-              d="M 38 30 Q 60 25 82 30"
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth={3.2}
-              strokeLinecap="round"
-              opacity={0.9}
-            />
-
-            {/* Deep Sapphire Glass Face Visor */}
-            <rect
-              x={30}
-              y={35}
-              width={60}
-              height={48}
-              rx={17}
-              fill="url(#mirvikVisorGrad)"
-              stroke="#334155"
-              strokeWidth={1.4}
-            />
-
-            {/* Subtle Diagonal Visor Glass Reflection */}
-            <path
-              d="M 36 42 L 47 38 L 41 54 Z"
-              fill="#FFFFFF"
-              opacity={0.07}
-            />
-
-            {/* Expressive Eyebrows */}
-            <line
-              ref={leftBrowRef}
-              x1={39}
-              y1={44}
-              x2={51}
-              y2={44}
-              stroke={theme.eye}
-              strokeWidth={2.8}
-              strokeLinecap="round"
-            />
-            <line
-              ref={rightBrowRef}
-              x1={69}
-              y1={44}
-              x2={81}
-              y2={44}
-              stroke={theme.eye}
-              strokeWidth={2.8}
-              strokeLinecap="round"
-            />
-
-            {/* Friendly Big Eyes + Tracking Pupils */}
-            <g ref={eyelidsRef}>
-              <ellipse
-                cx={45}
-                cy={56}
-                rx={7.6}
-                ry={8.2}
-                fill="#0F172A"
-                stroke={theme.eye}
-                strokeWidth={1.8}
-              />
-              <ellipse
-                cx={75}
-                cy={56}
-                rx={7.6}
-                ry={8.2}
-                fill="#0F172A"
-                stroke={theme.eye}
-                strokeWidth={1.8}
-              />
-
-              <g ref={pupilsRef}>
-                <circle cx={45} cy={56} r={4.5} fill={theme.eye} />
-                <circle cx={43.3} cy={54} r={1.8} fill="#FFFFFF" />
-                <circle cx={75} cy={56} r={4.5} fill={theme.eye} />
-                <circle cx={73.3} cy={54} r={1.8} fill="#FFFFFF" />
-              </g>
-            </g>
-
-            {/* Warm Rosy Cheeks */}
-            <ellipse cx={36} cy={68} rx={4.5} ry={2.5} fill={theme.cheek} opacity={0.48} />
-            <ellipse cx={84} cy={68} rx={4.5} ry={2.5} fill={theme.cheek} opacity={0.48} />
-
-            {/* Expressive Mouth / 60 FPS Lip-Sync */}
-            {isSpeaking ? (
-              <ellipse
-                ref={speakingMouthRef}
-                cx={60}
-                cy={74.5}
-                rx={8.5}
-                ry={4.2}
-                fill={theme.eye}
-                fillOpacity={0.32}
-                stroke={theme.eye}
-                strokeWidth={2.5}
-              />
-            ) : (
-              <path
-                d={idleMouthPath}
-                fill={mood === 'celebrate' ? theme.eye : 'none'}
-                stroke={theme.eye}
-                strokeWidth={2.8}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
-          </g>
-        </g>
       </svg>
+
+      {/* Main Minimalist Circle Body (Morphs border-radius in `angry`, pure GPU transform) */}
+      <div
+        ref={bodyRef}
+        style={{
+          background: palette.bgGradient,
+          borderColor: palette.borderColor,
+          borderRadius: palette.borderRadius,
+          willChange: 'transform, opacity',
+        }}
+        className="relative w-[86%] h-[86%] border-[2.5px] flex items-center justify-center overflow-visible"
+      >
+        <svg
+          viewBox="0 0 100 100"
+          className="w-full h-full overflow-visible"
+          aria-label="Mirvik AI Ustoz"
+        >
+          {/* Lightweight Flickering SVG Flame on Top when Angry */}
+          {mood === 'angry' && (
+            <g ref={flameRef} transform="translate(50, 4)">
+              <path
+                d="M 0 -18 C 8 -10, 12 -2, 6 6 C 3 9, -3 9, -6 6 C -12 -2, -8 -10, 0 -18 Z"
+                fill="#F97316"
+              />
+              <path
+                d="M 0 -10 C 4 -5, 6 0, 3 5 C 1 7, -1 7, -3 5 C -6 0, -4 -5, 0 -10 Z"
+                fill="#FDE047"
+              />
+            </g>
+          )}
+
+          {/* Subtle Top Specular Arc */}
+          <path
+            d="M 28 22 Q 50 14 72 22"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth={3}
+            strokeLinecap="round"
+            opacity={0.35}
+          />
+
+          {/* Expressive Brows */}
+          <line
+            ref={leftBrowRef}
+            x1={27}
+            y1={31}
+            x2={41}
+            y2={31}
+            stroke="#FFFFFF"
+            strokeWidth={3.2}
+            strokeLinecap="round"
+          />
+          <line
+            ref={rightBrowRef}
+            x1={59}
+            y1={31}
+            x2={73}
+            y2={31}
+            stroke="#FFFFFF"
+            strokeWidth={3.2}
+            strokeLinecap="round"
+          />
+
+          {/* Crisp White Sclera Eyes + Tracking Pupils */}
+          <g ref={eyelidsRef}>
+            <circle cx={35} cy={45} r={10.5} fill="#FFFFFF" />
+            <circle cx={65} cy={45} r={10.5} fill="#FFFFFF" />
+
+            <g ref={pupilsRef}>
+              <circle cx={35} cy={45} r={5.2} fill="#0F172A" />
+              <circle cx={33.2} cy={42.8} r={2} fill="#FFFFFF" />
+              <circle cx={65} cy={45} r={5.2} fill="#0F172A" />
+              <circle cx={63.2} cy={42.8} r={2} fill="#FFFFFF" />
+            </g>
+          </g>
+
+          {/* Soft Cheeks */}
+          <ellipse cx={22} cy={57} rx={5.2} ry={3} fill={palette.cheekColor} opacity={0.55} />
+          <ellipse cx={78} cy={57} rx={5.2} ry={3} fill={palette.cheekColor} opacity={0.55} />
+
+          {/* Lip-Synced Mouth or Crisp Expression Curve */}
+          {isSpeaking ? (
+            <ellipse
+              ref={mouthSpeakRef}
+              cx={50}
+              cy={67}
+              rx={9.5}
+              ry={6.5}
+              fill="#FFFFFF"
+            />
+          ) : (
+            <path
+              d={idleMouthPath}
+              fill={mood === 'celebrate' ? '#FFFFFF' : 'none'}
+              stroke="#FFFFFF"
+              strokeWidth={3.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+        </svg>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Compact Autonomous Teaching Pointer for `MathBoard`:
+ * Appears right beside point `P` (or bound `b`) when Mirvik moves the graph autonomously during `actions`,
+ * giving the live feeling of a teacher pointing and sliding the point on the whiteboard.
+ */
+export const MiniMirvikPointer: React.FC<{
+  mood: MirvikMood;
+  visible: boolean;
+}> = ({ mood, visible }) => {
+  const palette = CIRCLE_MOOD_PALETTE[mood] || CIRCLE_MOOD_PALETTE.friendly;
+
+  return (
+    <div
+      style={{
+        opacity: visible ? 1 : 0,
+        transform: visible ? 'scale(1) translate3d(14px, -38px, 0)' : 'scale(0.75) translate3d(14px, -30px, 0)',
+        transition: 'opacity 180ms ease, transform 180ms ease',
+        willChange: 'transform, opacity',
+      }}
+      className="pointer-events-none flex items-center gap-1.5"
+      aria-hidden="true"
+    >
+      <div
+        style={{
+          background: palette.bgGradient,
+          borderRadius: mood === 'angry' ? '28%' : '50%',
+        }}
+        className="relative w-8 h-8 border-2 border-white shadow-[0_4px_12px_rgba(15,23,42,0.18)] flex items-center justify-center"
+      >
+        {/* Tiny pointer beak aimed bottom-left toward Point P */}
+        <span
+          style={{ background: '#FFFFFF' }}
+          className="absolute -bottom-1 -left-1 w-2.5 h-2.5 rotate-45 rounded-[2px]"
+        />
+        <svg viewBox="0 0 40 40" className="relative z-10 w-full h-full">
+          <circle cx={14} cy={17} r={4} fill="#FFFFFF" />
+          <circle cx={26} cy={17} r={4} fill="#FFFFFF" />
+          <circle cx={14} cy={17} r={2} fill="#0F172A" />
+          <circle cx={26} cy={17} r={2} fill="#0F172A" />
+          <path
+            d="M 14 26 Q 20 31 26 26"
+            fill="none"
+            stroke="#FFFFFF"
+            strokeWidth={2.4}
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+      <span className="px-2 py-0.5 rounded-full bg-white/95 border border-[#DBEAFE] text-[10.5px] font-extrabold text-[#1D4ED8] shadow-xs whitespace-nowrap">
+        Mirvik ko‘rsatyapti
+      </span>
     </div>
   );
 };

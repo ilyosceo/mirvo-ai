@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Coordinates,
   Line,
@@ -10,13 +10,14 @@ import {
   useMovablePoint,
 } from 'mafs';
 import { CheckCircle2, Target } from 'lucide-react';
-import type { BoardConfig, BoardTelemetry } from '../types/board';
+import type { BoardConfig, BoardTelemetry, MirvikMood } from '../types/board';
 import {
   computeIntegralAndPolygons,
   computeMidpointRiemann,
   type CompiledMathModel,
 } from '../utils/mathEngine';
 import { InlineMathText, Latex } from './Latex';
+import { MiniMirvikPointer } from './MirvikMascot';
 
 export interface MathBoardProps {
   config: BoardConfig;
@@ -24,6 +25,10 @@ export interface MathBoardProps {
   telemetry: BoardTelemetry;
   challengeText: string;
   isChecking?: boolean;
+  autoTeachingActive?: boolean;
+  autoTeachingTarget?: 'x' | 'b' | 'a';
+  autoTeachingMood?: MirvikMood;
+  onUserPointerInterrupt?: () => void;
   onCheckChallenge: () => void;
   onPointChange: (nextX: number) => void;
   onBoundsChange: (nextBounds: [number, number]) => void;
@@ -44,11 +49,16 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   telemetry,
   challengeText,
   isChecking = false,
+  autoTeachingActive = false,
+  autoTeachingTarget = 'x',
+  autoTeachingMood = 'friendly',
+  onUserPointerInterrupt,
   onCheckChallenge,
   onPointChange,
   onBoundsChange,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const pointerAnchorRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 720, h: 460 });
 
   useEffect(() => {
@@ -144,6 +154,57 @@ export const MathBoard: React.FC<MathBoardProps> = ({
 
   const boundA = aMovable.x;
   const boundB = bMovable.x;
+  const hasIntegralHandles = config.layers.integral || config.layers.riemann;
+
+  // Sub-pixel GPU positioning for MiniMirvikPointer right beside active movable point
+  useLayoutEffect(() => {
+    const stageEl = stageRef.current;
+    const anchorEl = pointerAnchorRef.current;
+    if (!stageEl || !anchorEl) return;
+
+    const stageRect = stageEl.getBoundingClientRect();
+    const handles = stageEl.querySelectorAll('.mafs-movable-point');
+    let targetEl: Element | undefined;
+
+    if (hasIntegralHandles && handles.length >= 3) {
+      targetEl =
+        autoTeachingTarget === 'a'
+          ? handles[0]
+          : autoTeachingTarget === 'b'
+            ? handles[1]
+            : handles[2];
+    } else if (handles.length >= 1) {
+      targetEl = handles[handles.length - 1];
+    }
+
+    let leftPx = stageSize.w * 0.5;
+    let topPx = stageSize.h * 0.5;
+
+    if (targetEl && stageRect.width > 40) {
+      const r = targetEl.getBoundingClientRect();
+      leftPx = r.left + r.width * 0.5 - stageRect.left;
+      topPx = r.top + r.height * 0.5 - stageRect.top;
+    } else {
+      const tx = autoTeachingTarget === 'b' ? boundB : autoTeachingTarget === 'a' ? boundA : px;
+      const ty = autoTeachingTarget === 'x' ? py : 0;
+      leftPx = ((tx - (X_MIN - 0.22)) / (X_MAX - X_MIN + 0.44)) * stageSize.w;
+      topPx = (((Y_MAX + 0.22) - ty) / (Y_MAX - Y_MIN + 0.44)) * stageSize.h;
+    }
+
+    const safeLeft = Math.max(18, Math.min(stageSize.w - 140, leftPx));
+    const safeTop = Math.max(46, Math.min(stageSize.h - 56, topPx));
+    anchorEl.style.transform = `translate3d(${safeLeft.toFixed(1)}px, ${safeTop.toFixed(1)}px, 0)`;
+  }, [
+    autoTeachingActive,
+    autoTeachingTarget,
+    boundA,
+    boundB,
+    hasIntegralHandles,
+    px,
+    py,
+    stageSize.h,
+    stageSize.w,
+  ]);
 
   const { polygonSegments } = useMemo(
     () =>
@@ -167,6 +228,9 @@ export const MathBoard: React.FC<MathBoardProps> = ({
   return (
     <div
       ref={stageRef}
+      onPointerDownCapture={() => {
+        onUserPointerInterrupt?.();
+      }}
       style={{ touchAction: 'none' }}
       className="relative w-full h-full rounded-[24px] overflow-hidden border border-[#E2E8F0] bg-white shadow-[0_10px_32px_rgba(15,23,42,0.06)]"
     >
@@ -191,12 +255,21 @@ export const MathBoard: React.FC<MathBoardProps> = ({
               f&apos;({px.toFixed(2)}) = {Number.isFinite(slope) ? slope.toFixed(2) : '—'}
             </span>
           )}
-          {(config.layers.integral || config.layers.riemann) && (
+          {hasIntegralHandles && (
             <span className="px-2.5 py-1 rounded-xl bg-[#FFFBEB]/95 border border-[#FDE68A] shadow-xs font-mono text-[11px] font-semibold text-[#B45309]">
               Yuza [{boundA.toFixed(2)}, {boundB.toFixed(2)}] = {telemetry.integral.toFixed(2)}
             </span>
           )}
         </div>
+      </div>
+
+      {/* Autonomous Mini Mirvik Pointer Overlay (GPU translate3d) */}
+      <div
+        ref={pointerAnchorRef}
+        style={{ top: 0, left: 0, willChange: 'transform' }}
+        className="pointer-events-none absolute z-20"
+      >
+        <MiniMirvikPointer mood={autoTeachingMood} visible={autoTeachingActive} />
       </div>
 
       <Mafs
@@ -244,7 +317,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
           ))}
 
         {/* Dashed Boundary Drop Lines at a and b */}
-        {(config.layers.integral || config.layers.riemann) && (
+        {hasIntegralHandles && (
           <>
             {Number.isFinite(model.evalAt(boundA)) && (
               <Line.Segment
@@ -332,7 +405,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
         )}
 
         {/* 6. Movable Bounds a and b on X-Axis (#F59E0B) */}
-        {(config.layers.integral || config.layers.riemann) && (
+        {hasIntegralHandles && (
           <>
             {aMovable.element}
             <MafsText x={boundA} y={0} attach="s" attachDistance={16} color="#B45309" size={13}>

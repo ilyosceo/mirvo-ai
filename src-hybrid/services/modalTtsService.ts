@@ -5,6 +5,8 @@ export type SpeakingStateListener = (isSpeaking: boolean, mouthLevel: number) =>
 const DEFAULT_GPU_DIRECT_MODAL_URL =
   'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 
+const PREWARM_THROTTLE_MS = 12_000;
+
 function resolveDirectModalBaseUrl(): string {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
   const configured = (env?.VITE_MODAL_TTS_URL || '').trim().replace(/\/+$/, '');
@@ -16,7 +18,7 @@ function resolveDirectModalBaseUrl(): string {
 
 /**
  * Splits spoken Uzbek text into natural sentence chunks for low-latency sentence pipelining.
- *Sentence 1 plays immediately while Sentence 2 preloads concurrently in the background.
+ * Sentence 1 plays immediately while Sentence 2 preloads concurrently in the background.
  */
 export function splitIntoPipelineSentences(rawSpeech: string): string[] {
   const cleaned = (rawSpeech || '').replace(/\s+/g, ' ').trim();
@@ -44,10 +46,11 @@ export function splitIntoPipelineSentences(rawSpeech: string): string[] {
 
 /**
  * Ultra-Low-Latency Modal OmniVoice Audio Controller:
- * - Pre-warms GPU container silently on page mount (`/warmup`).
+ * - Intent Pre-warm (`triggerIntentPrewarm`): wakes Modal GPU (`scaledown_window=15`, memory snapshot)
+ *   only when user shows active intent (3+ chars typed, Mic clicked, or topic chip hovered/touched),
+ *   throttled to once every 12 seconds so idle visitors burn zero GPU credits.
  * - Sentence Pipelining: splits `speech` into sentences, starts Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
  *   while preloading Sentence 2 in parallel in the background.
- * - Connects directly to `VITE_MODAL_TTS_URL` / GPU-direct Modal `/speak` (CORS `*`), falling back cleanly to `/api/speak`.
  * - Strictly NEVER uses `window.speechSynthesis`.
  */
 class ModalOmniVoicePlayer {
@@ -59,7 +62,7 @@ class ModalOmniVoicePlayer {
   private activeObjectUrl: string | null = null;
   private rafId: number | null = null;
   private tokenCounter = 0;
-  private warmedUp = false;
+  private lastWarmupAt = 0;
   private listener: SpeakingStateListener | null = null;
 
   setListener(cb: SpeakingStateListener | null) {
@@ -75,20 +78,24 @@ class ModalOmniVoicePlayer {
   }
 
   /**
-   * Silently wakes the Modal GPU container on page load so the 10–14s cold start
-   * completes behind the scenes before the student sends their first message.
+   * Throttled Intent Pre-warm (12s cooldown):
+   * Triggered when the student types >= 3 characters, clicks Mic, or hovers/touches a topic chip.
+   * Wakes the snapshot-backed Modal GPU right before `/speak` is needed without wasting idle GPU time.
    */
-  warmupModalGpu() {
-    if (this.warmedUp || typeof window === 'undefined') return;
-    this.warmedUp = true;
+  triggerIntentPrewarm() {
+    if (typeof window === 'undefined') return;
+    const now = Date.now();
+    if (now - this.lastWarmupAt < PREWARM_THROTTLE_MS) return;
+    this.lastWarmupAt = now;
+
     const directBase = resolveDirectModalBaseUrl();
     fetch(`${directBase}/warmup`, { method: 'GET', mode: 'cors' }).catch(() => {
-      void fetch('/api/speak', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ warmup: true }),
-      }).catch(() => {});
+      void fetch('/api/speak?warmup=1', { method: 'GET' }).catch(() => {});
     });
+  }
+
+  warmupModalGpu() {
+    this.triggerIntentPrewarm();
   }
 
   private ensureAudioGraph(): HTMLAudioElement {
@@ -158,14 +165,15 @@ class ModalOmniVoicePlayer {
     signal: AbortSignal
   ): Promise<Blob | null> {
     const directBase = resolveDirectModalBaseUrl();
+    const ttsMood = mood === 'thinking' ? 'friendly' : mood;
     const payload = JSON.stringify({
       text: sentence,
-      mood,
+      mood: ttsMood,
       num_step: 12,
       format: 'mp3',
     });
 
-    // 1) Direct Modal `/speak` (uses VITE_MODAL_TTS_URL if configured, else GPU-direct Modal endpoint)
+    // 1) Direct Modal `/speak` (GPU-direct Modal endpoint with CORS `*`)
     if (directBase) {
       try {
         const resp = await fetch(`${directBase}/speak`, {
@@ -233,6 +241,7 @@ class ModalOmniVoicePlayer {
     const sentences = splitIntoPipelineSentences(speech);
     if (sentences.length === 0) return;
 
+    this.lastWarmupAt = Date.now();
     const myToken = this.tokenCounter;
     const controller = new AbortController();
     this.abortController = controller;
@@ -256,6 +265,7 @@ class ModalOmniVoicePlayer {
 
       const isLast = i === sentencePromises.length - 1;
       await this.playAudioUrl(playUrl, myToken, isLast);
+      this.lastWarmupAt = Date.now();
     }
 
     if (myToken === this.tokenCounter) {

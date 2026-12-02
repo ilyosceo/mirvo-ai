@@ -108,35 +108,118 @@ function extractJsonObject(raw) {
   throw new Error('LLM yaroqli JSON qaytarmadi.');
 }
 
-function buildCompactSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake) {
-  return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, do‘stona hazil-chaqish ("polvon", "dangasaxon", "bezzukcha") bilan matematikani hayotiy misolda tushuntiradigan AI ustozsan. Quruq darslik so‘zlari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") TAQIQLANGAN.
-Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: 1-xato->friendly(-10), 2-xato->angry(-15), 3+ xato yoki "tushunmadim"->calm(+10, yumshoq sodda tushuntir), to‘g‘ri(|derivative|<0.08)->celebrate(+15).${
+function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake, hasAudio) {
+  return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, do‘stona hazil-chaqish ("polvon", "dangasaxon", "bezzukcha") bilan matematikani doskada O‘ZING HARAKATLANIB tushuntiradigan AI ustozsan. Quruq darslik so‘zlari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") QAT'IYAN TAQIQLANGAN.
+Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: 1-xato->friendly(-10), 2-marta shoshqaloq xato->angry(-15), 3+ xato yoki "tushunmadim"->calm(+10, yumshoq sodda hayotiy misol), to‘g‘ri(|derivative|<0.08)->celebrate(+15).${
     forceCalmAutoBrake ? ' HOZIR SHART RAVISHDA mood="calm"!' : ''
   }
-QAT'IY QISQALIK QOIDASI:
-- "speech": MAKSIMAL 1–2 ta qisqa, jonli gap (15–20 so‘zdan oshmasin!). Uzun ma’ruza qilma! Raqamlar faqat so‘z bilan, formula va inglizcha belgilarsiz.
-- "display_text": 1–2 ta qisqa tushunarli gap ($x^3-3x$ kabi qisqa KaTeX mumkin).
-- Yangi mavzu/funksiya so‘ralsa ("Integral nima?"->mode:"integral",layers.integral:true,layers.riemann:true,layers.tangent:false; "x^3 - 3x"->fn:"x^3 - 3*x"): "should_update":true va yangi qisqa "challenge" ber; aks holda "should_update":false.
-Joriy topshiriq: "${currentChallenge}".
-Faqat JSON qaytar:
-{"speech":"...","display_text":"...","mood":"friendly","patience_delta":0,"board_update":{"should_update":false,"fn":"${boardState.fn}","mode":"derivative","x":${boardState.x},"bounds":[0,3.14],"layers":{"derivative":false,"tangent":true,"integral":false,"riemann":false,"riemannN":20},"challenge":"${currentChallenge}"}}`;
+QOIDALAR:
+1. "speech": MAKSIMAL 1–2 ta qisqa, jonli og‘zaki o‘zbekcha gap (15–22 so‘z!). Raqamlar SO‘Z bilan ("bir yarim", "nol"), formula belgilari va inglizcha so‘zlarsiz!
+2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap ($x^3 - 3x$, $f'(x) = 0$ kabi KaTeX mumkin).${
+    hasAudio
+      ? '\n3. "transcript": O‘quvchining ovozli xabarini aniq o‘zbekcha matnga yoz.'
+      : ''
+  }
+4. "board_update": Mavzuga mos funksiya tanla ("Hosila nima?" -> fn:"0.25 * x^2", mode:"derivative", layers.tangent:true; "Integral siri" -> fn:"sin(x)", mode:"integral", bounds:[0, 3.14], layers.integral:true, layers.riemann:true, layers.tangent:false; "Parabola uchi" -> fn:"0.5 * x^2 - 1.5", mode:"derivative", layers.tangent:true; "x^3 - 3x grafigi" -> fn:"x^3 - 3*x", mode:"derivative", layers.tangent:true). Yangi mavzu/funksiya bo‘lsa "should_update": true, aks holda false.
+5. "actions" (AVTONOM DARS XOREOGRAFIYASI): Gapirib tushuntirayotgan paytingda doskadagi P nuqtani ("move_x") yoki integral chegarasini ("move_b") 2–3 qadamda silliq yurgizib ko‘rsat! Masalan hosilada P ni qiya joydan cho‘qqiga olib bor, integralda move_b ni 0.6 dan 3.14 gacha kengaytir!
+
+FAQAT QAT'IY JSON QAYTAR:
+{
+  "transcript": "",
+  "speech": "Qisqa jonli o‘zbekcha gap, raqamlar so‘z bilan",
+  "display_text": "Chatdagi qisqa tushunarli matn",
+  "mood": "friendly",
+  "patience_delta": 0,
+  "board_update": {
+    "should_update": true,
+    "fn": "sin(x)",
+    "mode": "derivative",
+    "x": 0.4,
+    "bounds": [0, 3.14],
+    "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 20 },
+    "challenge": "Qisqa amaliy topshiriq"
+  },
+  "actions": [
+    { "delay": 0.2, "move_x": 0.5, "mood": "friendly" },
+    { "delay": 1.6, "move_x": 1.57, "mood": "celebrate" }
+  ]
+}`;
 }
 
-function resolveFastModelChain(configuredModel, baseUrl) {
+function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
   const list = [];
   if (configuredModel) list.push(configuredModel);
   if (baseUrl.includes('aliyuncs.com')) {
-    for (const m of ['qwen-flash', 'qwen-plus', 'qwen3.5-plus']) {
+    const defaults = hasAudio
+      ? ['qwen3.8-omni-flash', 'qwen-omni-turbo']
+      : ['qwen3.8-omni-flash', 'qwen-flash', 'qwen-plus'];
+    for (const m of defaults) {
       if (!list.includes(m)) list.push(m);
     }
   } else if (baseUrl.includes('generativelanguage.googleapis.com')) {
     if (!list.includes('gemini-2.5-flash')) list.push('gemini-2.5-flash');
   } else if (baseUrl.includes('openai.com')) {
-    if (!list.includes('gpt-4o-mini')) list.push('gpt-4o-mini');
+    const def = hasAudio ? 'gpt-4o-audio-preview' : 'gpt-4o-mini';
+    if (!list.includes(def)) list.push(def);
   } else if (list.length === 0) {
-    list.push('qwen-plus');
+    list.push('qwen3.8-omni-flash');
   }
   return list;
+}
+
+async function postChatCompletionWithRetry(endpoint, apiKey, basePayload, isDashScope, isOmni) {
+  const attempts = [];
+
+  // Attempt 1: Full fast non-thinking config
+  const firstPayload = { ...basePayload };
+  if (isDashScope) {
+    firstPayload.enable_thinking = false;
+    if (isOmni) {
+      firstPayload.modalities = ['text'];
+    }
+  } else {
+    firstPayload.reasoning_effort = 'none';
+  }
+  attempts.push(firstPayload);
+
+  // Attempt 2: Fallback without provider-specific thinking/response_format flags if provider returns 400
+  const fallbackPayload = { ...basePayload };
+  if (isOmni && isDashScope) {
+    fallbackPayload.modalities = ['text'];
+    delete fallbackPayload.response_format;
+  }
+  attempts.push(fallbackPayload);
+
+  let lastResp = null;
+  let lastErrText = '';
+
+  for (const payload of attempts) {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (resp.ok) {
+      return { ok: true, data: await resp.json() };
+    }
+
+    lastResp = resp;
+    lastErrText = await resp.text().catch(() => '');
+    // Only retry next payload variant on 400/422 parameter rejection
+    if (resp.status !== 400 && resp.status !== 422) {
+      break;
+    }
+  }
+
+  return {
+    ok: false,
+    status: lastResp ? lastResp.status : 502,
+    errText: lastErrText,
+  };
 }
 
 export default async function handler(req, res) {
@@ -172,7 +255,7 @@ export default async function handler(req, res) {
   }
 
   const explicitBaseUrl = (process.env.LLM_BASE_URL || '').trim().replace(/\/+$/, '');
-  const configuredModel = (process.env.LLM_MODEL || '').trim();
+  const configuredModel = (process.env.LLM_MODEL || 'qwen3.8-omni-flash').trim();
 
   let body = req.body;
   if (typeof body === 'string') {
@@ -185,6 +268,10 @@ export default async function handler(req, res) {
   body = body || {};
 
   const userText = String(body.userText || '').trim();
+  const rawAudioB64 = String(body.audioBase64 || '')
+    .trim()
+    .replace(/^data:[^,]+,/, '');
+  const hasAudio = rawAudioB64.length > 64;
   const isCheckAction = Boolean(body.isCheckAction);
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   const rawBoard = body.boardState && typeof body.boardState === 'object' ? body.boardState : {};
@@ -214,7 +301,12 @@ export default async function handler(req, res) {
     lowerUser.includes('sodda tushuntir') ||
     boardState.attempts >= 3;
 
-  const systemPrompt = buildCompactSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake);
+  const systemPrompt = buildLiveTeacherSystemPrompt(
+    boardState,
+    currentChallenge,
+    forceCalmAutoBrake,
+    hasAudio
+  );
 
   const historyMessages = rawMessages
     .slice(-6)
@@ -224,9 +316,11 @@ export default async function handler(req, res) {
       content: m.content.slice(0, 600),
     }));
 
-  const userPromptContent = isCheckAction
+  const textInstruction = isCheckAction
     ? `[Tekshirish] holat=${JSON.stringify(boardState)}. Topshiriq: "${currentChallenge}". Bahola!`
-    : `Savol: "${userText}" | holat=${JSON.stringify(boardState)}`;
+    : hasAudio
+      ? `O‘quvchi ovozli xabar yubordi (holat=${JSON.stringify(boardState)}). Nutqni tushunib "transcript" ga yoz va Mirvik sifatida javob + doska "actions" xoreografiyasini qaytar.`
+      : `Mavzu yoki savol: "${userText}" | holat=${JSON.stringify(boardState)}`;
 
   const candidateBaseUrls = explicitBaseUrl
     ? [explicitBaseUrl]
@@ -238,53 +332,67 @@ export default async function handler(req, res) {
 
   for (const baseUrl of candidateBaseUrls) {
     if (authenticatedRegion) break;
+    const isDashScope = baseUrl.includes('aliyuncs.com');
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
       : `${baseUrl}/chat/completions`;
 
-    const modelsToTry = resolveFastModelChain(configuredModel, baseUrl);
+    const modelsToTry = resolveModelCandidates(configuredModel, baseUrl, hasAudio);
 
     for (const modelName of modelsToTry) {
-      const llmPayload = {
+      const isOmni = modelName.toLowerCase().includes('omni');
+      const audioDataValue = isDashScope
+        ? `data:audio/wav;base64,${rawAudioB64}`
+        : rawAudioB64;
+
+      const userContent = hasAudio
+        ? [
+            {
+              type: 'input_audio',
+              input_audio: {
+                data: audioDataValue,
+                format: 'wav',
+              },
+            },
+            {
+              type: 'text',
+              text: textInstruction,
+            },
+          ]
+        : textInstruction;
+
+      const basePayload = {
         model: modelName,
         messages: [
           { role: 'system', content: systemPrompt },
           ...historyMessages,
-          { role: 'user', content: userPromptContent },
+          { role: 'user', content: userContent },
         ],
         temperature: 0.35,
-        max_tokens: 220,
+        max_tokens: 280,
         response_format: { type: 'json_object' },
       };
 
-      if (baseUrl.includes('aliyuncs.com')) {
-        llmPayload.enable_thinking = false;
-      } else if (baseUrl.includes('generativelanguage.googleapis.com') && modelName.includes('2.5')) {
-        llmPayload.reasoning_effort = 'none';
-      }
-
       try {
-        const upstream = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${rawApiKey}`,
-          },
-          body: JSON.stringify(llmPayload),
-        });
+        const result = await postChatCompletionWithRetry(
+          endpoint,
+          rawApiKey,
+          basePayload,
+          isDashScope,
+          isOmni
+        );
 
-        if (!upstream.ok) {
-          const errText = await upstream.text().catch(() => '');
-          lastDetail = `HTTP ${upstream.status} (${modelName} @ ${baseUrl}): ${errText.slice(0, 200)}`;
-          if (upstream.status === 401 && !explicitBaseUrl) {
-            break; // wrong regional DashScope endpoint -> try next region
+        if (!result.ok) {
+          lastDetail = `HTTP ${result.status} (${modelName} @ ${baseUrl}): ${String(result.errText).slice(0, 200)}`;
+          if (result.status === 401 && !explicitBaseUrl) {
+            break;
           }
           authenticatedRegion = true;
-          continue; // model_not_found or 400 -> immediately try next fast model!
+          continue;
         }
 
         authenticatedRegion = true;
-        const data = await upstream.json();
+        const data = result.data;
         const rawContent = data?.choices?.[0]?.message?.content || '';
         const parsed = extractJsonObject(rawContent);
 
@@ -296,7 +404,7 @@ export default async function handler(req, res) {
           continue;
         }
 
-        const validMoods = ['friendly', 'angry', 'celebrate', 'calm'];
+        const validMoods = ['friendly', 'angry', 'celebrate', 'calm', 'thinking'];
         const parsedMood = String(parsed.mood || 'friendly').toLowerCase();
         const mood = forceCalmAutoBrake
           ? 'calm'
@@ -320,17 +428,41 @@ export default async function handler(req, res) {
             ? parsed.board_update
             : {};
 
+        const rawActions = Array.isArray(parsed.actions) ? parsed.actions : [];
+        const safeActions = rawActions
+          .slice(0, 5)
+          .filter((a) => a && typeof a === 'object')
+          .map((a) => ({
+            delay: Math.max(0, Math.min(12, Number(a.delay) || 0)),
+            move_x: Number.isFinite(Number(a.move_x))
+              ? Math.max(-4.8, Math.min(4.8, Number(a.move_x)))
+              : undefined,
+            move_b: Number.isFinite(Number(a.move_b))
+              ? Math.max(-4.8, Math.min(4.8, Number(a.move_b)))
+              : undefined,
+            move_a: Number.isFinite(Number(a.move_a))
+              ? Math.max(-4.8, Math.min(4.8, Number(a.move_a)))
+              : undefined,
+            mood: validMoods.includes(String(a.mood || '').toLowerCase())
+              ? String(a.mood).toLowerCase()
+              : undefined,
+          }));
+
         const elapsedMs = Date.now() - tStart;
         res.setHeader('X-LLM-Model', data?.model || modelName);
         res.setHeader('X-LLM-Ms', String(elapsedMs));
 
         res.status(200).json({
+          transcript:
+            typeof parsed.transcript === 'string' && parsed.transcript.trim()
+              ? parsed.transcript.trim()
+              : undefined,
           speech: cleanSpeechForModalTts(rawSpeech),
           display_text,
           mood,
           patience_delta,
           board_update: {
-            should_update: Boolean(rawBu.should_update === true),
+            should_update: Boolean(rawBu.should_update !== false),
             fn: typeof rawBu.fn === 'string' && rawBu.fn.trim() ? rawBu.fn.trim() : boardState.fn,
             mode:
               rawBu.mode === 'integral' || rawBu.mode === 'hybrid' || rawBu.mode === 'derivative'
@@ -356,6 +488,7 @@ export default async function handler(req, res) {
                 ? rawBu.challenge.trim()
                 : currentChallenge,
           },
+          actions: safeActions,
         });
         return;
       } catch (err) {

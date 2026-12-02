@@ -256,20 +256,30 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
     image=omnivoice_image,
     gpu=["L4", "A10G", "T4"],
     volumes={"/refs": refs_volume},
-    scaledown_window=300,
+    scaledown_window=15,
+    enable_memory_snapshot=True,
     timeout=180,
 )
 @modal.concurrent(max_inputs=8)
 class MirvikOmniVoice:
-    @modal.enter()
+    @modal.enter(snap=True)
+    def preload_cpu_snapshot(self):
+        # IMPORTANT: Never import torch/omnivoice inside CPU snap=True, otherwise libcuda caches 0 GPUs!
+        import fastapi  # noqa: F401
+        import numpy  # noqa: F401
+        import pydantic  # noqa: F401
+        import soundfile  # noqa: F401
+
+        self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
+
+    @modal.enter(snap=False)
     def load_model(self):
-        print("[MirvikOmniVoice] Container started, importing torch & omnivoice...", flush=True)
+        print("[MirvikOmniVoice] Restored snapshot, loading OmniVoice onto CUDA...", flush=True)
         import shutil
         import time
         import torch
         from omnivoice import OmniVoice, OmniVoiceConfig
 
-        # Ensure primary voicelab-speech.wav is persisted in Modal Volume /refs/
         vol_base_wav = "/refs/voicelab-speech.wav"
         try:
             if not os.path.isfile(vol_base_wav) and os.path.isfile(MIRVIK_REF_WAV_REMOTE):

@@ -46,6 +46,7 @@ const MOOD_BUTTONS: Array<{ id: MirvikMood; label: string; dotClass: string }> =
   { id: 'angry', label: 'Jahldor', dotClass: 'bg-[#F43F5E]' },
   { id: 'celebrate', label: 'Quvonchli', dotClass: 'bg-[#22C55E]' },
   { id: 'calm', label: 'Bosiq', dotClass: 'bg-[#7C3AED]' },
+  { id: 'thinking', label: 'O‘ylayapti', dotClass: 'bg-[#F59E0B]' },
 ];
 
 export const DevInspectorModal: React.FC<DevInspectorModalProps> = ({

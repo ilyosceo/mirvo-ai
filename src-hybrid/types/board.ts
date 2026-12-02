@@ -1,6 +1,6 @@
 export type BoardMode = 'hybrid' | 'derivative' | 'integral' | 'json';
 
-export type MirvikMood = 'friendly' | 'angry' | 'celebrate' | 'calm';
+export type MirvikMood = 'friendly' | 'angry' | 'celebrate' | 'calm' | 'thinking';
 
 export interface BoardLayersConfig {
   derivative: boolean;
@@ -79,12 +79,25 @@ export interface MirvikBoardUpdatePayload {
   challenge: string;
 }
 
+/**
+ * Autonomous teaching step executed by Mirvik on the Mafs board while speaking
+ */
+export interface BoardChoreoAction {
+  delay: number;
+  move_x?: number;
+  move_b?: number;
+  move_a?: number;
+  mood?: MirvikMood;
+}
+
 export interface MirvikLlmTurnResult {
+  transcript?: string;
   speech: string;
   display_text: string;
   mood: MirvikMood;
   patience_delta: number;
   board_update: MirvikBoardUpdatePayload;
+  actions: BoardChoreoAction[];
 }
 
 export interface FormulaPresetItem {
@@ -101,6 +114,15 @@ export const FORMULA_PRESETS: FormulaPresetItem[] = [
   { label: 'exp(-0.3 * x^2)', fn: 'exp(-0.3 * x^2)', x: 0.8, bounds: [-2.5, 2.5] },
   { label: 'log(abs(x) + 1)', fn: 'log(abs(x) + 1)', x: 1.2, bounds: [-2, 3] },
 ];
+
+export const INTRO_GREETING_TITLE = 'Bugun qaysi mavzuni yorib tashlaymiz?';
+
+export const INTRO_TOPIC_CHIPS = [
+  'Hosila nima?',
+  'Integral siri',
+  'Parabola uchi',
+  'x^3 - 3x grafigi',
+] as const;
 
 export const INITIAL_LESSON_CHALLENGE =
   "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor!";

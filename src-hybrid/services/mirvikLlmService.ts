@@ -1,5 +1,6 @@
 import {
   DEFAULT_BOARD_CONFIG,
+  type BoardChoreoAction,
   type ChatMessage,
   type MirvikBoardUpdatePayload,
   type MirvikLlmTurnResult,
@@ -22,6 +23,7 @@ export class MirvikApiError extends Error {
 
 export interface RequestMirvikTurnParams {
   userText: string;
+  audioBase64?: string;
   isCheckAction?: boolean;
   messages: ChatMessage[];
   boardState: StudentBoardSnapshot;
@@ -29,7 +31,7 @@ export interface RequestMirvikTurnParams {
 }
 
 /**
- * Calls the secure backend proxy `/api/chat` (never exposes API keys in the browser).
+ * Calls the secure backend proxy `/api/chat` (`qwen3.8-omni-flash`, multimodal text + WAV audio).
  */
 export async function requestMirvikLlmTurn(
   params: RequestMirvikTurnParams
@@ -43,8 +45,9 @@ export async function requestMirvikLlmTurn(
       },
       body: JSON.stringify({
         userText: params.userText,
+        audioBase64: params.audioBase64 || undefined,
         isCheckAction: Boolean(params.isCheckAction),
-        messages: params.messages.slice(-10).map((m) => ({
+        messages: params.messages.slice(-8).map((m) => ({
           role: m.role,
           content: m.content,
         })),
@@ -87,7 +90,12 @@ export async function requestMirvikLlmTurn(
     );
   }
 
-  const validMoods: MirvikMood[] = ['friendly', 'angry', 'celebrate', 'calm'];
+  const transcript =
+    typeof data.transcript === 'string' && data.transcript.trim()
+      ? data.transcript.trim()
+      : undefined;
+
+  const validMoods: MirvikMood[] = ['friendly', 'angry', 'celebrate', 'calm', 'thinking'];
   const rawMood = String(data.mood || 'friendly').toLowerCase() as MirvikMood;
   const mood: MirvikMood = validMoods.includes(rawMood) ? rawMood : 'friendly';
 
@@ -158,7 +166,29 @@ export async function requestMirvikLlmTurn(
       ? rawBu.challenge.trim()
       : params.currentChallenge;
 
+  const rawActions = Array.isArray(data.actions) ? data.actions : [];
+  const actions: BoardChoreoAction[] = rawActions
+    .slice(0, 5)
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const actionMoodRaw = String(item.mood || '').toLowerCase() as MirvikMood;
+      return {
+        delay: Math.max(0, Math.min(12, Number(item.delay) || 0)),
+        move_x: Number.isFinite(Number(item.move_x))
+          ? Math.max(-4.8, Math.min(4.8, Number(item.move_x)))
+          : undefined,
+        move_b: Number.isFinite(Number(item.move_b))
+          ? Math.max(-4.8, Math.min(4.8, Number(item.move_b)))
+          : undefined,
+        move_a: Number.isFinite(Number(item.move_a))
+          ? Math.max(-4.8, Math.min(4.8, Number(item.move_a)))
+          : undefined,
+        mood: validMoods.includes(actionMoodRaw) ? actionMoodRaw : undefined,
+      };
+    });
+
   return {
+    transcript,
     speech,
     display_text,
     mood,
@@ -172,5 +202,6 @@ export async function requestMirvikLlmTurn(
       layers: safeLayers,
       challenge,
     },
+    actions,
   };
 }
