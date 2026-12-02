@@ -1,11 +1,19 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import gsap from 'gsap';
 import 'mafs/core.css';
 import 'katex/dist/katex.min.css';
 import './index.css';
 import {
   AlertTriangle,
-  Flame,
   Loader2,
   Mic,
   PlusCircle,
@@ -41,12 +49,210 @@ import { modalTtsPlayer } from './services/modalTtsService';
 import { startWavVoiceRecorder, type WavVoiceRecorderHandle } from './services/uzbekSttService';
 import { DevInspectorModal } from './components/DevInspectorModal';
 import { InlineMathText } from './components/Latex';
-import { MathBoard } from './components/MathBoard';
+import {
+  MathBoard,
+  type LiveBoardCoordinatesRef,
+  type MathBoardHandle,
+} from './components/MathBoard';
 import { MirvikMascot, type MirvikLookAt } from './components/MirvikMascot';
 
 type ViewStage = 'intro' | 'studio';
 
-const VOICE_TEXT_SYNC_TIMEOUT_MS = 1800;
+const VOICE_TEXT_SYNC_TIMEOUT_MS = 2400;
+
+interface CompanionHeaderHandle {
+  showInstantReflex: (mood: MirvikMood, bubbleHintUz?: string) => void;
+  setBaseMood: (mood: MirvikMood) => void;
+}
+
+/**
+ * Isolated Hero Mirvik Header (`88-94px` Hero Mascot + Instant 50ms Reflex Pill):
+ * Self-contained state so 50ms reflex mood/bubble updates NEVER re-render `App`, `MathBoard`, or `StudioChatFeed`!
+ */
+const StudioMirvikHeader = forwardRef<
+  CompanionHeaderHandle,
+  {
+    isLoadingLlm: boolean;
+    isSpeaking: boolean;
+    mouthLevel: number;
+    isAutoTeaching: boolean;
+    lookAtRef: React.MutableRefObject<MirvikLookAt>;
+    onStopAudio: () => void;
+  }
+>(({ isLoadingLlm, isSpeaking, mouthLevel, isAutoTeaching, lookAtRef, onStopAudio }, ref) => {
+  const [mood, setMood] = useState<MirvikMood>('teacher');
+  const [reactionNonce, setReactionNonce] = useState<number>(0);
+  const [reflexBubble, setReflexBubble] = useState<string | null>(null);
+  const bubbleTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bubbleTimerRef.current !== null) {
+        window.clearTimeout(bubbleTimerRef.current);
+      }
+    };
+  }, []);
+
+  useImperativeHandle(ref, () => ({
+    showInstantReflex: (nextMood: MirvikMood, bubbleHintUz?: string) => {
+      setMood(nextMood);
+      setReactionNonce((n) => n + 1);
+      if (bubbleTimerRef.current !== null) {
+        window.clearTimeout(bubbleTimerRef.current);
+        bubbleTimerRef.current = null;
+      }
+      if (bubbleHintUz) {
+        setReflexBubble(bubbleHintUz);
+        bubbleTimerRef.current = window.setTimeout(() => {
+          setReflexBubble(null);
+          bubbleTimerRef.current = null;
+        }, 2300);
+      }
+    },
+    setBaseMood: (nextMood: MirvikMood) => {
+      if (bubbleTimerRef.current !== null) {
+        window.clearTimeout(bubbleTimerRef.current);
+        bubbleTimerRef.current = null;
+      }
+      setReflexBubble(null);
+      setMood(nextMood);
+      setReactionNonce((n) => n + 1);
+    },
+  }));
+
+  const effectiveMood: MirvikMood = isLoadingLlm ? 'thinking' : mood;
+
+  return (
+    <div className="shrink-0 px-4 py-3 bg-gradient-to-r from-[#F0F9FF] via-[#FFFFFF] to-[#FFFBEB] border-b border-[#F1F5F9] flex items-center justify-between gap-3">
+      <div className="flex items-center gap-3.5 min-w-0">
+        <MirvikMascot
+          mood={effectiveMood}
+          reactionNonce={reactionNonce}
+          isSpeaking={isSpeaking}
+          mouthLevel={mouthLevel}
+          lookAtRef={lookAtRef}
+          size={90}
+        />
+
+        <div className="min-w-0 flex flex-col items-start gap-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-display text-lg font-extrabold tracking-tight text-[#0F172A]">
+              Mirvik
+            </span>
+            {isSpeaking && (
+              <button
+                type="button"
+                onClick={onStopAudio}
+                className="h-6 px-2.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                title="Ovozni darhol to‘xtatish"
+              >
+                <Square className="w-2.5 h-2.5 fill-current" />
+                <span>To‘xta</span>
+              </button>
+            )}
+            {!isSpeaking && isAutoTeaching && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-ping" />
+                Doskada ko‘rsatyapti
+              </span>
+            )}
+          </div>
+
+          {/* 50ms Instant Reflex Speech Bubble OR clean subtle subtitle */}
+          {reflexBubble ? (
+            <div className="px-3 py-1 rounded-2xl rounded-tl-xs bg-[#EFF6FF] border border-[#93C5FD] text-[#1D4ED8] text-xs font-extrabold shadow-xs">
+              {reflexBubble}
+            </div>
+          ) : (
+            <p className="text-xs text-[#64748B] leading-snug">
+              Savol bering yoki doskadagi nuqtani surib sinab ko‘ring
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
+StudioMirvikHeader.displayName = 'StudioMirvikHeader';
+
+/**
+ * Memoized Chat & KaTeX Feed:
+ * Strictly isolated from board dragging and mouth-level ticks — 0 re-renders while moving P, a, b!
+ */
+const StudioChatFeed = React.memo<{
+  messages: ChatMessage[];
+  isLoadingLlm: boolean;
+  errorState: { studentMessage: string; devMessage: string } | null;
+  showTechnicalErrors: boolean;
+  onDismissError: () => void;
+}>(({ messages, isLoadingLlm, errorState, showTechnicalErrors, onDismissError }) => {
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, isLoadingLlm, errorState]);
+
+  return (
+    <div
+      ref={chatScrollRef}
+      className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 bg-[#F8FAFC]/75 flex flex-col gap-2.5"
+    >
+      {messages.map((msg) => (
+        <div
+          key={msg.id}
+          className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed overflow-visible ${
+            msg.role === 'user'
+              ? 'self-end bg-[#2563EB] text-white shadow-[0_4px_14px_rgba(37,99,235,0.20)] rounded-br-sm font-medium'
+              : 'self-start bg-white border border-[#E2E8F0] text-[#1E293B] shadow-[0_2px_10px_rgba(15,23,42,0.04)] rounded-tl-sm'
+          }`}
+        >
+          <InlineMathText
+            text={msg.content}
+            mathTone={msg.role === 'user' ? 'white' : 'cyan'}
+          />
+        </div>
+      ))}
+
+      {isLoadingLlm && (
+        <div className="self-start bg-white border border-[#DBEAFE] shadow-xs rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs font-semibold text-[#2563EB] inline-flex items-center gap-2">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>Mirvik o‘ylayapti...</span>
+        </div>
+      )}
+
+      {errorState && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] flex items-start justify-between gap-2 shadow-xs"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+            <div className="leading-relaxed break-words">
+              <div className="font-medium">{errorState.studentMessage}</div>
+              {showTechnicalErrors && errorState.devMessage !== errorState.studentMessage && (
+                <div className="mt-1.5 pt-1.5 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
+                  [Dev]: {errorState.devMessage}
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onDismissError}
+            className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] flex items-center justify-center text-[#991B1B] cursor-pointer"
+            aria-label="Yopish"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+});
+StudioChatFeed.displayName = 'StudioChatFeed';
 
 export const App: React.FC = () => {
   const isDevQueryEnabled = useMemo(() => {
@@ -59,11 +265,8 @@ export const App: React.FC = () => {
 
   const [config, setConfig] = useState<BoardConfig>(DEFAULT_BOARD_CONFIG);
   const [challengeText, setChallengeText] = useState<string>(INITIAL_LESSON_CHALLENGE);
-  const [mood, setMood] = useState<MirvikMood>('friendly');
-  const [reactionNonce, setReactionNonce] = useState<number>(0);
-
-  const [patience, setPatience] = useState<number>(85);
-  const [attempts, setAttempts] = useState<number>(0);
+  const [introMood, setIntroMood] = useState<MirvikMood>('friendly');
+  const [introReactionNonce, setIntroReactionNonce] = useState<number>(0);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState<string>('');
@@ -84,7 +287,26 @@ export const App: React.FC = () => {
   const [autoTeachingTarget, setAutoTeachingTarget] = useState<'x' | 'b' | 'a'>('x');
   const [autoTeachingMood, setAutoTeachingMood] = useState<MirvikMood>('teacher');
 
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  // Refs that track live coordinates at 60-120 FPS WITHOUT re-rendering App.tsx!
+  const liveBoardRef = useRef<LiveBoardCoordinatesRef>({
+    fn: DEFAULT_BOARD_CONFIG.fn,
+    mode: DEFAULT_BOARD_CONFIG.mode,
+    x: DEFAULT_BOARD_CONFIG.x,
+    y: 0.72,
+    derivative: 0.7,
+    a: DEFAULT_BOARD_CONFIG.bounds[0],
+    b: DEFAULT_BOARD_CONFIG.bounds[1],
+    integral: 2.0,
+    isNearExtremum: false,
+  });
+  const lookAtRef = useRef<MirvikLookAt>({ x: DEFAULT_BOARD_CONFIG.x, y: 0.72 });
+  const mathBoardRef = useRef<MathBoardHandle | null>(null);
+  const studioHeaderRef = useRef<CompanionHeaderHandle | null>(null);
+  const activeMoodRef = useRef<MirvikMood>('friendly');
+
+  const patienceRef = useRef<number>(85);
+  const attemptsRef = useRef<number>(0);
+
   const studioBoardPanelRef = useRef<HTMLElement | null>(null);
   const studioChatPanelRef = useRef<HTMLElement | null>(null);
   const introCardRef = useRef<HTMLDivElement | null>(null);
@@ -92,12 +314,10 @@ export const App: React.FC = () => {
   const choreoTimelineRef = useRef<gsap.core.Timeline | null>(null);
   const pendingRevealTimerRef = useRef<number | null>(null);
   const turnSeqRef = useRef<number>(0);
-  const lookAtRef = useRef<MirvikLookAt>({ x: DEFAULT_BOARD_CONFIG.x, y: 0.72 });
   const mutedRef = useRef<boolean>(isMuted);
   mutedRef.current = isMuted;
 
   const model = useMemo(() => compileMathExpression(config.fn), [config.fn]);
-  const telemetry = useMemo(() => computeBoardTelemetry(config, model), [config, model]);
 
   const clearPendingRevealTimer = useCallback(() => {
     if (pendingRevealTimerRef.current !== null) {
@@ -114,10 +334,18 @@ export const App: React.FC = () => {
     setIsAutoTeaching(false);
   }, []);
 
-  const triggerReflexMood = useCallback((nextMood: MirvikMood) => {
-    setMood(nextMood);
-    setReactionNonce((n) => n + 1);
-  }, []);
+  const handleReflexMood = useCallback(
+    (nextMood: MirvikMood, bubbleHintUz?: string) => {
+      activeMoodRef.current = nextMood;
+      if (viewStage === 'studio') {
+        studioHeaderRef.current?.showInstantReflex(nextMood, bubbleHintUz);
+      } else {
+        setIntroMood(nextMood);
+        setIntroReactionNonce((n) => n + 1);
+      }
+    },
+    [viewStage]
+  );
 
   const {
     triggerThinkingReflex,
@@ -126,13 +354,13 @@ export const App: React.FC = () => {
   } = useMirvikReflex({
     enabled: viewStage === 'studio',
     mode: config.mode,
-    currentMood: mood,
+    currentMood: activeMoodRef.current,
     isMainSpeaking: isSpeaking,
     isMuted,
     isAutoTeaching,
     isLoadingLlm,
     isRecordingVoice,
-    onReflexMood: triggerReflexMood,
+    onReflexMood: handleReflexMood,
   });
 
   useEffect(() => {
@@ -186,7 +414,6 @@ export const App: React.FC = () => {
     return () => ctx.revert();
   }, [viewStage, studioTransitionNonce]);
 
-  // Subtle GPU entrance when returning to Intro
   useLayoutEffect(() => {
     if (viewStage !== 'intro' || !introCardRef.current) return;
     const ctx = gsap.context(() => {
@@ -206,13 +433,10 @@ export const App: React.FC = () => {
     return () => ctx.revert();
   }, [viewStage]);
 
-  useEffect(() => {
-    const el = chatScrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages, isLoadingLlm, errorState]);
-
+  /**
+   * Autonomous GSAP choreography driving `mathBoardRef.current.setInteractivePosition(...)`
+   * directly at 60 FPS with ZERO `App.tsx` or `StudioChatFeed` re-renders!
+   */
   const runBoardChoreography = useCallback(
     (
       actions: BoardChoreoAction[],
@@ -269,7 +493,8 @@ export const App: React.FC = () => {
             setAutoTeachingTarget(targetHandle);
             if (step.mood) {
               setAutoTeachingMood(step.mood);
-              setMood(step.mood);
+              activeMoodRef.current = step.mood;
+              studioHeaderRef.current?.setBaseMood(step.mood);
             }
           },
           [],
@@ -286,14 +511,11 @@ export const App: React.FC = () => {
             duration,
             ease: 'sine.inOut',
             onUpdate: () => {
-              const nx = Number(proxy.x.toFixed(3));
-              const na = Number(proxy.a.toFixed(3));
-              const nb = Number(proxy.b.toFixed(3));
-              setConfig((prev) => ({
-                ...prev,
-                x: nx,
-                bounds: [na, nb],
-              }));
+              mathBoardRef.current?.setInteractivePosition({
+                x: proxy.x,
+                a: proxy.a,
+                b: proxy.b,
+              });
             },
           },
           startAt
@@ -347,6 +569,10 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleDismissError = useCallback(() => {
+    setErrorState(null);
+  }, []);
+
   const handleResetToNewTopic = useCallback(() => {
     turnSeqRef.current += 1;
     clearPendingRevealTimer();
@@ -360,8 +586,9 @@ export const App: React.FC = () => {
     setErrorState(null);
     setMessages([]);
     setInputText('');
-    setMood('friendly');
-    setAttempts(0);
+    activeMoodRef.current = 'friendly';
+    setIntroMood('friendly');
+    attemptsRef.current = 0;
     setViewStage('intro');
   }, [clearPendingRevealTimer, stopChoreography]);
 
@@ -385,19 +612,20 @@ export const App: React.FC = () => {
       // 0ms Thinking Reflex (`thinking` face + `hmm_1` / `hmm_2` SFX)
       triggerThinkingReflex();
 
+      // Read live coordinates from `liveBoardRef.current` ONLY on submit (zero drag re-renders!)
+      const live = liveBoardRef.current;
       const isCheck = Boolean(opts.isCheckAction);
       const nextAttempts = isCheck
-        ? telemetry.isNearExtremum
-          ? attempts
-          : attempts + 1
-        : attempts;
+        ? live.isNearExtremum
+          ? attemptsRef.current
+          : attemptsRef.current + 1
+        : attemptsRef.current;
 
+      // Clean student bubble (no raw technical `x = ..., f'(x) = ...` log shown to learner!)
       const userBubbleText = isCheck
-        ? `Tekshirish: x = ${telemetry.x.toFixed(2)}, f'(x) = ${
-            Number.isFinite(telemetry.dfx) ? telemetry.dfx.toFixed(2) : '—'
-          }`
+        ? 'Tekshirib ko‘r-chi!'
         : hasAudio && !cleanUserText
-          ? '🎤 Ovozli savol...'
+          ? '🎤 Ovozli savol tinglanmoqda...'
           : cleanUserText;
 
       const userMsgId = `u-${Date.now()}`;
@@ -412,18 +640,22 @@ export const App: React.FC = () => {
       setIsLoadingLlm(true);
 
       const snapshot: StudentBoardSnapshot = {
-        fn: telemetry.fn,
-        x: telemetry.x,
-        y: telemetry.fx,
-        derivative: Number.isFinite(telemetry.dfx) ? telemetry.dfx : 0,
-        integral: telemetry.integral,
+        fn: live.fn,
+        mode: live.mode,
+        x: live.x,
+        y: live.y,
+        derivative: live.derivative,
+        a: live.a,
+        b: live.b,
+        integral: live.integral,
+        isNearExtremum: live.isNearExtremum,
         attempts: nextAttempts,
-        patience,
+        patience: patienceRef.current,
       };
 
       try {
         const result = await requestMirvikLlmTurn({
-          userText: cleanUserText || (isCheck ? userBubbleText : ''),
+          userText: cleanUserText || (isCheck ? 'Tekshirib ko‘r-chi!' : ''),
           audioBase64: opts.audioBase64,
           isCheckAction: isCheck,
           messages: priorHistory,
@@ -433,26 +665,32 @@ export const App: React.FC = () => {
 
         if (myTurnId !== turnSeqRef.current) return;
 
-        // Update voice bubble with exact Uzbek transcript if returned by Qwen 3.8 Omni Flash
-        if (hasAudio && result.transcript) {
+        // Always resolve temporary `🎤 Ovozli savol tinglanmoqda...` so it NEVER hangs!
+        if (hasAudio && !cleanUserText) {
+          const resolvedVoiceLabel = result.transcript
+            ? `🎤 ${result.transcript}`
+            : '🎤 Ovozli savol';
           setMessages((prev) =>
-            prev.map((m) => (m.id === userMsgId ? { ...m, content: `🎤 ${result.transcript}` } : m))
+            prev.map((m) => (m.id === userMsgId ? { ...m, content: resolvedVoiceLabel } : m))
           );
         }
 
-        setPatience((prev) => Math.max(5, Math.min(100, prev + result.patience_delta)));
+        patienceRef.current = Math.max(
+          5,
+          Math.min(100, patienceRef.current + result.patience_delta)
+        );
         if (result.mood === 'celebrate' || result.mood === 'teacher' || result.mood === 'calm') {
-          setAttempts(0);
+          attemptsRef.current = 0;
         } else if (isCheck) {
-          setAttempts(nextAttempts);
+          attemptsRef.current = nextAttempts;
         }
 
-        const nextX = result.board_update.should_update ? result.board_update.x : config.x;
+        const nextX = result.board_update.should_update ? result.board_update.x : live.x;
         const nextBounds: [number, number] = result.board_update.should_update
           ? result.board_update.bounds
-          : config.bounds;
+          : [live.a, live.b];
 
-        // 1. Update board immediately as soon as LLM JSON arrives
+        // 1. Update Mafs board immediately when LLM responds
         if (result.board_update.should_update) {
           const nextCompiled = compileMathExpression(result.board_update.fn);
           resetReflexZonesForNewBoard(nextX, nextCompiled.derivAt(nextX));
@@ -472,7 +710,6 @@ export const App: React.FC = () => {
           setChallengeText(result.board_update.challenge);
         }
 
-        // Transition smoothly from Chat-First Intro -> Split Studio in 0.4s
         if (viewStage === 'intro') {
           setViewStage('studio');
           setStudioTransitionNonce((n) => n + 1);
@@ -490,8 +727,9 @@ export const App: React.FC = () => {
           revealed = true;
           clearPendingRevealTimer();
           mirvikReflexEngine.stopActiveClip();
-          setMood(result.mood);
-          setReactionNonce((n) => n + 1);
+          activeMoodRef.current = result.mood;
+          studioHeaderRef.current?.setBaseMood(result.mood);
+          setIntroMood(result.mood);
           setMessages((prev) => [...prev, assistantMsg]);
           setIsLoadingLlm(false);
           if (result.actions.length > 0) {
@@ -499,7 +737,7 @@ export const App: React.FC = () => {
           }
         };
 
-        // 2. Sync chat text reveal with voice start (or max 1.8s timeout) when Mute is OFF
+        // 2. Sync chat text reveal with voice start when Mute is OFF
         if (mutedRef.current || !result.speech.trim()) {
           revealTurnTextAndChoreo();
         } else {
@@ -518,8 +756,15 @@ export const App: React.FC = () => {
         if (myTurnId !== turnSeqRef.current) return;
         clearPendingRevealTimer();
         setIsLoadingLlm(false);
-        setMood('friendly');
+        activeMoodRef.current = 'friendly';
+        studioHeaderRef.current?.setBaseMood('friendly');
+        setIntroMood('friendly');
         modalTtsPlayer.stop();
+        if (hasAudio && !cleanUserText) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === userMsgId ? { ...m, content: '🎤 Ovozli savol' } : m))
+          );
+        }
         if (err instanceof MirvikApiError) {
           setErrorState({
             studentMessage: err.studentMessage,
@@ -536,18 +781,13 @@ export const App: React.FC = () => {
       }
     },
     [
-      attempts,
       challengeText,
       clearPendingRevealTimer,
-      config.bounds,
-      config.x,
       isLoadingLlm,
       messages,
-      patience,
       resetReflexZonesForNewBoard,
       runBoardChoreography,
       stopChoreography,
-      telemetry,
       triggerThinkingReflex,
       viewStage,
     ]
@@ -621,18 +861,24 @@ export const App: React.FC = () => {
     [executeStudentTurn, inputText, isLoadingLlm, isRecordingVoice, stopVoiceAndSend]
   );
 
+  const handleCheckChallenge = useCallback(() => {
+    void executeStudentTurn({ isCheckAction: true });
+  }, [executeStudentTurn]);
+
   const handleDevFormula = useCallback(
     (nextFn: string, presetPatch?: { x: number; bounds: [number, number] }): string | null => {
       stopChoreography();
       const compiled = compileMathExpression(nextFn);
       if (!compiled.ok) return compiled.errorUz || 'Formula xato.';
-      const targetX = presetPatch ? presetPatch.x : config.x;
+      const targetX = presetPatch ? presetPatch.x : liveBoardRef.current.x;
       resetReflexZonesForNewBoard(targetX, compiled.derivAt(targetX));
       setConfig((prev) => ({
         ...prev,
         fn: compiled.normalizedExpr,
-        x: presetPatch ? presetPatch.x : prev.x,
-        bounds: presetPatch ? presetPatch.bounds : prev.bounds,
+        x: presetPatch ? presetPatch.x : liveBoardRef.current.x,
+        bounds: presetPatch
+          ? presetPatch.bounds
+          : [liveBoardRef.current.a, liveBoardRef.current.b],
       }));
       if (viewStage === 'intro') {
         setViewStage('studio');
@@ -640,27 +886,32 @@ export const App: React.FC = () => {
       }
       return null;
     },
-    [config.x, resetReflexZonesForNewBoard, stopChoreography, viewStage]
+    [resetReflexZonesForNewBoard, stopChoreography, viewStage]
   );
 
   const handleDevMode = useCallback(
     (nextMode: BoardMode) => {
       stopChoreography();
       setConfig((prev) => {
+        const synced = {
+          ...prev,
+          x: liveBoardRef.current.x,
+          bounds: [liveBoardRef.current.a, liveBoardRef.current.b] as [number, number],
+        };
         if (nextMode === 'hybrid') {
           return {
-            ...prev,
+            ...synced,
             mode: 'hybrid',
-            layers: { ...prev.layers, derivative: true, tangent: true, integral: true },
+            layers: { ...synced.layers, derivative: true, tangent: true, integral: true },
           };
         }
         if (nextMode === 'derivative') {
           return {
-            ...prev,
+            ...synced,
             mode: 'derivative',
             layers: {
-              ...prev.layers,
-              derivative: true,
+              ...synced.layers,
+              derivative: false,
               tangent: true,
               integral: false,
               riemann: false,
@@ -669,10 +920,10 @@ export const App: React.FC = () => {
         }
         if (nextMode === 'integral') {
           return {
-            ...prev,
+            ...synced,
             mode: 'integral',
             layers: {
-              ...prev.layers,
+              ...synced.layers,
               derivative: false,
               tangent: false,
               integral: true,
@@ -680,7 +931,7 @@ export const App: React.FC = () => {
             },
           };
         }
-        return { ...prev, mode: nextMode };
+        return { ...synced, mode: nextMode };
       });
     },
     [stopChoreography]
@@ -689,13 +940,28 @@ export const App: React.FC = () => {
   const handleDevLayers = useCallback(
     (patch: Partial<BoardLayersConfig>) => {
       stopChoreography();
-      setConfig((prev) => ({ ...prev, layers: { ...prev.layers, ...patch } }));
+      setConfig((prev) => ({
+        ...prev,
+        x: liveBoardRef.current.x,
+        bounds: [liveBoardRef.current.a, liveBoardRef.current.b],
+        layers: { ...prev.layers, ...patch },
+      }));
     },
     [stopChoreography]
   );
 
-  const patienceBarColor =
-    patience >= 70 ? 'bg-[#22C55E]' : patience >= 40 ? 'bg-[#F59E0B]' : 'bg-[#F43F5E]';
+  // Computed ONLY when `?dev=1` modal is actually open (0 cost during normal student usage!)
+  const devTelemetry = useMemo(() => {
+    if (!devOpen) return computeBoardTelemetry(DEFAULT_BOARD_CONFIG, model);
+    return computeBoardTelemetry(
+      {
+        ...config,
+        x: liveBoardRef.current.x,
+        bounds: [liveBoardRef.current.a, liveBoardRef.current.b],
+      },
+      model
+    );
+  }, [config, devOpen, model]);
 
   const showTechnicalErrors = isDevQueryEnabled || devOpen;
 
@@ -782,11 +1048,11 @@ export const App: React.FC = () => {
             className="w-full max-w-2xl bg-white border border-[#E2E8F0] rounded-[32px] shadow-[0_18px_48px_rgba(15,23,42,0.06)] px-5 sm:px-9 py-8 sm:py-10 flex flex-col items-center text-center gap-6"
           >
             <MirvikMascot
-              mood={isLoadingLlm ? 'thinking' : mood}
-              reactionNonce={reactionNonce}
+              mood={isLoadingLlm ? 'thinking' : introMood}
+              reactionNonce={introReactionNonce}
               isSpeaking={isSpeaking}
               mouthLevel={mouthLevel}
-              size={104}
+              size={108}
             />
 
             <div className="space-y-2 max-w-lg">
@@ -800,7 +1066,6 @@ export const App: React.FC = () => {
               </p>
             </div>
 
-            {/* Wide Chat-First Input + 16kHz WAV Mic + Tactile Send */}
             <form onSubmit={handleFormSubmit} className="w-full flex flex-col gap-3">
               <div className="w-full flex items-center gap-2 p-2 rounded-[22px] bg-[#F8FAFC] border-2 border-[#E2E8F0] focus-within:bg-white focus-within:border-[#2563EB] transition-colors">
                 <input
@@ -860,7 +1125,6 @@ export const App: React.FC = () => {
                 </button>
               </div>
 
-              {/* 4 Quick Topic Chips with Intent Pre-warm */}
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 {INTRO_TOPIC_CHIPS.map((chip) => (
                   <button
@@ -897,7 +1161,7 @@ export const App: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setErrorState(null)}
+                  onClick={handleDismissError}
                   className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] flex items-center justify-center text-[#991B1B] cursor-pointer"
                   aria-label="Yopish"
                 >
@@ -909,161 +1173,51 @@ export const App: React.FC = () => {
         </main>
       ) : (
         /* =====================================================================
-           STAGE 2: SPLIT INTERACTIVE STUDIO (Left: Mafs + Auto Pointer, Right: 10-State Mirvik + Chat)
+           STAGE 2: ZERO-JANK 60 FPS SPLIT STUDIO (Big Clean Board + Big Hero Mirvik)
            ===================================================================== */
         <main className="flex-1 min-h-0 p-3 sm:p-4 flex flex-col lg:flex-row gap-3 sm:gap-4 overflow-hidden">
-          {/* LEFT: Interactive Mafs Board + 60 FPS lookAtRef + 0ms Student Reflex Triggers */}
-          <section ref={studioBoardPanelRef} className="flex-[54] lg:flex-[62] min-h-0 min-w-0">
+          {/* LEFT: 60 FPS Mafs Board (Dragging updates liveBoardRef & lookAtRef with 0 App re-renders!) */}
+          <section ref={studioBoardPanelRef} className="flex-[55] lg:flex-[63] min-h-0 min-w-0">
             <MathBoard
+              ref={mathBoardRef}
               config={config}
               model={model}
-              telemetry={telemetry}
               challengeText={challengeText}
               isChecking={isLoadingLlm}
               autoTeachingActive={isAutoTeaching}
               autoTeachingTarget={autoTeachingTarget}
               autoTeachingMood={autoTeachingMood}
+              liveBoardRef={liveBoardRef}
               lookAtRef={lookAtRef}
               onUserPointerInterrupt={stopChoreography}
               onStudentPointDrag={handleStudentPointDrag}
-              onCheckChallenge={() => void executeStudentTurn({ isCheckAction: true })}
-              onPointChange={(nx) =>
-                setConfig((prev) => (prev.x === nx ? prev : { ...prev, x: nx }))
-              }
-              onBoundsChange={(nb) => setConfig((prev) => ({ ...prev, bounds: nb }))}
+              onCheckChallenge={handleCheckChallenge}
             />
           </section>
 
-          {/* RIGHT: 10-State Mirvik + Patience + Voice-Synced Chat + WAV Mic */}
+          {/* RIGHT: 90px Hero Mirvik + Memoized Socratic Chat + WAV Input */}
           <section
             ref={studioChatPanelRef}
-            className="flex-[46] lg:flex-[38] min-h-0 min-w-0 bg-white border border-[#E2E8F0] rounded-[24px] shadow-[0_10px_32px_rgba(15,23,42,0.06)] flex flex-col overflow-hidden"
+            className="flex-[45] lg:flex-[37] min-h-0 min-w-0 bg-white border border-[#E2E8F0] rounded-[24px] shadow-[0_10px_32px_rgba(15,23,42,0.06)] flex flex-col overflow-hidden"
           >
-            {/* Companion Header: 10-State Mirvik + Sabr Shkalasi */}
-            <div className="shrink-0 px-4 py-3 bg-gradient-to-r from-[#F0F9FF] via-[#FFFFFF] to-[#FFFBEB] border-b border-[#F1F5F9] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <MirvikMascot
-                  mood={isLoadingLlm ? 'thinking' : mood}
-                  reactionNonce={reactionNonce}
-                  isSpeaking={isSpeaking}
-                  mouthLevel={mouthLevel}
-                  telemetry={telemetry}
-                  lookAtRef={lookAtRef}
-                  size={74}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-display text-base font-extrabold text-[#0F172A]">
-                      Mirvik
-                    </span>
-                    {isSpeaking ? (
-                      <button
-                        type="button"
-                        onClick={handleStopAudio}
-                        className="h-6 px-2.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Ovozni darhol to‘xtatish"
-                      >
-                        <Square className="w-2.5 h-2.5 fill-current" />
-                        <span>To‘xta</span>
-                      </button>
-                    ) : isAutoTeaching ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[10.5px] font-bold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-ping" />
-                        Doskada ko‘rsatyapti
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10.5px] font-bold">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
-                        Jonli ustoz
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#64748B] truncate mt-0.5">
-                    Nuqtani barmog‘ingiz bilan suring yoki savol bering
-                  </p>
-                </div>
-              </div>
+            <StudioMirvikHeader
+              ref={studioHeaderRef}
+              isLoadingLlm={isLoadingLlm}
+              isSpeaking={isSpeaking}
+              mouthLevel={mouthLevel}
+              isAutoTeaching={isAutoTeaching}
+              lookAtRef={lookAtRef}
+              onStopAudio={handleStopAudio}
+            />
 
-              {/* Duolingo-Style Sabr Shkalasi Meter */}
-              <div
-                title={`Sabr shkalasi: ${patience}%`}
-                className="shrink-0 flex flex-col items-end gap-1.5 bg-white border border-[#E2E8F0] shadow-xs rounded-2xl px-3 py-2"
-              >
-                <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#334155]">
-                  <Flame
-                    className={`w-3.5 h-3.5 ${
-                      patience < 40 ? 'text-[#F43F5E] animate-pulse' : 'text-[#F59E0B]'
-                    }`}
-                  />
-                  <span>Sabr {patience}%</span>
-                </div>
-                <div className="w-20 h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${patienceBarColor}`}
-                    style={{ width: `${patience}%` }}
-                  />
-                </div>
-              </div>
-            </div>
+            <StudioChatFeed
+              messages={messages}
+              isLoadingLlm={isLoadingLlm}
+              errorState={errorState}
+              showTechnicalErrors={showTechnicalErrors}
+              onDismissError={handleDismissError}
+            />
 
-            {/* Conversation Feed */}
-            <div
-              ref={chatScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 bg-[#F8FAFC]/75 flex flex-col gap-2.5"
-            >
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-[13px] sm:text-[13.5px] leading-relaxed overflow-visible ${
-                    msg.role === 'user'
-                      ? 'self-end bg-[#2563EB] text-white shadow-[0_4px_14px_rgba(37,99,235,0.20)] rounded-br-sm font-medium'
-                      : 'self-start bg-white border border-[#E2E8F0] text-[#1E293B] shadow-[0_2px_10px_rgba(15,23,42,0.04)] rounded-tl-sm'
-                  }`}
-                >
-                  <InlineMathText
-                    text={msg.content}
-                    mathTone={msg.role === 'user' ? 'white' : 'cyan'}
-                  />
-                </div>
-              ))}
-
-              {isLoadingLlm && (
-                <div className="self-start bg-white border border-[#DBEAFE] shadow-xs rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs font-semibold text-[#2563EB] inline-flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Mirvik o‘ylayapti...</span>
-                </div>
-              )}
-
-              {errorState && (
-                <div
-                  role="alert"
-                  className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] flex items-start justify-between gap-2 shadow-xs"
-                >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-                    <div className="leading-relaxed break-words">
-                      <div className="font-medium">{errorState.studentMessage}</div>
-                      {showTechnicalErrors &&
-                        errorState.devMessage !== errorState.studentMessage && (
-                          <div className="mt-1.5 pt-1.5 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
-                            [Dev]: {errorState.devMessage}
-                          </div>
-                        )}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setErrorState(null)}
-                    className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] flex items-center justify-center text-[#991B1B] cursor-pointer"
-                    aria-label="Yopish"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Studio Chat Input Bar (Wide Input + 16kHz WAV Mic + Tactile Send) */}
             <form
               onSubmit={handleFormSubmit}
               className="shrink-0 bg-white border-t border-[#E5E7EB] p-3 flex items-center gap-2"
@@ -1128,15 +1282,17 @@ export const App: React.FC = () => {
         <DevInspectorModal
           open={devOpen}
           config={config}
-          telemetry={telemetry}
-          mood={mood}
+          telemetry={devTelemetry}
+          mood={activeMoodRef.current}
           onClose={() => setDevOpen(false)}
           onApplyFormula={handleDevFormula}
           onModeChange={handleDevMode}
           onLayersChange={handleDevLayers}
           onMoodSelect={(m) => {
-            setMood(m);
-            setReactionNonce((n) => n + 1);
+            activeMoodRef.current = m;
+            studioHeaderRef.current?.setBaseMood(m);
+            setIntroMood(m);
+            setIntroReactionNonce((n) => n + 1);
           }}
           onApplyJson={applyBoardJson}
         />

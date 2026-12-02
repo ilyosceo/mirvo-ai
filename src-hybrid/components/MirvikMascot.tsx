@@ -52,7 +52,7 @@ const CELEBRATE_STARS = [
  *   `sleepy` (sleep bubble + Zzz), `teacher` (round glasses + pointer stick).
  * - Pure GPU animations (`transform`, `opacity`, `rx/ry`) + 60 FPS `useRef` pupil tracking (`gsap.ticker`).
  */
-export const MirvikMascot: React.FC<MirvikMascotProps> = ({
+export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(({
   mood: rawMood,
   reactionNonce,
   isSpeaking,
@@ -60,7 +60,7 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
   telemetry,
   lookAtRef,
   lookAt,
-  size = 82,
+  size = 90,
 }) => {
   const mood = resolveCanonicalMood(rawMood);
   const uid = useId().replace(/:/g, '');
@@ -107,10 +107,17 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
   const bodyShade = isAngry ? RED_SHADE : BLUE_SHADE;
   const bodyGlint = isAngry ? RED_GLINT : BLUE_GLINT;
 
-  // 1. 60 FPS Zero-Re-Render Pupil Tracking (`gsap.ticker` + `lookAtRef`)
+  // 1. 60 FPS Zero-Re-Render Pupil Tracking (`gsap.quickTo` + `lookAtRef`)
   useEffect(() => {
-    let curX = 0;
-    let curY = 0;
+    const leftEl = pupilsLeftRef.current;
+    const rightEl = pupilsRightRef.current;
+    const lxTo = leftEl ? gsap.quickTo(leftEl, 'x', { duration: 0.11, ease: 'power2.out' }) : null;
+    const lyTo = leftEl ? gsap.quickTo(leftEl, 'y', { duration: 0.11, ease: 'power2.out' }) : null;
+    const rxTo = rightEl ? gsap.quickTo(rightEl, 'x', { duration: 0.11, ease: 'power2.out' }) : null;
+    const ryTo = rightEl ? gsap.quickTo(rightEl, 'y', { duration: 0.11, ease: 'power2.out' }) : null;
+
+    let prevSentX = Number.NaN;
+    let prevSentY = Number.NaN;
 
     const handlePointerMove = (e: PointerEvent) => {
       const el = rootRef.current;
@@ -152,16 +159,13 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
         targetY = targetY * 0.55 + hoverOffsetRef.current.y * 0.45;
       }
 
-      // Smooth exponential damping at display refresh rate
-      curX += (targetX - curX) * 0.22;
-      curY += (targetY - curY) * 0.22;
-
-      const transformStr = `translate3d(${curX.toFixed(2)}px, ${curY.toFixed(2)}px, 0)`;
-      if (pupilsLeftRef.current) {
-        pupilsLeftRef.current.style.transform = transformStr;
-      }
-      if (pupilsRightRef.current) {
-        pupilsRightRef.current.style.transform = transformStr;
+      if (Math.abs(targetX - prevSentX) > 0.02 || Math.abs(targetY - prevSentY) > 0.02) {
+        prevSentX = targetX;
+        prevSentY = targetY;
+        lxTo?.(targetX);
+        lyTo?.(targetY);
+        rxTo?.(targetX);
+        ryTo?.(targetY);
       }
     };
 
@@ -174,7 +178,7 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerleave', handlePointerLeave);
     };
-  }, [lookAtRef]);
+  }, [lookAtRef, mood]);
 
   // 2. Continuous GPU-Only Mood Loops + rx/ry Morph + Natural Blinking
   useEffect(() => {
@@ -1190,7 +1194,8 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = ({
       </svg>
     </div>
   );
-};
+});
+MirvikMascot.displayName = 'MirvikMascot';
 
 /**
  * Compact Autonomous Teaching Pointer for `MathBoard` matching the 10-state passport aesthetic.

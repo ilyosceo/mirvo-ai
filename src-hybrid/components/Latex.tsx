@@ -20,44 +20,42 @@ const TONE_CLASS: Record<LatexTone, string> = {
 };
 
 /**
- * Crisp daylight KaTeX renderer with strict overflow: visible (zero scrollbars).
+ * Memoized daylight KaTeX renderer — only re-renders when `math`, `displayMode`, `tone`, or `className` changes.
  */
-export const Latex: React.FC<LatexProps> = ({
-  math,
-  displayMode = false,
-  tone = 'bright',
-  className = '',
-}) => {
-  const html = useMemo(() => {
-    try {
-      return katex.renderToString(math || '', {
-        displayMode,
-        throwOnError: false,
-        strict: 'ignore',
-      });
-    } catch {
-      return '';
+export const Latex: React.FC<LatexProps> = React.memo(
+  ({ math, displayMode = false, tone = 'bright', className = '' }) => {
+    const html = useMemo(() => {
+      try {
+        return katex.renderToString(math || '', {
+          displayMode,
+          throwOnError: false,
+          strict: 'ignore',
+        });
+      } catch {
+        return '';
+      }
+    }, [displayMode, math]);
+
+    if (!html) {
+      return <code className={`font-mono ${TONE_CLASS[tone]} ${className}`}>{math}</code>;
     }
-  }, [displayMode, math]);
 
-  if (!html) {
-    return <code className={`font-mono ${TONE_CLASS[tone]} ${className}`}>{math}</code>;
+    return (
+      <span
+        style={{ overflow: 'visible' }}
+        className={`inline-block align-middle overflow-visible ${TONE_CLASS[tone]} ${className}`}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
   }
-
-  return (
-    <span
-      style={{ overflow: 'visible' }}
-      className={`inline-block align-middle overflow-visible ${TONE_CLASS[tone]} ${className}`}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
-};
+);
+Latex.displayName = 'Latex';
 
 export const InlineMathText: React.FC<{
   text: string;
   mathTone?: LatexTone;
   className?: string;
-}> = ({ text, mathTone = 'cyan', className = '' }) => {
+}> = React.memo(({ text, mathTone = 'cyan', className = '' }) => {
   if (!text || !text.includes('$')) {
     return <span className={className}>{text}</span>;
   }
@@ -79,4 +77,5 @@ export const InlineMathText: React.FC<{
       })}
     </span>
   );
-};
+});
+InlineMathText.displayName = 'InlineMathText';

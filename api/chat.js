@@ -73,7 +73,7 @@ function cleanSpeechForModalTts(rawSpeech) {
       }
       return isNeg ? `minus ${out}` : out;
     })
-    .replace(/[=^*/+<>[\]{}\\_|~`]/g, ' ')
+    .replace(/[=^*/+<>[\]{}\\_|~`«»"]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -90,7 +90,6 @@ function repairLooseLlmJson(str) {
   let out = str.replace(/,\s*([}\]])/g, '$1');
 
   // 2) Repair unescaped inner double-quotes inside JSON string values
-  //    e.g. "challenge": "Pushti P nuqtani "Tekshirish" tugmasini bos!"
   let rebuilt = '';
   let inString = false;
   let escaped = false;
@@ -115,8 +114,6 @@ function repairLooseLlmJson(str) {
         inString = true;
         rebuilt += ch;
       } else {
-        // Check if this quote legitimately closes a JSON key or string value:
-        // Valid followers: `:`, `}`, `]`, `,` followed by `"` or `{` or number/end
         const rest = out.slice(i + 1);
         const isClosingQuote = /^\s*(?::|\}|\]|,\s*"[a-zA-Z0-9_]+"\s*:|$)/.test(rest);
         if (isClosingQuote) {
@@ -137,7 +134,7 @@ function repairLooseLlmJson(str) {
     rebuilt += ch;
   }
 
-  // 3) Repair unescaped LaTeX backslashes inside JSON strings (e.g. "\frac", "\tan", "\sin", "\pm")
+  // 3) Repair unescaped LaTeX backslashes inside JSON strings
   return rebuilt
     .replace(
       /(?<!\\)\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx)/g,
@@ -178,26 +175,47 @@ function extractJsonObject(raw) {
   throw lastErr || new Error('LLM yaroqli JSON qaytarmadi.');
 }
 
-function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmAutoBrake, hasAudio) {
-  return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, do‘stona hazil-chaqish ("polvon", "dangasaxon", "bezzukcha") bilan matematikani doskada O‘ZING HARAKATLANIB tushuntiradigan AI ustozsan. Quruq darslik so‘zlari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") QAT'IYAN TAQIQLANGAN.
-Sabr=${boardState.patience}%, urinish=${boardState.attempts}. Qoida: yangi mavzu tushuntirganda->"teacher" yoki "friendly", kashfiyot/siri ochilganda->"eureka", 1-xato->"teasing"(-10), 2-marta shoshqaloq xato->"angry"(-15), 3+ xato yoki "tushunmadim"->"teacher"(+10, yumshoq sodda hayotiy misol), to‘g‘ri(|derivative|<0.08)->"celebrate"(+15).${
-    forceCalmAutoBrake ? ' HOZIR SHART RAVISHDA mood="teacher"!' : ''
-  }
-QOIDALAR:
-1. "speech": MAKSIMAL 1–2 ta qisqa, jonli og‘zaki o‘zbekcha gap (15–22 so‘z!). Raqamlar SO‘Z bilan ("bir yarim", "nol"), formula belgilari va inglizcha so‘zlarsiz!
-2. "display_text": Chatda ko‘rinadigan 1–2 ta qisqa, aniq gap (qo‘shtirnoq uchun FAQAT «...» ishlat, ichki " belgisini ishlatma; KaTeX uchun "\\\\sin(x)").${
+function isBareFormulaOnly(text) {
+  const withoutMath = String(text || '')
+    .replace(/\$[^$]*\$/g, ' ')
+    .replace(/[^a-zA-ZА-Яа-яO‘o‘G‘g‘\s]/g, ' ')
+    .trim();
+  const words = withoutMath ? withoutMath.split(/\s+/).filter(Boolean) : [];
+  return words.length < 4;
+}
+
+function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmReExplain, hasAudio) {
+  return `Sen MIRVIK — jonli og‘zaki o‘zbek tilida, samimiy do‘st-ustoz ("polvon", "do‘stim") sifatida matematikani doskada O‘ZING KO‘RSATIB va SOKRAT USULIDA tushuntiradigan AI ustozsan.
+Quruq darslik atamalari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") va FAQAT BITTA QURUQ FORMULA qaytarish QAT'IYAN TAQIQLANGAN!
+
+O‘QITISH QOIDASI (SOKRAT USULI — HAR SAFAR SHU 3 QADAMDA TUSHUNTIR):
+1-qadam (Doskaga ishora): O‘quvchi hozir chapdagi doskada ko‘rib turgan chizmaga ishora qil ("Chapdagi ko‘k to‘lqin ostidagi sariq ustunchalarga qara..." yoki "Pushti P nuqtadan o‘tgan yashil chiziqni ko‘ryapsanmi...").
+2-qadam (Hayotiy o‘xshatish): Oddiy hayotiy misol bilan mohiyatini och (masalan: spidometr tezligi va bosib o‘tilgan yo‘l, velosipedda tepalikka chiqish, idishga suv quyish).
+3-qadam (Kichik amaliy savol/topshiriq): Oxirida bitta aniq amaliy harakat ayt ("Endi sariq b nuqtani 3.14 ga surib ko‘r-chi, yuza nechaga teng bo‘ladi?" yoki "Pushti P nuqtani eng baland cho‘qqiga olib borib «Tekshirish» ni bos-chi!").
+${
+  forceCalmReExplain
+    ? '\nDIQQAT (O‘QUVCHI TUSHUNMADI / QIYNALDI): Oldingi formulani va oldingi misolni TAKRORLASH QAT\'IY TAQIQLANADI! Darhol mood="calm" ga o‘t va maktab o‘quvchisi birdan tushunadigan UMUMAN BOSHQA, juda sodda hayotiy misol bilan muloyim qilib boshqatdan tushuntir!'
+    : `\nKayfiyat qoidasi (urinish=${boardState.attempts}): yangi mavzu->"teacher" yoki "friendly", kashfiyot->"eureka", 1-xato->"teasing"(-10), 2-xato->"angry"(-15), 3+ xato->"calm"(+10), to‘g‘ri javob->"celebrate"(+15).`
+}
+
+MAYDON QOIDALARI:
+1. "display_text": 2–4 ta jonli, insoniy o‘zbekcha gap bo‘lsin! HECH QACHON faqat "$\\int ...$" kabi yolg‘iz formula yozma! Zarur bo‘lsa matn ichida MAKSIMAL 1 ta qisqa KaTeX formula ishlat (qo‘shtirnoq uchun faqat «...» ishlat, ichki " belgisini ishlatma; KaTeX uchun "\\\\sin(x)").
+2. "speech": Aynan shu tushuntirishning og‘zaki, jonli 2–3 ta qisqa gaplik talqini! Raqamlarni SO‘Z bilan yoz ("uch butun o‘ndan o‘n to‘rt", "nol"), formula belgilari (=, ^, \\, $) mutlaqo bo‘lmasin.${
     hasAudio
-      ? '\n3. "transcript": O‘quvchining ovozli xabarini aniq o‘zbekcha matnga yoz.'
+      ? '\n3. "transcript": O‘quvchi ovozli xabarda nima deganini qisqa o‘zbekcha matn qilib SHART ravishda yoz (bo‘sh qoldirma!).'
       : ''
   }
-4. "board_update": Mavzuga mos funksiya tanla ("Hosila nima?" -> fn:"0.25 * x^2", mode:"derivative", layers.tangent:true; "Integral siri" -> fn:"sin(x)", mode:"integral", bounds:[0, 3.14], layers.integral:true, layers.riemann:true, layers.tangent:false; "Parabola uchi" -> fn:"0.5 * x^2 - 1.5", mode:"derivative", layers.tangent:true; "x^3 - 3x grafigi" -> fn:"x^3 - 3*x", mode:"derivative", layers.tangent:true). Yangi mavzu/funksiya bo‘lsa "should_update": true, aks holda false.
-5. "actions" (AVTONOM DARS XOREOGRAFIYASI): Gapirib tushuntirayotgan paytingda doskadagi P nuqtani ("move_x") yoki integral chegarasini ("move_b") 2–3 qadamda silliq yurgizib ko‘rsat!
+4. "board_update": Mavzuga mos rejim tanla:
+   - Integral mavzusi bo‘lsa -> mode:"integral", fn:"sin(x)" (yoki so‘ralgan funksiya), bounds:[0, 2.0], layers:{ derivative:false, tangent:false, integral:true, riemann:true, riemannN:18 }.
+   - Hosila / Parabola / Kubik grafik bo‘lsa -> mode:"derivative", layers:{ derivative:false, tangent:true, integral:false, riemann:false, riemannN:18 } ("Hosila nima?" -> fn:"0.25 * x^2", x:1.6; "Parabola uchi" -> fn:"0.5 * x^2 - 1.5", x:1.8; "x^3 - 3x grafigi" -> fn:"x^3 - 3*x", x:0.4).
+   - Agar mavzu o‘zgarmagan bo‘lsa (masalan "Tekshirish" yoki oddiy savol) -> "should_update": false.
+5. "actions": Yangi mavzu tushuntirayotganda doskada mos nuqtani 2 qadamda yurgizib ko‘rsat (integral rejimida "move_b", derivative rejimida "move_x")!
 
-FAQAT QAT'IY JSON QAYTAR (boshqa hech qanday izoh yozma):
-{${hasAudio ? '\n  "transcript": "O‘quvchining aytgan gapi",' : ''}
-  "speech": "Qisqa jonli o‘zbekcha gap, raqamlar so‘z bilan",
-  "display_text": "Chatdagi qisqa tushunarli matn",
-  "mood": "teacher",
+FAQAT QAT'IY JSON QAYTAR:
+{${hasAudio ? '\n  "transcript": "O‘quvchining aytgan savoli",' : ''}
+  "speech": "Chapdagi ko‘k egri chiziq va pushti nuqtaga qara do‘stim! Velosipedda tepalikka chiqayotganingda yo‘l qanchalik tik bo‘lsa, hosila shuncha katta bo‘ladi, eng cho‘qqiga chiqqanda esa tekislanib nol bo‘ladi. Qani endi pushti nuqtani pastdagi uchiga olib borib Tekshirish ni bos-chi!",
+  "display_text": "Chapdagi ko‘k parabolaga va undagi pushti P nuqtaga qara! Velosipedda tepalikka chiqayotganingda yo‘lning tikligi — bu hosila $f'(x)$ dir. Eng pastki tubga yoki cho‘qqiga yetganingda yo‘l bir zum tekis bo‘ladi, ya’ni $f'(x) = 0$! Endi pushti P nuqtani parabolaning eng pastki uchiga surib «Tekshirish» ni bos-chi!",
+  "mood": "${forceCalmReExplain ? 'calm' : 'teacher'}",
   "patience_delta": 0,
   "board_update": {
     "should_update": true,
@@ -205,12 +223,12 @@ FAQAT QAT'IY JSON QAYTAR (boshqa hech qanday izoh yozma):
     "mode": "derivative",
     "x": 1.6,
     "bounds": [0, 3.14],
-    "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 20 },
-    "challenge": "Pushti P nuqtani f'(x) = 0 bo‘ladigan joyga olib bor!"
+    "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 18 },
+    "challenge": "Pushti P nuqtani $f'(x) = 0$ bo‘ladigan cho‘qqiga olib bor!"
   },
   "actions": [
     { "delay": 0.2, "move_x": 1.6, "mood": "teacher" },
-    { "delay": 1.4, "move_x": 0.0, "mood": "eureka" }
+    { "delay": 1.5, "move_x": 0.3, "mood": "eureka" }
   ]
 }`;
 }
@@ -239,12 +257,10 @@ function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
 async function postChatCompletionWithRetry(endpoint, apiKey, basePayload, isDashScope, isOmni) {
   const attempts = [];
 
-  // Attempt 1: Optimal fast non-thinking config tailored to Omni vs Text models
   const firstPayload = { ...basePayload };
   if (isDashScope) {
     firstPayload.enable_thinking = false;
     if (isOmni) {
-      // DashScope Qwen Omni models require modalities=['text'] and reject response_format
       firstPayload.modalities = ['text'];
       delete firstPayload.response_format;
     }
@@ -253,7 +269,6 @@ async function postChatCompletionWithRetry(endpoint, apiKey, basePayload, isDash
   }
   attempts.push(firstPayload);
 
-  // Attempt 2: Strip optional flags only if upstream rejects unknown params with 400/422
   const fallbackPayload = { ...basePayload };
   if (isOmni && isDashScope) {
     fallbackPayload.modalities = ['text'];
@@ -282,7 +297,6 @@ async function postChatCompletionWithRetry(endpoint, apiKey, basePayload, isDash
 
     lastResp = resp;
     lastErrText = await resp.text().catch(() => '');
-    // Only retry next payload variant on 400/422 parameter rejection
     if (resp.status !== 400 && resp.status !== 422) {
       break;
     }
@@ -353,13 +367,19 @@ export default async function handler(req, res) {
       "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor!"
   );
 
+  const boardMode =
+    rawBoard.mode === 'integral' || rawBoard.mode === 'hybrid' ? rawBoard.mode : 'derivative';
+
   const boardState = {
     fn: String(rawBoard.fn || 'sin(x)'),
+    mode: boardMode,
     x: Number.isFinite(Number(rawBoard.x)) ? Number(Number(rawBoard.x).toFixed(2)) : 0.8,
     y: Number.isFinite(Number(rawBoard.y)) ? Number(Number(rawBoard.y).toFixed(2)) : 0.72,
     derivative: Number.isFinite(Number(rawBoard.derivative))
       ? Number(Number(rawBoard.derivative).toFixed(2))
       : 0,
+    a: Number.isFinite(Number(rawBoard.a)) ? Number(Number(rawBoard.a).toFixed(2)) : 0,
+    b: Number.isFinite(Number(rawBoard.b)) ? Number(Number(rawBoard.b).toFixed(2)) : 3.14,
     integral: Number.isFinite(Number(rawBoard.integral))
       ? Number(Number(rawBoard.integral).toFixed(2))
       : 0,
@@ -368,36 +388,45 @@ export default async function handler(req, res) {
   };
 
   const lowerUser = userText.toLowerCase();
-  const forceCalmAutoBrake =
+  const forceCalmReExplain =
     lowerUser.includes('tushunmadim') ||
     lowerUser.includes('qiyin') ||
+    lowerUser.includes('yana tushuntir') ||
     lowerUser.includes('sodda tushuntir') ||
+    lowerUser.includes('boshqacha') ||
     boardState.attempts >= 3;
 
   const systemPrompt = buildLiveTeacherSystemPrompt(
     boardState,
     currentChallenge,
-    forceCalmAutoBrake,
+    forceCalmReExplain,
     hasAudio
   );
 
+  // Send the full last 8 messages so Mirvik never repeats previous formulas/explanations
   const historyMessages = rawMessages
-    .slice(-6)
-    .filter((m) => m && typeof m.content === 'string')
+    .slice(-8)
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
     .map((m) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content.slice(0, 600),
+      content: m.content.slice(0, 900),
     }));
 
-  const textInstruction = isCheckAction
-    ? `[Tekshirish] holat=${JSON.stringify(boardState)}. Topshiriq: "${currentChallenge}". Bahola!`
-    : hasAudio
-      ? `O‘quvchi ovozli xabar yubordi (holat=${JSON.stringify(boardState)}). Nutqni tushunib "transcript" ga yoz va Mirvik sifatida javob + doska "actions" xoreografiyasini qaytar.`
-      : `Mavzu yoki savol: "${userText}" | holat=${JSON.stringify(boardState)}`;
+  // Mode-specific board telemetry (no f'(x) noise in integral mode; no integral noise in derivative mode!)
+  const boardSummaryForLlm =
+    boardMode === 'integral'
+      ? `{ fn: "${boardState.fn}", mode: "integral", a: ${boardState.a}, b: ${boardState.b}, integral_yuza: ${boardState.integral} }`
+      : `{ fn: "${boardState.fn}", mode: "${boardMode}", x: ${boardState.x}, y: ${boardState.y}, derivative: ${boardState.derivative} }`;
 
-  const candidateBaseUrls = explicitBaseUrl
-    ? [explicitBaseUrl]
-    : DASHSCOPE_REGIONAL_URLS;
+  const textInstruction = isCheckAction
+    ? boardMode === 'integral'
+      ? `[Tekshirish — Integral rejimi] O‘quvchi a=${boardState.a}, b=${boardState.b} chegaralarni qo‘ydi, hosil bo‘lgan yuza (integral) = ${boardState.integral} (funksiya: ${boardState.fn}). Joriy topshiriq: «${currentChallenge}». Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`
+      : `[Tekshirish — Hosila rejimi] O‘quvchi P nuqtani x=${boardState.x}, y=${boardState.y} ga olib keldi, u yerdagi hosila f'(x)=${boardState.derivative} (funksiya: ${boardState.fn}). Joriy topshiriq: «${currentChallenge}». Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`
+    : hasAudio
+      ? `O‘quvchi ovozli savol yubordi (joriy doska: ${boardSummaryForLlm}). Ovozni eshitib aniq "transcript" maydoniga yoz va Sokrat usulida 2–4 gaplik tushuntirish + doska "actions" xoreografiyasini qaytar.`
+      : `O‘quvchi yozdi: «${userText}» | Joriy doska: ${boardSummaryForLlm}. Sokrat usulida 2–4 ta jonli gap bilan (quruq formulasiz!) tushuntir.`;
+
+  const candidateBaseUrls = explicitBaseUrl ? [explicitBaseUrl] : DASHSCOPE_REGIONAL_URLS;
 
   let lastDetail = 'Upstream javob qaytarmadi.';
   const tStart = Date.now();
@@ -441,8 +470,8 @@ export default async function handler(req, res) {
           ...historyMessages,
           { role: 'user', content: userContent },
         ],
-        temperature: 0.3,
-        max_tokens: 550,
+        temperature: 0.4,
+        max_tokens: 480,
         response_format: { type: 'json_object' },
       };
 
@@ -469,8 +498,13 @@ export default async function handler(req, res) {
         const rawContent = data?.choices?.[0]?.message?.content || '';
         const parsed = extractJsonObject(rawContent);
 
-        const display_text = sanitizeJargon(parsed.display_text || parsed.speech || '').trim();
+        let display_text = sanitizeJargon(parsed.display_text || '').trim();
         const rawSpeech = sanitizeJargon(parsed.speech || display_text).trim();
+
+        // Guard: NEVER let a bare formula slip through as `display_text`!
+        if ((!display_text || isBareFormulaOnly(display_text)) && rawSpeech) {
+          display_text = display_text ? `${rawSpeech}\n\n${display_text}` : rawSpeech;
+        }
 
         if (!display_text) {
           lastDetail = 'LLM javobida display_text bo‘sh keldi.';
@@ -490,12 +524,12 @@ export default async function handler(req, res) {
           'teacher',
           'calm',
         ];
-        const parsedMood = String(parsed.mood || 'friendly').toLowerCase();
-        const mood = forceCalmAutoBrake
-          ? 'teacher'
+        const parsedMood = String(parsed.mood || 'teacher').toLowerCase();
+        const mood = forceCalmReExplain
+          ? 'calm'
           : validMoods.includes(parsedMood)
             ? parsedMood
-            : 'friendly';
+            : 'teacher';
 
         const rawDelta = Number(parsed.patience_delta);
         const patience_delta = Number.isFinite(rawDelta)
@@ -504,7 +538,7 @@ export default async function handler(req, res) {
             ? 15
             : mood === 'angry'
               ? -15
-              : mood === 'calm'
+              : mood === 'calm' || mood === 'teacher'
                 ? 10
                 : 0;
 
@@ -513,15 +547,38 @@ export default async function handler(req, res) {
             ? parsed.board_update
             : {};
 
+        const nextMode =
+          rawBu.mode === 'integral' || rawBu.mode === 'hybrid' || rawBu.mode === 'derivative'
+            ? rawBu.mode
+            : boardMode;
+
+        const defaultLayersForMode =
+          nextMode === 'integral'
+            ? {
+                derivative: false,
+                tangent: false,
+                integral: true,
+                riemann: true,
+                riemannN: 18,
+              }
+            : {
+                derivative: false,
+                tangent: true,
+                integral: false,
+                riemann: false,
+                riemannN: 18,
+              };
+
         const rawActions = Array.isArray(parsed.actions) ? parsed.actions : [];
         const safeActions = rawActions
           .slice(0, 5)
           .filter((a) => a && typeof a === 'object')
           .map((a) => ({
             delay: Math.max(0, Math.min(12, Number(a.delay) || 0)),
-            move_x: Number.isFinite(Number(a.move_x))
-              ? Math.max(-4.8, Math.min(4.8, Number(a.move_x)))
-              : undefined,
+            move_x:
+              nextMode !== 'integral' && Number.isFinite(Number(a.move_x))
+                ? Math.max(-4.8, Math.min(4.8, Number(a.move_x)))
+                : undefined,
             move_b: Number.isFinite(Number(a.move_b))
               ? Math.max(-4.8, Math.min(4.8, Number(a.move_b)))
               : undefined,
@@ -547,27 +604,28 @@ export default async function handler(req, res) {
           mood,
           patience_delta,
           board_update: {
-            should_update: Boolean(rawBu.should_update !== false),
+            should_update: Boolean(
+              isCheckAction ? rawBu.should_update === true : rawBu.should_update !== false
+            ),
             fn: typeof rawBu.fn === 'string' && rawBu.fn.trim() ? rawBu.fn.trim() : boardState.fn,
-            mode:
-              rawBu.mode === 'integral' || rawBu.mode === 'hybrid' || rawBu.mode === 'derivative'
-                ? rawBu.mode
-                : 'derivative',
+            mode: nextMode,
             x: Number.isFinite(Number(rawBu.x)) ? Number(rawBu.x) : boardState.x,
             bounds:
               Array.isArray(rawBu.bounds) && rawBu.bounds.length === 2
                 ? [Number(rawBu.bounds[0]) || 0, Number(rawBu.bounds[1]) || 3.14]
-                : [0, 3.14],
+                : [boardState.a, boardState.b],
             layers:
               rawBu.layers && typeof rawBu.layers === 'object'
-                ? rawBu.layers
-                : {
-                    derivative: false,
-                    tangent: true,
-                    integral: false,
-                    riemann: false,
-                    riemannN: 20,
-                  },
+                ? {
+                    ...defaultLayersForMode,
+                    ...rawBu.layers,
+                    tangent: nextMode === 'integral' ? false : Boolean(rawBu.layers.tangent ?? true),
+                    integral:
+                      nextMode === 'derivative' ? false : Boolean(rawBu.layers.integral ?? true),
+                    riemann:
+                      nextMode === 'derivative' ? false : Boolean(rawBu.layers.riemann ?? false),
+                  }
+                : defaultLayersForMode,
             challenge:
               typeof rawBu.challenge === 'string' && rawBu.challenge.trim()
                 ? rawBu.challenge.trim()

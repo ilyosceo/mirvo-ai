@@ -22,6 +22,30 @@ export interface CompiledMathModel {
 }
 
 const VALID_MODES: BoardMode[] = ['hybrid', 'derivative', 'integral', 'json'];
+const MODEL_CACHE = new Map<string, CompiledMathModel>();
+
+const SAFE_UNARY_MATH: Record<string, (v: number) => number> = {
+  sin: Math.sin,
+  cos: Math.cos,
+  tan: Math.tan,
+  asin: Math.asin,
+  acos: Math.acos,
+  atan: Math.atan,
+  sinh: Math.sinh,
+  cosh: Math.cosh,
+  tanh: Math.tanh,
+  sqrt: Math.sqrt,
+  cbrt: Math.cbrt,
+  abs: Math.abs,
+  exp: Math.exp,
+  log: Math.log,
+  ln: Math.log,
+  log10: Math.log10,
+  sign: Math.sign,
+  floor: Math.floor,
+  ceil: Math.ceil,
+  round: Math.round,
+};
 
 export function normalizeFormulaInput(raw: string): string {
   return (raw || '')
@@ -45,21 +69,120 @@ function cleanMathjsTex(tex: string): string {
     .replace(/\\cdot\s*([a-zA-Z\\])/g, ' $1');
 }
 
-function safeEvalReal(compiled: EvalFunction, x: number, maxAbs = 500): number {
-  if (!Number.isFinite(x)) return Number.NaN;
-  try {
-    const val: unknown = compiled.evaluate({ x, pi: Math.PI, e: Math.E });
-    if (typeof val !== 'number' || !Number.isFinite(val) || Math.abs(val) > maxAbs) {
-      return Number.NaN;
+/**
+ * Compiles a mathjs AST directly into a zero-allocation native JS closure `(x: number) => number`.
+ * Returns `null` if the AST contains non-standard nodes, in which case we fall back to a
+ * pre-allocated single-scope `compiled.evaluate(sharedScope)`.
+ */
+function buildFastAstClosure(node: MathNode): ((x: number) => number) | null {
+  const n = node as unknown as {
+    type?: string;
+    value?: unknown;
+    name?: string;
+    op?: string;
+    fn?: string | { name?: string };
+    content?: MathNode;
+    args?: MathNode[];
+  };
+
+  switch (n.type) {
+    case 'ConstantNode': {
+      const val = Number(n.value);
+      if (!Number.isFinite(val)) return null;
+      return () => val;
     }
-    return val;
-  } catch {
-    return Number.NaN;
+    case 'SymbolNode': {
+      const sym = (n.name || '').toLowerCase();
+      if (sym === 'x') return (x: number) => x;
+      if (sym === 'pi') return () => Math.PI;
+      if (sym === 'e') return () => Math.E;
+      return null;
+    }
+    case 'ParenthesisNode': {
+      return n.content ? buildFastAstClosure(n.content) : null;
+    }
+    case 'OperatorNode': {
+      const args = n.args || [];
+      if (args.length === 1) {
+        const inner = buildFastAstClosure(args[0]);
+        if (!inner) return null;
+        if (n.op === '-') return (x: number) => -inner(x);
+        if (n.op === '+') return inner;
+        return null;
+      }
+      if (args.length === 2) {
+        const left = buildFastAstClosure(args[0]);
+        const right = buildFastAstClosure(args[1]);
+        if (!left || !right) return null;
+        switch (n.op) {
+          case '+':
+            return (x: number) => left(x) + right(x);
+          case '-':
+            return (x: number) => left(x) - right(x);
+          case '*':
+            return (x: number) => left(x) * right(x);
+          case '/':
+            return (x: number) => left(x) / right(x);
+          case '^':
+            return (x: number) => Math.pow(left(x), right(x));
+          default:
+            return null;
+        }
+      }
+      return null;
+    }
+    case 'FunctionNode': {
+      const rawFnName = typeof n.fn === 'string' ? n.fn : n.fn?.name || n.name || '';
+      const fnName = rawFnName.toLowerCase();
+      const args = n.args || [];
+      if (args.length === 1 && SAFE_UNARY_MATH[fnName]) {
+        const fnImpl = SAFE_UNARY_MATH[fnName];
+        const argEval = buildFastAstClosure(args[0]);
+        if (!argEval) return null;
+        return (x: number) => fnImpl(argEval(x));
+      }
+      if (args.length === 2 && (fnName === 'pow' || fnName === 'min' || fnName === 'max')) {
+        const aEval = buildFastAstClosure(args[0]);
+        const bEval = buildFastAstClosure(args[1]);
+        if (!aEval || !bEval) return null;
+        const fn2 = fnName === 'pow' ? Math.pow : fnName === 'min' ? Math.min : Math.max;
+        return (x: number) => fn2(aEval(x), bEval(x));
+      }
+      return null;
+    }
+    default:
+      return null;
   }
 }
 
+function createZeroAllocEvaluator(node: MathNode, compiled: EvalFunction): (x: number) => number {
+  const fastClosure = buildFastAstClosure(node);
+  if (fastClosure) {
+    return fastClosure;
+  }
+  // Pre-allocate ONE reusable scope object so `compiled.evaluate` never allocates per sample
+  const sharedScope = { x: 0, pi: Math.PI, e: Math.E };
+  return (x: number): number => {
+    sharedScope.x = x;
+    try {
+      const v: unknown = compiled.evaluate(sharedScope);
+      return typeof v === 'number' ? v : Number.NaN;
+    } catch {
+      return Number.NaN;
+    }
+  };
+}
+
+function wrapBounded(rawEval: (x: number) => number, maxAbs: number): (x: number) => number {
+  return (x: number): number => {
+    if (!Number.isFinite(x)) return Number.NaN;
+    const val = rawEval(x);
+    return Number.isFinite(val) && Math.abs(val) <= maxAbs ? val : Number.NaN;
+  };
+}
+
 /**
- * Compiles any user/JSON expression strictly with mathjs (NEVER eval or new Function).
+ * Compiles & caches any user/JSON expression safely with mathjs + zero-allocation AST evaluator.
  * Uses symbolic derivative first, falling back seamlessly to central difference h = 1e-4.
  */
 export function compileMathExpression(rawInput: string): CompiledMathModel {
@@ -74,12 +197,16 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     );
   }
 
+  const cached = MODEL_CACHE.get(normalizedExpr);
+  if (cached) {
+    return cached.rawExpr === rawInput ? cached : { ...cached, rawExpr: rawInput };
+  }
+
   let parsedNode: MathNode;
   let compiledFn: EvalFunction;
   try {
     parsedNode = parse(normalizedExpr);
     compiledFn = parsedNode.compile();
-    // Probe for undefined symbols/functions (e.g. typing `z + 1` or `foo(x)`)
     compiledFn.evaluate({ x: 0.73, pi: Math.PI, e: Math.E });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -102,12 +229,10 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     fnLatex = normalizedExpr;
   }
 
-  let symbolicDerivCompiled: EvalFunction | null = null;
+  let fastDerivEval: ((x: number) => number) | null = null;
   let derivativeLatex = `\\frac{d}{dx}\\left[${fnLatex}\\right]`;
   let isSymbolicDerivative = false;
 
-  // For piecewise/non-smooth functions like abs(x), sign(x), floor(x), ceil(x), round(x),
-  // prefer central difference so corners & composite expressions stay 100% stable.
   const hasNonSmoothToken = /\b(abs|sign|floor|ceil|round|mod|min|max)\s*\(/i.test(
     normalizedExpr
   );
@@ -116,12 +241,13 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     try {
       const rawDeriv = derivative(parsedNode, 'x');
       const simplifiedDeriv = simplify(rawDeriv);
-      symbolicDerivCompiled = simplifiedDeriv.compile();
-      symbolicDerivCompiled.evaluate({ x: 0.73, pi: Math.PI, e: Math.E });
+      const compiledDeriv = simplifiedDeriv.compile();
+      compiledDeriv.evaluate({ x: 0.73, pi: Math.PI, e: Math.E });
+      fastDerivEval = createZeroAllocEvaluator(simplifiedDeriv, compiledDeriv);
       derivativeLatex = cleanMathjsTex(simplifiedDeriv.toTex({ parenthesis: 'auto' }));
       isSymbolicDerivative = true;
     } catch {
-      symbolicDerivCompiled = null;
+      fastDerivEval = null;
       isSymbolicDerivative = false;
     }
   } else {
@@ -133,8 +259,9 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     }
   }
 
-  const evalAt = (x: number): number => safeEvalReal(compiledFn, x, 500);
-  const plotEvalAt = (x: number): number => safeEvalReal(compiledFn, x, 65);
+  const rawFastFn = createZeroAllocEvaluator(parsedNode, compiledFn);
+  const evalAt = wrapBounded(rawFastFn, 500);
+  const plotEvalAt = wrapBounded(rawFastFn, 65);
 
   const centralDiffAt = (x: number): number => {
     const h = 1e-4;
@@ -145,19 +272,15 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
       return Math.abs(slope) <= 500 ? slope : Number.NaN;
     }
     const yc = evalAt(x);
-    if (Number.isFinite(yp) && Number.isFinite(yc)) {
-      return (yp - yc) / h;
-    }
-    if (Number.isFinite(yc) && Number.isFinite(ym)) {
-      return (yc - ym) / h;
-    }
+    if (Number.isFinite(yp) && Number.isFinite(yc)) return (yp - yc) / h;
+    if (Number.isFinite(yc) && Number.isFinite(ym)) return (yc - ym) / h;
     return Number.NaN;
   };
 
   const derivAt = (x: number): number => {
-    if (symbolicDerivCompiled) {
-      const sym = safeEvalReal(symbolicDerivCompiled, x, 500);
-      if (Number.isFinite(sym)) return sym;
+    if (fastDerivEval) {
+      const sym = fastDerivEval(x);
+      if (Number.isFinite(sym) && Math.abs(sym) <= 500) return sym;
     }
     return centralDiffAt(x);
   };
@@ -167,7 +290,7 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     return Number.isFinite(d) && Math.abs(d) <= 65 ? d : Number.NaN;
   };
 
-  return {
+  const builtModel: CompiledMathModel = {
     ok: true,
     rawExpr: rawInput,
     normalizedExpr,
@@ -180,6 +303,13 @@ export function compileMathExpression(rawInput: string): CompiledMathModel {
     derivAt,
     plotDerivAt,
   };
+
+  if (MODEL_CACHE.size > 64) {
+    const oldestKey = MODEL_CACHE.keys().next().value;
+    if (oldestKey) MODEL_CACHE.delete(oldestKey);
+  }
+  MODEL_CACHE.set(normalizedExpr, builtModel);
+  return builtModel;
 }
 
 function createInvalidModel(rawInput: string, errorUz: string): CompiledMathModel {
@@ -193,14 +323,13 @@ function createInvalidModel(rawInput: string, errorUz: string): CompiledMathMode
 }
 
 /**
- * Composite trapezoidal definite integral (>= 200 samples) + discontinuity-safe polygon segments
- * so functions like 1/x or tan(x) never crash Mafs Polygon rendering.
+ * Fast definite integral + lightweight single-polygon (or discontinuity-split) curve samples.
  */
 export function computeIntegralAndPolygons(
   evalAt: (x: number) => number,
   a: number,
   b: number,
-  samples = 240
+  samples = 96
 ): { integral: number; polygonSegments: Array<Array<[number, number]>> } {
   if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(b - a) < 1e-6) {
     return { integral: 0, polygonSegments: [] };
@@ -209,22 +338,10 @@ export function computeIntegralAndPolygons(
   const sign = b >= a ? 1 : -1;
   const left = Math.min(a, b);
   const right = Math.max(a, b);
-  const steps = Math.max(120, samples);
+  const steps = Math.max(64, samples);
   const dx = (right - left) / steps;
 
   let areaSum = 0;
-  for (let i = 0; i < steps; i++) {
-    const x0 = left + i * dx;
-    const x1 = x0 + dx;
-    const y0 = evalAt(x0);
-    const y1 = evalAt(x1);
-    if (Number.isFinite(y0) && Number.isFinite(y1) && Math.abs(y1 - y0) < 80) {
-      areaSum += 0.5 * (y0 + y1) * dx;
-    }
-  }
-
-  const polySteps = 160;
-  const polyDx = (right - left) / polySteps;
   const polygonSegments: Array<Array<[number, number]>> = [];
   let currentCurvePts: Array<[number, number]> = [];
 
@@ -237,9 +354,16 @@ export function computeIntegralAndPolygons(
     currentCurvePts = [];
   };
 
-  for (let i = 0; i <= polySteps; i++) {
-    const sx = left + i * polyDx;
+  let prevValidY: number | null = null;
+  for (let i = 0; i <= steps; i++) {
+    const sx = left + i * dx;
     const sy = evalAt(sx);
+
+    if (i > 0 && prevValidY !== null && Number.isFinite(sy) && Math.abs(sy - prevValidY) < 80) {
+      areaSum += 0.5 * (prevValidY + sy) * dx;
+    }
+    prevValidY = Number.isFinite(sy) ? sy : null;
+
     if (!Number.isFinite(sy) || Math.abs(sy) > 55) {
       flushSegment();
       continue;
@@ -261,7 +385,7 @@ export function computeIntegralAndPolygons(
 }
 
 /**
- * Midpoint Riemann sum with N in [4, 60] rectangles.
+ * Midpoint Riemann sum with N in [4, 60] rectangles (clean boxes only, zero clutter dots).
  */
 export function computeMidpointRiemann(
   evalAt: (x: number) => number,
@@ -294,7 +418,7 @@ export function computeMidpointRiemann(
       x0,
       x1,
       xm,
-      height: yMid,
+      height: clampedY,
       points: [
         [x0, 0],
         [x0, clampedY],
@@ -330,7 +454,7 @@ export function computeBoardTelemetry(
   const fx = model.evalAt(config.x);
   const dfx = model.derivAt(config.x);
   const [a, b] = config.bounds;
-  const { integral } = computeIntegralAndPolygons(model.evalAt, a, b, 240);
+  const { integral } = computeIntegralAndPolygons(model.evalAt, a, b, 96);
   const riemann = computeMidpointRiemann(model.evalAt, a, b, config.layers.riemannN);
 
   const safeDfx = Number.isFinite(dfx) ? dfx : 0;
@@ -358,9 +482,6 @@ export function computeBoardTelemetry(
   };
 }
 
-/**
- * Formats BoardConfig cleanly as a compact 14-line JSON document matching SKILL.md Section 3.
- */
 export function formatBoardConfigJson(config: BoardConfig): string {
   const round2 = (n: number) => Number(n.toFixed(2));
   const clean = {
@@ -383,9 +504,6 @@ export function formatBoardConfigJson(config: BoardConfig): string {
   );
 }
 
-/**
- * Parses and validates 15-line JSON input for applyBoardJson(json).
- */
 export function parseAndValidateBoardJson(rawJson: string): {
   ok: boolean;
   config?: BoardConfig;

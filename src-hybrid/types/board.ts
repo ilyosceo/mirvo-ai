@@ -75,14 +75,18 @@ export interface BoardTelemetry {
 }
 
 /**
- * Live state snapshot sent to the LLM on every turn
+ * Live state snapshot stored in a `useRef` (zero App re-renders on drag) and sent to LLM on turn submit
  */
 export interface StudentBoardSnapshot {
   fn: string;
+  mode?: BoardMode;
   x: number;
   y: number;
   derivative: number;
+  a?: number;
+  b?: number;
   integral: number;
+  isNearExtremum?: boolean;
   attempts: number;
   patience: number;
 }

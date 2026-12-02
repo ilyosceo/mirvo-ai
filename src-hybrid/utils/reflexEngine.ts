@@ -211,22 +211,22 @@ export interface UseMirvikReflexParams {
   isAutoTeaching: boolean;
   isLoadingLlm: boolean;
   isRecordingVoice: boolean;
-  onReflexMood: (mood: MirvikMood) => void;
+  onReflexMood: (mood: MirvikMood, bubbleHintUz?: string) => void;
 }
 
 const WARM_VARIANTS = [
-  { clip: 'warm_1' as const, mood: 'eureka' as MirvikMood },
-  { clip: 'warm_2' as const, mood: 'friendly' as MirvikMood },
+  { clip: 'warm_1' as const, mood: 'eureka' as MirvikMood, hint: 'Aha, issiq! Juda yaqin!' },
+  { clip: 'warm_2' as const, mood: 'friendly' as MirvikMood, hint: 'Ana, cho‘qqiga yaqin qoldi!' },
 ];
 
 const OVERSHOOT_VARIANTS = [
-  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood },
-  { clip: 'overshoot_2' as const, mood: 'shocked' as MirvikMood },
+  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood, hint: 'E, o‘tib ketding-ku!' },
+  { clip: 'overshoot_2' as const, mood: 'shocked' as MirvikMood, hint: 'Voy, sal ortga qayt!' },
 ];
 
 const HMM_VARIANTS = [
-  { clip: 'hmm_1' as const, mood: 'thinking' as MirvikMood },
-  { clip: 'hmm_2' as const, mood: 'thinking' as MirvikMood },
+  { clip: 'hmm_1' as const, mood: 'thinking' as MirvikMood, hint: 'Hmm, qani ko‘raylik...' },
+  { clip: 'hmm_2' as const, mood: 'thinking' as MirvikMood, hint: 'Shoshma-chi, hozir!' },
 ];
 
 export function useMirvikReflex({
@@ -330,7 +330,7 @@ export function useMirvikReflex({
       ) {
         return;
       }
-      cur.onReflexMood('sleepy');
+      cur.onReflexMood('sleepy', 'Hey, uxlab qoldingmi?');
       mirvikReflexEngine.playClip('idle', {
         isMuted: cur.isMuted,
         isMainSpeaking: cur.isMainSpeaking,
@@ -389,7 +389,7 @@ export function useMirvikReflex({
     const st = stateRef.current;
     mirvikReflexEngine.unlockAndPreload();
     const chosen = mirvikReflexEngine.pickNonRepeating('hmm', HMM_VARIANTS);
-    st.onReflexMood('thinking');
+    st.onReflexMood('thinking', chosen.hint);
     mirvikReflexEngine.playClip(chosen.clip, {
       bypassCooldown: true,
       isMuted: st.isMuted,
@@ -427,7 +427,7 @@ export function useMirvikReflex({
             reversalTimesRef.current = [];
             clearBullseyeTimer();
             prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir };
-            st.onReflexMood('angry');
+            st.onReflexMood('angry', 'Hoy, doskani sindirasan!');
             mirvikReflexEngine.playClip('shake', {
               isMuted: st.isMuted,
               isMainSpeaking: st.isMainSpeaking,
@@ -442,7 +442,7 @@ export function useMirvikReflex({
       if (Math.abs(x) > 4.48 && Math.abs(prev.x) <= 4.42) {
         clearBullseyeTimer();
         prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir: prev.dir };
-        st.onReflexMood('deadpan');
+        st.onReflexMood('deadpan', 'Bu yoqda nima qilyapsan?');
         mirvikReflexEngine.playClip('deadpan', {
           isMuted: st.isMuted,
           isMainSpeaking: st.isMainSpeaking,
@@ -455,10 +455,10 @@ export function useMirvikReflex({
         const absDfx = Math.abs(dfx);
 
         // Re-arm hysteresis thresholds when moved away from peak
-        if (absDfx > 0.32) {
+        if (absDfx > 0.28) {
           warmArmedRef.current = true;
         }
-        if (absDfx > 0.26) {
+        if (absDfx > 0.24) {
           bullseyeLatchedRef.current = false;
         }
 
@@ -471,7 +471,7 @@ export function useMirvikReflex({
               if (live.isMainSpeaking || live.isLoadingLlm || live.isAutoTeaching) return;
               bullseyeLatchedRef.current = true;
               warmArmedRef.current = false;
-              live.onReflexMood('celebrate');
+              live.onReflexMood('celebrate', 'Ana xolos, xuddi shu joy!');
               mirvikReflexEngine.playClip('bullseye', {
                 bypassCooldown: true,
                 isMuted: live.isMuted,
@@ -493,16 +493,16 @@ export function useMirvikReflex({
         ) {
           clearBullseyeTimer();
           const chosen = mirvikReflexEngine.pickNonRepeating('overshoot', OVERSHOOT_VARIANTS);
-          st.onReflexMood(chosen.mood);
+          st.onReflexMood(chosen.mood, chosen.hint);
           mirvikReflexEngine.playClip(chosen.clip, {
             isMuted: st.isMuted,
             isMainSpeaking: st.isMainSpeaking,
           });
-        } else if (absDfx >= 0.04 && absDfx < 0.25 && warmArmedRef.current) {
-          // Warm zone entry: |f'(x)| enters < 0.25
+        } else if (absDfx >= 0.04 && absDfx < 0.2 && warmArmedRef.current) {
+          // Warm zone entry: |f'(x)| enters < 0.20
           warmArmedRef.current = false;
           const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
-          st.onReflexMood(chosen.mood);
+          st.onReflexMood(chosen.mood, chosen.hint);
           mirvikReflexEngine.playClip(chosen.clip, {
             isMuted: st.isMuted,
             isMainSpeaking: st.isMainSpeaking,
@@ -522,7 +522,7 @@ export function useMirvikReflex({
   const resetReflexZonesForNewBoard = useCallback((initialX: number, initialDfx: number) => {
     clearBullseyeTimer();
     reversalTimesRef.current = [];
-    warmArmedRef.current = Math.abs(initialDfx) >= 0.26;
+    warmArmedRef.current = Math.abs(initialDfx) >= 0.22;
     bullseyeLatchedRef.current = false;
     prevDragRef.current = {
       x: initialX,
