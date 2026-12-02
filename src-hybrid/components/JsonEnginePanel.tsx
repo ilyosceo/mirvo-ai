@@ -20,7 +20,6 @@ export const JsonEnginePanel: React.FC<JsonEnginePanelProps> = ({
   const [errorUz, setErrorUz] = useState<string | null>(null);
   const [appliedBadge, setAppliedBadge] = useState<boolean>(false);
 
-  // Real-time two-way sync whenever board state updates (unless user is mid-edit)
   useEffect(() => {
     if (!isDirty) {
       setEditorText(canonicalJson);
@@ -41,24 +40,16 @@ export const JsonEnginePanel: React.FC<JsonEnginePanelProps> = ({
     window.setTimeout(() => setAppliedBadge(false), 1800);
   };
 
-  const handleResetToLive = () => {
-    setEditorText(canonicalJson);
-    setIsDirty(false);
-    setErrorUz(null);
-  };
-
   return (
     <section
-      className={`bg-[#0F172A] rounded-2xl p-3.5 sm:p-4 shadow-xl flex flex-col gap-2.5 border transition-all ${
-        highlighted
-          ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/25'
-          : 'border-slate-800/90'
+      className={`bg-white rounded-2xl p-4 shadow-xs flex flex-col gap-2.5 border transition-all ${
+        highlighted ? 'border-[#2563EB] ring-2 ring-[#2563EB]/20' : 'border-[#E2E8F0]'
       }`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Code2 className="w-4 h-4 text-[#38BDF8]" />
-          <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#F8FAFC]">
+          <Code2 className="w-4 h-4 text-[#2563EB]" />
+          <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0F172A]">
             15 Qatorlik JSON Dvigatel
           </h2>
         </div>
@@ -67,25 +58,22 @@ export const JsonEnginePanel: React.FC<JsonEnginePanelProps> = ({
           {isDirty && (
             <button
               type="button"
-              onClick={handleResetToLive}
-              title="Doskaning joriy holatidan qayta o‘qish"
-              className="h-7 px-2 rounded-lg bg-[#070B14] border border-slate-700 text-[11px] text-slate-300 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              onClick={() => {
+                setEditorText(canonicalJson);
+                setIsDirty(false);
+                setErrorUz(null);
+              }}
+              className="h-7 px-2 rounded-lg bg-[#F1F5F9] border border-[#CBD5E1] text-[11px] text-[#334155] inline-flex items-center gap-1 cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Sinxronlash</span>
             </button>
           )}
-          <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-[#070B14] border border-slate-800 text-[#38BDF8]">
+          <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-[#EFF6FF] border border-[#DBEAFE] text-[#1D4ED8]">
             {isDirty ? 'tahrirlanmoqda' : 'jonli sync'}
           </span>
         </div>
       </div>
-
-      <p className="text-[11.5px] text-slate-400 leading-relaxed">
-        Doskada nuqtani sursangiz JSON real vaqtda yangilanadi. Istalgan qiymatni (masalan,{' '}
-        <code className="text-[#38BDF8] font-mono">&quot;fn&quot;: &quot;0.5 * x^2 - 1&quot;</code>)
-        o‘zgartirib <strong className="text-slate-200">JSON ni qo‘llash</strong> tugmasini bosing.
-      </p>
 
       <textarea
         value={editorText}
@@ -97,28 +85,24 @@ export const JsonEnginePanel: React.FC<JsonEnginePanelProps> = ({
         spellCheck={false}
         rows={14}
         aria-label="BoardConfig JSON muharriri"
-        className="w-full rounded-xl bg-[#070B14] border border-slate-800 focus:border-[#38BDF8] focus:outline-none p-3 font-mono text-xs leading-relaxed text-[#E2E8F0] resize-y"
+        className="w-full rounded-xl bg-[#0F172A] border border-[#334155] focus:border-[#38BDF8] focus:outline-none p-3 font-mono text-xs leading-relaxed text-[#E2E8F0] resize-y"
       />
 
       {errorUz && (
         <div
           role="alert"
-          className="flex items-start gap-2 px-3 py-2 rounded-xl bg-rose-950/85 border border-rose-500/60 text-rose-200 text-xs"
+          className="flex items-start gap-2 px-3 py-2 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs"
         >
-          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
           <span>{errorUz}</span>
         </div>
       )}
 
-      <div className="flex items-center justify-between gap-2 pt-0.5">
-        <span className="text-[11px] font-mono text-slate-400">
-          applyBoardJson(config) · LLM/Modal tayyor
-        </span>
-
+      <div className="flex items-center justify-end pt-0.5">
         <button
           type="button"
           onClick={handleApply}
-          className="h-9 px-4 rounded-xl bg-[#38BDF8] hover:bg-[#0EA5E9] active:scale-[0.98] text-[#070B14] font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-all shadow-[0_0_18px_rgba(56,189,248,0.28)]"
+          className="h-9 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-all"
         >
           {appliedBadge ? (
             <>

@@ -17,34 +17,32 @@ export const FormulaPanel: React.FC<FormulaPanelProps> = ({ telemetry }) => {
   const errStr = telemetry.riemannError.toFixed(4);
 
   return (
-    <section className="bg-[#0F172A] border border-slate-800/90 rounded-2xl p-3.5 sm:p-4 shadow-xl flex flex-col gap-3">
+    <section className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-xs flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#F8FAFC] inline-flex items-center gap-1.5">
-          <Calculator className="w-4 h-4 text-[#38BDF8]" />
+        <h2 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-[#0F172A] inline-flex items-center gap-1.5">
+          <Calculator className="w-4 h-4 text-[#2563EB]" />
           Jonli KaTeX Matematik Panel
         </h2>
-        <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[#070B14] border border-slate-800 text-slate-300">
+        <span className="text-[11px] font-mono px-2.5 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[#475569]">
           {telemetry.isSymbolicDerivative ? 'Ramziy + Sonli' : 'Markaziy ayirma (h=10⁻⁴)'}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-        {/* 1. Primary Function f(x) */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
             <span>Asosiy funksiya</span>
-            <span className="font-mono text-[#38BDF8]">f({xStr}) = {fxStr}</span>
+            <span className="font-mono text-[#1D4ED8] font-semibold">f({xStr}) = {fxStr}</span>
           </div>
           <div className="py-0.5">
             <Latex math={`f(x) = ${telemetry.fnLatex}`} tone="cyan" />
           </div>
         </div>
 
-        {/* 2. Symbolic Derivative f'(x) */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
             <span>Hosila formulasi</span>
-            <span className="font-mono text-[#C4B5FD]">
+            <span className="font-mono text-[#6D28D9]">
               {telemetry.isSymbolicDerivative ? 'mathjs.derivative' : 'sonli'}
             </span>
           </div>
@@ -53,12 +51,11 @@ export const FormulaPanel: React.FC<FormulaPanelProps> = ({ telemetry }) => {
           </div>
         </div>
 
-        {/* 3. Derivative at Current Point x0 */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
             <span>Joriy nuqtadagi hosila</span>
             {telemetry.isNearExtremum && (
-              <span className="px-1.5 py-0.5 rounded bg-[#22C55E]/20 border border-[#22C55E]/50 text-[#4ADE80] font-bold text-[10px]">
+              <span className="px-1.5 py-0.5 rounded bg-[#DCFCE7] border border-[#86EFAC] text-[#15803D] font-bold text-[10px]">
                 Ekstremum!
               </span>
             )}
@@ -68,11 +65,10 @@ export const FormulaPanel: React.FC<FormulaPanelProps> = ({ telemetry }) => {
           </div>
         </div>
 
-        {/* 4. Tangent Line Equation */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
-            <span>Urinma chiziq tenglamasi</span>
-            <span className="font-mono text-[#4ADE80]">
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
+            <span>Urinma tenglamasi</span>
+            <span className="font-mono text-[#047857]">
               Δx={telemetry.slopeStepDx}, Δy={telemetry.slopeStepDy.toFixed(2)}
             </span>
           </div>
@@ -81,11 +77,10 @@ export const FormulaPanel: React.FC<FormulaPanelProps> = ({ telemetry }) => {
           </div>
         </div>
 
-        {/* 5. Definite Integral (Trapezoidal Rule) */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
-            <span>Aniq integral (Trapetsiya)</span>
-            <span className="font-mono text-[#FBBF24]">
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
+            <span>Aniq integral</span>
+            <span className="font-mono text-[#B45309]">
               [{a.toFixed(2)}, {b.toFixed(2)}]
             </span>
           </div>
@@ -97,11 +92,10 @@ export const FormulaPanel: React.FC<FormulaPanelProps> = ({ telemetry }) => {
           </div>
         </div>
 
-        {/* 6. Midpoint Riemann Sum Comparison */}
-        <div className="rounded-xl bg-[#070B14] border border-slate-800/90 p-3 flex flex-col justify-between gap-1.5">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 font-medium">
-            <span>Riman yig‘indisi (N={telemetry.riemannN})</span>
-            <span className="font-mono text-slate-300">|Δ| = {errStr}</span>
+        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col justify-between gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#64748B] font-medium">
+            <span>Riman (N={telemetry.riemannN})</span>
+            <span className="font-mono text-[#475569]">|Δ| = {errStr}</span>
           </div>
           <div className="py-0.5">
             <Latex

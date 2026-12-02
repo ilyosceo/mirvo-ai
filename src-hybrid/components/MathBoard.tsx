@@ -74,7 +74,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
     return Number.isFinite(v) ? Math.max(-45, Math.min(45, v)) : 0;
   };
 
-  // Movable Pink Point P(x0, f(x0)) on curve (#F43F5E)
+  // Movable Coral-Pink Point P(x0, f(x0)) on curve (#F43F5E)
   const pMovable = useMovablePoint([config.x, safeCurveY(config.x)], {
     color: '#F43F5E',
     constrain: ([nx]) => {
@@ -89,7 +89,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
     },
   });
 
-  // Movable Yellow Bounds a and b on X-axis (#F59E0B)
+  // Movable Warm Amber Bounds a and b on X-axis (#F59E0B)
   const aMovable = useMovablePoint([config.bounds[0], 0], {
     color: '#F59E0B',
     constrain: ([nx]) => [clampX(nx), 0],
@@ -168,31 +168,31 @@ export const MathBoard: React.FC<MathBoardProps> = ({
     <div
       ref={stageRef}
       style={{ touchAction: 'none' }}
-      className="relative w-full h-full rounded-2xl overflow-hidden border border-slate-800/90 bg-[#0B1120] shadow-xl"
+      className="relative w-full h-full rounded-[24px] overflow-hidden border border-[#E2E8F0] bg-white shadow-[0_10px_32px_rgba(15,23,42,0.06)]"
     >
-      {/* Minimal Clean Student Top Overlay: Active Function + Current Readout Only */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 z-10 flex flex-wrap items-center justify-between gap-2">
-        <div className="px-3 py-1.5 rounded-xl bg-[#070B14]/90 border border-[#38BDF8]/35 backdrop-blur-md shadow-md overflow-visible">
-          <Latex math={`f(x) = ${telemetry.fnLatex}`} tone="cyan" className="text-xs sm:text-sm" />
+      {/* Crisp Daylight Floating Top Badges */}
+      <div className="pointer-events-none absolute top-3.5 inset-x-3.5 z-10 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-3.5 py-1.5 rounded-2xl bg-white/95 border border-[#DBEAFE] backdrop-blur-md shadow-[0_4px_14px_rgba(37,99,235,0.08)] overflow-visible">
+          <Latex math={`f(x) = ${telemetry.fnLatex}`} tone="cyan" className="text-xs sm:text-sm font-semibold" />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="px-2.5 py-1 rounded-lg bg-[#070B14]/90 border border-[#F43F5E]/45 font-mono text-[11px] text-[#FDA4AF]">
+          <span className="px-2.5 py-1 rounded-xl bg-[#FFF1F2]/95 border border-[#FECDD3] shadow-xs font-mono text-[11px] font-semibold text-[#BE123C]">
             P({px.toFixed(2)}, {hasValidPoint ? py.toFixed(2) : '—'})
           </span>
           {config.layers.tangent && (
             <span
-              className={`px-2.5 py-1 rounded-lg bg-[#070B14]/90 border font-mono text-[11px] ${
+              className={`px-2.5 py-1 rounded-xl border shadow-xs font-mono text-[11px] font-semibold ${
                 telemetry.isNearExtremum
-                  ? 'border-[#4ADE80] text-[#4ADE80] font-bold'
-                  : 'border-[#22C55E]/40 text-[#86EFAC]'
+                  ? 'bg-[#DCFCE7] border-[#22C55E] text-[#15803D]'
+                  : 'bg-[#ECFDF5]/95 border-[#A7F3D0] text-[#047857]'
               }`}
             >
               f&apos;({px.toFixed(2)}) = {Number.isFinite(slope) ? slope.toFixed(2) : '—'}
             </span>
           )}
           {(config.layers.integral || config.layers.riemann) && (
-            <span className="px-2.5 py-1 rounded-lg bg-[#070B14]/90 border border-[#F59E0B]/45 font-mono text-[11px] text-[#FBBF24]">
+            <span className="px-2.5 py-1 rounded-xl bg-[#FFFBEB]/95 border border-[#FDE68A] shadow-xs font-mono text-[11px] font-semibold text-[#B45309]">
               Yuza [{boundA.toFixed(2)}, {boundB.toFixed(2)}] = {telemetry.integral.toFixed(2)}
             </span>
           )}
@@ -202,22 +202,22 @@ export const MathBoard: React.FC<MathBoardProps> = ({
       <Mafs
         width={stageSize.w}
         height={stageSize.h}
-        viewBox={{ x: [X_MIN, X_MAX], y: [Y_MIN, Y_MAX], padding: 0.2 }}
+        viewBox={{ x: [X_MIN, X_MAX], y: [Y_MIN, Y_MAX], padding: 0.22 }}
         pan={false}
         zoom={false}
       >
         <Coordinates.Cartesian subdivisions={2} />
 
-        {/* 1. Integral Shaded Area Segments (#F59E0B) */}
+        {/* 1. Integral Shaded Area Segments (Warm Honey Amber #F59E0B) */}
         {config.layers.integral &&
           polygonSegments.map((pts, idx) => (
             <Polygon
               key={`int-seg-${idx}`}
               points={pts}
               color="#F59E0B"
-              fillOpacity={0.24}
-              strokeOpacity={0.6}
-              weight={1.5}
+              fillOpacity={0.22}
+              strokeOpacity={0.65}
+              weight={1.6}
             />
           ))}
 
@@ -228,16 +228,16 @@ export const MathBoard: React.FC<MathBoardProps> = ({
               <Polygon
                 points={rect.points}
                 color="#F59E0B"
-                fillOpacity={0.28}
+                fillOpacity={0.26}
                 strokeOpacity={0.85}
-                weight={1.2}
+                weight={1.3}
               />
               {riemannData.n <= 24 && (
                 <Point
                   x={rect.xm}
                   y={Math.max(-45, Math.min(45, rect.height))}
-                  color="#FBBF24"
-                  opacity={0.85}
+                  color="#D97706"
+                  opacity={0.9}
                 />
               )}
             </React.Fragment>
@@ -250,32 +250,32 @@ export const MathBoard: React.FC<MathBoardProps> = ({
               <Line.Segment
                 point1={[boundA, 0]}
                 point2={[boundA, safeCurveY(boundA)]}
-                color="#F59E0B"
+                color="#D97706"
                 style="dashed"
-                weight={1.8}
+                weight={1.9}
               />
             )}
             {Number.isFinite(model.evalAt(boundB)) && (
               <Line.Segment
                 point1={[boundB, 0]}
                 point2={[boundB, safeCurveY(boundB)]}
-                color="#F59E0B"
+                color="#D97706"
                 style="dashed"
-                weight={1.8}
+                weight={1.9}
               />
             )}
           </>
         )}
 
-        {/* 3. Derivative Curve f'(x) (Dashed Violet #A78BFA) */}
+        {/* 3. Derivative Curve f'(x) (Rich Violet #7C3AED) */}
         {config.layers.derivative && (
-          <Plot.OfX y={model.plotDerivAt} color="#A78BFA" style="dashed" weight={2.2} opacity={0.88} />
+          <Plot.OfX y={model.plotDerivAt} color="#7C3AED" style="dashed" weight={2.3} opacity={0.85} />
         )}
 
-        {/* 4. Primary Function Curve f(x) (Cyan #38BDF8, weight=3) */}
-        <Plot.OfX y={model.plotEvalAt} color="#38BDF8" weight={3} />
+        {/* 4. Primary Function Curve f(x) (Vibrant Brilliant Royal Blue #2563EB) */}
+        <Plot.OfX y={model.plotEvalAt} color="#2563EB" weight={3.5} />
 
-        {/* 5. Emerald Tangent Line + Δx Slope Triangle (#22C55E) */}
+        {/* 5. Fresh Emerald Tangent Line + Δx Slope Triangle (#10B981) */}
         {config.layers.tangent && hasValidTangent && (
           <>
             <Polygon
@@ -284,36 +284,36 @@ export const MathBoard: React.FC<MathBoardProps> = ({
                 [px + stepDx, py],
                 [px + stepDx, py + stepDy],
               ]}
-              color="#22C55E"
+              color="#10B981"
               fillOpacity={0.14}
-              strokeOpacity={0.35}
-              weight={1}
+              strokeOpacity={0.4}
+              weight={1.1}
             />
             <Line.Segment
               point1={[px, py]}
               point2={[px + stepDx, py]}
-              color="#22C55E"
+              color="#10B981"
               style="dashed"
-              weight={2}
+              weight={2.1}
             />
             <Line.Segment
               point1={[px + stepDx, py]}
               point2={[px + stepDx, py + stepDy]}
-              color="#22C55E"
-              weight={2.2}
+              color="#059669"
+              weight={2.3}
             />
             <Line.ThroughPoints
               point1={[px, py]}
               point2={[px + 1, py + slope]}
-              color="#22C55E"
-              weight={2.8}
+              color="#10B981"
+              weight={3.0}
             />
             <MafsText
               x={px + stepDx * 0.5}
               y={py}
               attach={stepDy >= 0 ? 's' : 'n'}
               attachDistance={14}
-              color="#4ADE80"
+              color="#047857"
               size={11}
             >
               {`Δx=${stepDx}`}
@@ -323,7 +323,7 @@ export const MathBoard: React.FC<MathBoardProps> = ({
               y={py + stepDy * 0.5}
               attach="e"
               attachDistance={10}
-              color="#4ADE80"
+              color="#047857"
               size={11}
             >
               {`Δy=${stepDy.toFixed(2)}`}
@@ -335,42 +335,44 @@ export const MathBoard: React.FC<MathBoardProps> = ({
         {(config.layers.integral || config.layers.riemann) && (
           <>
             {aMovable.element}
-            <MafsText x={boundA} y={0} attach="s" attachDistance={16} color="#FBBF24" size={13}>
+            <MafsText x={boundA} y={0} attach="s" attachDistance={16} color="#B45309" size={13}>
               {`a=${boundA.toFixed(2)}`}
             </MafsText>
             {bMovable.element}
-            <MafsText x={boundB} y={0} attach="n" attachDistance={16} color="#FBBF24" size={13}>
+            <MafsText x={boundB} y={0} attach="n" attachDistance={16} color="#B45309" size={13}>
               {`b=${boundB.toFixed(2)}`}
             </MafsText>
           </>
         )}
 
-        {/* 7. Movable Bright Pink Point P(x0, f(x0)) (#F43F5E) */}
+        {/* 7. Movable Coral-Rose Point P(x0, f(x0)) (#F43F5E) */}
         {pMovable.element}
-        <MafsText x={px} y={py} attach="nw" attachDistance={15} color="#FDA4AF" size={13}>
+        <MafsText x={px} y={py} attach="nw" attachDistance={15} color="#BE123C" size={13}>
           P
         </MafsText>
       </Mafs>
 
-      {/* Clean 1-Line Lesson Challenge Pill + "Tekshirish" Button (overflow: visible — zero KaTeX scrollbars!) */}
+      {/* Clean Daylight Challenge Bar + Duolingo 3D Green "Tekshirish" Button */}
       {challengeText && (
         <div
           style={{ overflow: 'visible' }}
-          className="pointer-events-none absolute bottom-3 inset-x-3 z-10 flex items-center justify-center overflow-visible"
+          className="pointer-events-none absolute bottom-3.5 inset-x-3.5 z-10 flex items-center justify-center overflow-visible"
         >
           <div
             style={{ overflow: 'visible' }}
-            className="pointer-events-auto max-w-full px-3.5 py-2 rounded-2xl bg-[#070B14]/95 border border-slate-700/85 backdrop-blur-md shadow-xl flex items-center justify-between gap-3 text-xs sm:text-[13px] text-[#F8FAFC] overflow-visible"
+            className="pointer-events-auto max-w-full px-3.5 py-2 rounded-2xl bg-white/95 border border-[#E2E8F0] backdrop-blur-md shadow-[0_8px_28px_rgba(15,23,42,0.10)] flex items-center justify-between gap-3 text-xs sm:text-[13px] text-[#0F172A] overflow-visible"
           >
             <div
               style={{ overflow: 'visible' }}
-              className="flex items-center gap-2 min-w-0 overflow-visible"
+              className="flex items-center gap-2.5 min-w-0 overflow-visible"
             >
-              <Target className="w-4 h-4 text-[#F43F5E] shrink-0" />
+              <span className="w-7 h-7 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] flex items-center justify-center shrink-0">
+                <Target className="w-4 h-4 text-[#F43F5E]" />
+              </span>
               <InlineMathText
                 text={challengeText}
                 mathTone="green"
-                className="leading-snug overflow-visible"
+                className="leading-snug font-medium text-[#1E293B] overflow-visible"
               />
             </div>
 
@@ -378,9 +380,9 @@ export const MathBoard: React.FC<MathBoardProps> = ({
               type="button"
               disabled={isChecking}
               onClick={onCheckChallenge}
-              className="h-8 sm:h-9 px-3.5 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] disabled:opacity-50 active:scale-[0.98] text-[#070B14] font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all shadow-[0_0_14px_rgba(34,197,94,0.28)]"
+              className="h-9 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] disabled:opacity-50 text-white font-extrabold text-xs tracking-wide inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all shadow-[0_4px_14px_rgba(34,197,94,0.32)]"
             >
-              <CheckCircle2 className="w-3.5 h-3.5" />
+              <CheckCircle2 className="w-4 h-4" />
               <span>Tekshirish</span>
             </button>
           </div>

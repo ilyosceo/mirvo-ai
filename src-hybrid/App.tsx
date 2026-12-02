@@ -9,6 +9,7 @@ import {
   Mic,
   MicOff,
   Send,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -92,7 +93,6 @@ export const App: React.FC = () => {
       setIsSpeaking(speaking);
       setMouthLevel(level);
     });
-    // Silently pre-warm Modal GPU container on page load so cold-start finishes in background
     modalTtsPlayer.warmupModalGpu();
     return () => {
       modalTtsPlayer.stop();
@@ -182,7 +182,7 @@ export const App: React.FC = () => {
       setMessages((prev) => [...prev, userMsg]);
       setIsLoadingLlm(true);
 
-      // 0.1s instant alive thinking reaction ("Hmm, qani ko‘raylik...") while LLM runs in parallel
+      // 0.1s instant alive thinking reaction ("Hmm, qani ko‘raylik...") while LLM runs
       modalTtsPlayer.playQuickThinkReaction(mutedRef.current);
 
       const snapshot: StudentBoardSnapshot = {
@@ -359,36 +359,43 @@ export const App: React.FC = () => {
   const showTechnicalErrors = isDevQueryEnabled || devOpen;
 
   return (
-    <div className="h-[100dvh] w-full bg-[#070B14] text-[#F8FAFC] flex flex-col overflow-hidden mirvo-hybrid-root">
-      {/* Top Bar: Title + Mute/Unmute + (?dev=1 only) Dev Toggle */}
-      <header className="h-11 shrink-0 px-3 sm:px-4 border-b border-slate-800/80 bg-[#070B14] flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#38BDF8] shadow-[0_0_10px_#38BDF8]" />
-          <span className="text-sm font-extrabold tracking-tight text-white">
-            Mirvo — Mirvik AI Dars
+    <div className="h-[100dvh] w-full bg-[#F7F8FC] text-[#0F172A] flex flex-col overflow-hidden mirvo-hybrid-root">
+      {/* Crisp Apple / Brilliant Top Bar */}
+      <header className="h-14 shrink-0 px-3.5 sm:px-5 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md flex items-center justify-between gap-2 z-20">
+        <div className="flex items-center gap-2.5">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#38BDF8] shadow-[0_4px_12px_rgba(37,99,235,0.28)] flex items-center justify-center text-white">
+            <Sparkles className="w-4 h-4" />
           </span>
+          <div className="flex items-center gap-2">
+            <span className="font-display text-base font-extrabold tracking-tight text-[#0F172A]">
+              Mirvo
+            </span>
+            <span className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#DBEAFE] text-[#1D4ED8] text-[11px] font-bold">
+              Mirvik AI Dars
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleToggleMute}
-            className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+            className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
               isMuted
-                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300 hover:bg-rose-500/25'
-                : 'bg-slate-900/80 border-slate-800 text-slate-200 hover:border-slate-600'
+                ? 'bg-[#FFF1F2] border-[#FECDD3] text-[#BE123C] hover:bg-[#FFE4E6]'
+                : 'bg-[#F1F5F9] border-[#E2E8F0] text-[#334155] hover:bg-[#E2E8F0]'
             }`}
             title={isMuted ? 'Ovozni yoqish' : 'Ovozni o‘chirish'}
             aria-label={isMuted ? 'Ovozni yoqish' : 'Ovozni o‘chirish'}
           >
             {isMuted ? (
               <>
-                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                <VolumeX className="w-4 h-4 text-[#E11D48]" />
                 <span className="hidden sm:inline">Ovoz o‘chiq</span>
               </>
             ) : (
               <>
-                <Volume2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <Volume2 className="w-4 h-4 text-[#2563EB]" />
                 <span className="hidden sm:inline">Ovoz</span>
               </>
             )}
@@ -398,24 +405,24 @@ export const App: React.FC = () => {
             <button
               type="button"
               onClick={() => setDevOpen((v) => !v)}
-              className={`h-7 px-2.5 rounded-lg text-[11px] font-mono inline-flex items-center gap-1 border transition-colors cursor-pointer ${
+              className={`h-9 px-3 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
                 devOpen
-                  ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#38BDF8]'
-                  : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]'
+                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B] hover:text-[#0F172A]'
               }`}
               title="Dasturchi paneli"
             >
-              <Wrench className="w-3 h-3" />
+              <Wrench className="w-3.5 h-3.5" />
               <span>Dev</span>
             </button>
           )}
         </div>
       </header>
 
-      {/* MAIN STUDENT WORKSPACE (3 Clean Blocks, 100dvh Responsive) */}
-      <main className="flex-1 min-h-0 p-2.5 sm:p-3.5 flex flex-col lg:flex-row gap-2.5 sm:gap-3.5 overflow-hidden">
-        {/* BLOCK 1: Large Clean Interactive Mafs Board + Challenge & "Tekshirish" */}
-        <section className="flex-[54] lg:flex-[64] min-h-0 min-w-0">
+      {/* MAIN BRIGHT STUDIO WORKSPACE (3 Clean Blocks, 100dvh Responsive) */}
+      <main className="flex-1 min-h-0 p-3 sm:p-4 flex flex-col lg:flex-row gap-3 sm:gap-4 overflow-hidden">
+        {/* BLOCK 1: Brilliant.org Crisp White Interactive Mafs Board + Challenge & "Tekshirish" */}
+        <section className="flex-[54] lg:flex-[62] min-h-0 min-w-0">
           <MathBoard
             config={config}
             model={model}
@@ -428,138 +435,146 @@ export const App: React.FC = () => {
           />
         </section>
 
-        {/* RIGHT / BOTTOM COLUMN: BLOCK 2 (Mirvik + Patience + Live Chat) & BLOCK 3 (Wide Chat Bar) */}
-        <section className="flex-[46] lg:flex-[36] min-h-0 min-w-0 flex flex-col gap-2.5 overflow-hidden">
-          {/* BLOCK 2: Mirvik GSAP Mascot + Small Patience Meter + Live Chat Feed */}
-          <div className="flex-1 min-h-0 bg-[#0F172A] border border-slate-800/90 rounded-2xl p-3 flex flex-col gap-2.5 overflow-hidden shadow-xl">
-            <div className="shrink-0 flex items-center justify-between gap-3 pb-2 border-b border-slate-800/80">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <MirvikMascot
-                  mood={mood}
-                  reactionNonce={reactionNonce}
-                  isSpeaking={isSpeaking}
-                  mouthLevel={mouthLevel}
-                  telemetry={telemetry}
-                  size={64}
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-sm font-extrabold text-white">Mirvik</span>
-                    {isSpeaking && (
-                      <button
-                        type="button"
-                        onClick={handleStopAudio}
-                        className="h-6 px-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/70 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                        title="Ovozni darhol to‘xtatish"
-                      >
-                        <Square className="w-2.5 h-2.5 fill-current" />
-                        <span>To‘xta</span>
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    Savol bering yoki nuqtani surib tekshiring
-                  </p>
+        {/* RIGHT / BOTTOM COLUMN: BLOCK 2 (Hero Mirvik + Patience + Live Chat) & BLOCK 3 (Chat Input) */}
+        <section className="flex-[46] lg:flex-[38] min-h-0 min-w-0 bg-white border border-[#E2E8F0] rounded-[24px] shadow-[0_10px_32px_rgba(15,23,42,0.06)] flex flex-col overflow-hidden">
+          {/* Warm Daylight Companion Header: Glossy Mirvik + Sabr Shkalasi */}
+          <div className="shrink-0 px-4 py-3.5 bg-gradient-to-r from-[#F0F9FF] via-[#FFFFFF] to-[#FFFBEB] border-b border-[#F1F5F9] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <MirvikMascot
+                mood={mood}
+                reactionNonce={reactionNonce}
+                isSpeaking={isSpeaking}
+                mouthLevel={mouthLevel}
+                telemetry={telemetry}
+                size={76}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="font-display text-base font-extrabold text-[#0F172A]">
+                    Mirvik
+                  </span>
+                  {isSpeaking ? (
+                    <button
+                      type="button"
+                      onClick={handleStopAudio}
+                      className="h-6 px-2.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      title="Ovozni darhol to‘xtatish"
+                    >
+                      <Square className="w-2.5 h-2.5 fill-current" />
+                      <span>To‘xta</span>
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[10.5px] font-bold">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                      Jonli ustoz
+                    </span>
+                  )}
                 </div>
-              </div>
-
-              {/* Compact "Sabr shkalasi" Indicator */}
-              <div
-                title={`Sabr shkalasi: ${patience}%`}
-                className="shrink-0 flex flex-col items-end gap-1 bg-[#070B14] border border-slate-800 rounded-xl px-2.5 py-1.5"
-              >
-                <div className="flex items-center gap-1 text-[10.5px] font-semibold text-slate-300">
-                  <Flame
-                    className={`w-3 h-3 ${
-                      patience < 40 ? 'text-[#F43F5E] animate-pulse' : 'text-[#F59E0B]'
-                    }`}
-                  />
-                  <span>Sabr: {patience}%</span>
-                </div>
-                <div className="w-20 h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-300 ${patienceBarColor}`}
-                    style={{ width: `${patience}%` }}
-                  />
-                </div>
+                <p className="text-xs text-[#64748B] truncate mt-0.5">
+                  Savol bering yoki nuqtani surib sinab ko‘ring
+                </p>
               </div>
             </div>
 
-            {/* Live Conversation Feed */}
+            {/* Warm Duolingo-Style Sabr Shkalasi Meter */}
             <div
-              ref={chatScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-2"
+              title={`Sabr shkalasi: ${patience}%`}
+              className="shrink-0 flex flex-col items-end gap-1.5 bg-white border border-[#E2E8F0] shadow-xs rounded-2xl px-3 py-2"
             >
-              {messages.map((msg) => (
-                <React.Fragment key={msg.id}>
-                  <div
-                    className={`max-w-[92%] rounded-2xl px-3 py-2 text-xs sm:text-[13px] leading-relaxed overflow-visible ${
-                      msg.role === 'user'
-                        ? 'self-end bg-[#38BDF8]/20 border border-[#38BDF8]/40 text-[#E0F2FE] rounded-br-sm'
-                        : 'self-start bg-[#070B14] border border-slate-800 text-[#F8FAFC] rounded-tl-sm'
-                    }`}
-                  >
-                    <InlineMathText text={msg.content} mathTone="cyan" />
-                  </div>
-
-                  {/* 3 Quick Starter Question Chips right below the first greeting */}
-                  {msg.id === 'welcome-0' && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {STARTER_QUESTION_CHIPS.map((chip) => (
-                        <button
-                          key={chip}
-                          type="button"
-                          disabled={isLoadingLlm}
-                          onClick={() => void executeStudentTurn({ text: chip })}
-                          className="px-2.5 py-1 rounded-full bg-[#070B14] hover:bg-[#38BDF8]/15 border border-[#38BDF8]/35 hover:border-[#38BDF8] text-[#BAE6FD] hover:text-white text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {chip}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </React.Fragment>
-              ))}
-
-              {isLoadingLlm && (
-                <div className="self-start bg-[#070B14] border border-slate-800 rounded-2xl rounded-tl-sm px-3 py-2 text-xs text-[#38BDF8] inline-flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Mirvik o‘ylayapti...</span>
-                </div>
-              )}
-
-              {/* Clean Error Box (Friendly for students, technical details ONLY in ?dev=1) */}
-              {errorState && (
+              <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#334155]">
+                <Flame
+                  className={`w-3.5 h-3.5 ${
+                    patience < 40 ? 'text-[#F43F5E] animate-pulse' : 'text-[#F59E0B]'
+                  }`}
+                />
+                <span>Sabr {patience}%</span>
+              </div>
+              <div className="w-20 h-2 rounded-full bg-[#E2E8F0] overflow-hidden">
                 <div
-                  role="alert"
-                  className="rounded-xl bg-red-950/90 border border-red-500/80 p-3 text-xs text-red-100 flex items-start justify-between gap-2 shadow-lg"
-                >
-                  <div className="flex items-start gap-2 min-w-0">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                    <div className="leading-relaxed break-words">
-                      <div>{errorState.studentMessage}</div>
-                      {showTechnicalErrors &&
-                        errorState.devMessage !== errorState.studentMessage && (
-                          <div className="mt-1.5 pt-1.5 border-t border-red-500/40 font-mono text-[11px] text-red-300">
-                            [Dev]: {errorState.devMessage}
-                          </div>
-                        )}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setErrorState(null)}
-                    className="shrink-0 w-5 h-5 rounded bg-red-900/60 hover:bg-red-800 flex items-center justify-center text-red-200 cursor-pointer"
-                    aria-label="Yopish"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              )}
+                  className={`h-full rounded-full transition-all duration-300 ${patienceBarColor}`}
+                  style={{ width: `${patience}%` }}
+                />
+              </div>
             </div>
           </div>
 
-          {/* BLOCK 3: Expanded Bottom Chat Bar (Strictly Wide Input + Mic + Send) */}
+          {/* Airy Light Conversation Feed */}
+          <div
+            ref={chatScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto px-4 py-3.5 bg-[#F8FAFC]/75 flex flex-col gap-2.5"
+          >
+            {messages.map((msg) => (
+              <React.Fragment key={msg.id}>
+                <div
+                  className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-[13px] sm:text-[13.5px] leading-relaxed overflow-visible ${
+                    msg.role === 'user'
+                      ? 'self-end bg-[#2563EB] text-white shadow-[0_4px_14px_rgba(37,99,235,0.22)] rounded-br-sm font-medium'
+                      : 'self-start bg-white border border-[#E2E8F0] text-[#1E293B] shadow-[0_2px_10px_rgba(15,23,42,0.04)] rounded-tl-sm'
+                  }`}
+                >
+                  <InlineMathText
+                    text={msg.content}
+                    mathTone={msg.role === 'user' ? 'white' : 'cyan'}
+                  />
+                </div>
+
+                {/* 3 Tactile Starter Question Chips below the welcome message */}
+                {msg.id === 'welcome-0' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    {STARTER_QUESTION_CHIPS.map((chip) => (
+                      <button
+                        key={chip}
+                        type="button"
+                        disabled={isLoadingLlm}
+                        onClick={() => void executeStudentTurn({ text: chip })}
+                        className="px-3 py-1.5 rounded-full bg-white hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#3B82F6] text-[#1D4ED8] text-xs font-semibold shadow-xs transition-all hover:-translate-y-[1px] active:translate-y-0 cursor-pointer disabled:opacity-50"
+                      >
+                        {chip}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </React.Fragment>
+            ))}
+
+            {isLoadingLlm && (
+              <div className="self-start bg-white border border-[#DBEAFE] shadow-xs rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-xs font-semibold text-[#2563EB] inline-flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Mirvik javob tayyorlayapti...</span>
+              </div>
+            )}
+
+            {/* Clean Soft-Rose Error Box (Friendly for students, technical details ONLY in ?dev=1) */}
+            {errorState && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3 text-xs text-[#991B1B] flex items-start justify-between gap-2 shadow-xs"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                  <div className="leading-relaxed break-words">
+                    <div className="font-medium">{errorState.studentMessage}</div>
+                    {showTechnicalErrors &&
+                      errorState.devMessage !== errorState.studentMessage && (
+                        <div className="mt-1.5 pt-1.5 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
+                          [Dev]: {errorState.devMessage}
+                        </div>
+                      )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setErrorState(null)}
+                  className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] flex items-center justify-center text-[#991B1B] cursor-pointer"
+                  aria-label="Yopish"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* BLOCK 3: Expanded Daylight Chat Input Bar (Wide Input + Mic + Tactile Send) */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -568,7 +583,7 @@ export const App: React.FC = () => {
               setInputText('');
               void executeStudentTurn({ text: q });
             }}
-            className="shrink-0 bg-[#0F172A] border border-slate-800/90 rounded-2xl p-2 sm:p-2.5 flex items-center gap-2 shadow-xl"
+            className="shrink-0 bg-white border-t border-[#E5E7EB] p-3 flex items-center gap-2"
           >
             <input
               type="text"
@@ -580,17 +595,17 @@ export const App: React.FC = () => {
                   ? 'Tinglayapman (uz-UZ)...'
                   : 'Mirvikdan savol so‘rang...'
               }
-              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-[#070B14] border border-slate-800 focus:border-[#38BDF8] focus:outline-none text-xs sm:text-[13px] text-white placeholder:text-slate-400 disabled:opacity-50"
+              className="flex-1 min-w-0 h-11 px-4 rounded-2xl bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 focus:outline-none text-xs sm:text-[13.5px] text-[#0F172A] placeholder:text-[#64748B] transition-all disabled:opacity-50"
             />
 
             <button
               type="button"
               disabled={isLoadingLlm}
               onClick={handleToggleSttMic}
-              className={`h-10 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
+              className={`h-11 px-3.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                 isListeningStt
-                  ? 'bg-[#F43F5E] border-[#F43F5E] text-white animate-pulse'
-                  : 'bg-[#070B14] border-slate-700 text-slate-200 hover:border-[#38BDF8]'
+                  ? 'bg-[#F43F5E] border-[#E11D48] text-white shadow-[0_4px_14px_rgba(244,63,94,0.3)] animate-pulse'
+                  : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#334155] hover:bg-[#EFF6FF] hover:border-[#3B82F6] hover:text-[#1D4ED8]'
               }`}
               title="Ovozli savol berish (uz-UZ)"
               aria-label="Mikrofon"
@@ -602,7 +617,7 @@ export const App: React.FC = () => {
             <button
               type="submit"
               disabled={!inputText.trim() || isLoadingLlm}
-              className="w-10 h-10 rounded-xl bg-[#38BDF8] hover:bg-[#0EA5E9] disabled:opacity-35 text-[#070B14] flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95"
+              className="w-11 h-11 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[3px] border-[#1E40AF] active:border-b-0 active:translate-y-[2px] disabled:opacity-40 disabled:border-b-0 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all shadow-[0_4px_14px_rgba(37,99,235,0.28)]"
               title="Savolni yuborish"
               aria-label="Yuborish"
             >

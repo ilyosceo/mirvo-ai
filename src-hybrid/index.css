@@ -1,55 +1,73 @@
-/* Scoped 3Blue1Brown Dark-Mode Mafs Stage + Mobile Touch-Action Shield */
+/* Brilliant.org + Apple Light Studio Mafs Graph Paper + Mobile Touch-Action Shield */
+.mirvo-hybrid-root {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: #F7F8FC;
+  color: #0F172A;
+}
+
+.mirvo-hybrid-root h1,
+.mirvo-hybrid-root h2,
+.mirvo-hybrid-root .font-display {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
+}
+
 .mirvo-hybrid-root .MafsView {
-  --mafs-bg: #0B1120 !important;
-  --mafs-fg: #E2E8F0 !important;
-  --mafs-origin-color: rgba(148, 163, 184, 0.55) !important;
-  --mafs-line-color: rgba(148, 163, 184, 0.14) !important;
+  --mafs-bg: #FFFFFF !important;
+  --mafs-fg: #334155 !important;
+  --mafs-origin-color: rgba(51, 65, 85, 0.55) !important;
+  --mafs-line-color: rgba(148, 163, 184, 0.28) !important;
   --mafs-line-stroke-dash-style: 3, 3;
-  --grid-line-subdivision-color: rgba(148, 163, 184, 0.07) !important;
+  --grid-line-subdivision-color: rgba(148, 163, 184, 0.14) !important;
   touch-action: none !important;
   user-select: none;
   -webkit-user-select: none;
 }
 
 .mirvo-hybrid-root .MafsView svg text {
-  fill: #CBD5E1 !important;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  fill: #475569 !important;
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
   font-size: 12px !important;
+  font-weight: 500 !important;
 }
 
-/* Strict Dark-Mode KaTeX High-Contrast + Overflow Visible Shield (ZERO scrollbars!) */
+/* Crisp Daylight KaTeX Colors + Strict Overflow Visible Shield (ZERO scrollbars!) */
 .mirvo-hybrid-root .katex,
 .mirvo-hybrid-root .katex-display,
 .mirvo-hybrid-root .katex-html {
-  color: #F8FAFC !important;
+  color: #0F172A !important;
   overflow: visible !important;
 }
 
 .mirvo-hybrid-root .katex {
-  font-size: 1.02em;
+  font-size: 1.03em;
 }
 
 .mirvo-hybrid-root .mirvo-katex-cyan .katex,
 .mirvo-hybrid-root .mirvo-katex-cyan .katex * {
-  color: #38BDF8 !important;
+  color: #1D4ED8 !important;
 }
 
 .mirvo-hybrid-root .mirvo-katex-violet .katex,
 .mirvo-hybrid-root .mirvo-katex-violet .katex * {
-  color: #C4B5FD !important;
+  color: #6D28D9 !important;
 }
 
 .mirvo-hybrid-root .mirvo-katex-green .katex,
 .mirvo-hybrid-root .mirvo-katex-green .katex * {
-  color: #4ADE80 !important;
+  color: #047857 !important;
 }
 
 .mirvo-hybrid-root .mirvo-katex-amber .katex,
 .mirvo-hybrid-root .mirvo-katex-amber .katex * {
-  color: #FBBF24 !important;
+  color: #B45309 !important;
 }
 
 .mirvo-hybrid-root .mirvo-katex-bright .katex,
 .mirvo-hybrid-root .mirvo-katex-bright .katex * {
-  color: #F8FAFC !important;
+  color: #0F172A !important;
+}
+
+.mirvo-hybrid-root .mirvo-katex-white .katex,
+.mirvo-hybrid-root .mirvo-katex-white .katex * {
+  color: #FFFFFF !important;
 }

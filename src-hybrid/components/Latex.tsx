@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import katex from 'katex';
 
-export type LatexTone = 'bright' | 'cyan' | 'violet' | 'green' | 'amber';
+export type LatexTone = 'bright' | 'cyan' | 'violet' | 'green' | 'amber' | 'white';
 
 export interface LatexProps {
   math: string;
@@ -11,15 +11,16 @@ export interface LatexProps {
 }
 
 const TONE_CLASS: Record<LatexTone, string> = {
-  bright: 'mirvo-katex-bright text-[#F8FAFC]',
-  cyan: 'mirvo-katex-cyan text-[#38BDF8]',
-  violet: 'mirvo-katex-violet text-[#C4B5FD]',
-  green: 'mirvo-katex-green text-[#4ADE80]',
-  amber: 'mirvo-katex-amber text-[#FBBF24]',
+  bright: 'mirvo-katex-bright text-[#0F172A]',
+  cyan: 'mirvo-katex-cyan text-[#1D4ED8]',
+  violet: 'mirvo-katex-violet text-[#6D28D9]',
+  green: 'mirvo-katex-green text-[#047857]',
+  amber: 'mirvo-katex-amber text-[#B45309]',
+  white: 'mirvo-katex-white text-white',
 };
 
 /**
- * High-contrast dark-mode KaTeX renderer with strict overflow: visible (zero ugly scrollbars).
+ * Crisp daylight KaTeX renderer with strict overflow: visible (zero scrollbars).
  */
 export const Latex: React.FC<LatexProps> = ({
   math,
@@ -52,9 +53,6 @@ export const Latex: React.FC<LatexProps> = ({
   );
 };
 
-/**
- * Renders text containing inline $...$ LaTeX segments cleanly with overflow: visible.
- */
 export const InlineMathText: React.FC<{
   text: string;
   mathTone?: LatexTone;
