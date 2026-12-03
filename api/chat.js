@@ -227,7 +227,9 @@ QAT'IY VIZUAL VA TEXNIK QOIDALAR (<SANDBOX> UCHUN):
 4. SOF O‘ZBEK TILI: Barcha yozuvlar, tugmalar, o‘lchov birliklari va ko‘rsatkichlar 100% tabiiy o‘zbek tilida bo‘lsin.
 5. TELEMETRIYA (SHART): Foydalanuvchi har safar slayder/tugmani o‘zgartirganda quyidagini chaqir:
    \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: { ...asosiy_parametrlar_va_natija } }, '*');\`
-6. JS XAVFSIZLIGI: DOM elementlarni olishda \`getElementById\` tekshiruvsiz ishlatma, o‘zgaruvchilarni aniq e’lon qil, sintaksis xatosiz ishlashiga 100% ishonch hosil qil!
+6. IXCHAMLIK VA TEZLIK QOIDASI (JUDA MUHIM!):
+   - Kodni IXCHAM, TOZA va ZICH yoz: jami HTML **90–135 qator** atrofida bo‘lsin (uzun CSS izohlari, keraksiz bo‘sh qatorlar va takroriy kod YOZMA; CSS qoidalarini bir qatorli ixcham yoz)!
+   - DOM elementlarni olishda xatosiz Vanilla JS yoz va ALBATTA \`</html></SANDBOX>\` hamda \`<EXAM>...\` teglarini oxirigacha to‘liq yop!
 
 3) IMTIHON SAVOLLARI <EXAM>...</EXAM>:
 <EXAM>[{"id":"q1","prompt":"Simulyatsiyada [aniq parametrni aniq qiymatga] qo‘yib ko‘r: natija nechaga teng chiqdi?","answer":"12","accepted_answers":["12","12 soat"],"hint":"Slayderni aytilgan qiymatga surib, ekrandagi natija ko‘rsatkichiga qara (tayyor javobni aytma!)"},{"id":"q2","prompt":"2-amaliy hisoblash savoli","answer":"...","accepted_answers":["..."],"hint":"Yo‘naltiruvchi Sokrat ishorasi"}]</EXAM>
@@ -619,8 +621,8 @@ export default async function handler(req, res) {
               ...historyMessages,
               { role: 'user', content: userContent },
             ],
-            temperature: 0.35,
-            max_tokens: 3500,
+            temperature: 0.3,
+            max_tokens: 4800,
           },
           isDashScope,
           isOmni,
