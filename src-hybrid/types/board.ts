@@ -7,31 +7,6 @@ export type SceneType =
   | 'integral'
   | 'chalkboard';
 
-export type SkillKind = 'graph' | 'number_line' | 'geometry' | 'motion' | 'algebra';
-
-export type DrawPrimitiveKind =
-  | 'curve'
-  | 'movable_point'
-  | 'tangent'
-  | 'area'
-  | 'number_line'
-  | 'vector'
-  | 'triangle'
-  | 'note_card';
-
-export type ExamMetricKind =
-  | 'x'
-  | 'y'
-  | 'slope'
-  | 'area'
-  | 'number'
-  | 'hypotenuse'
-  | 'leg_a'
-  | 'leg_b'
-  | 'vec_sum_x'
-  | 'vec_sum_y'
-  | 'angle_deg';
-
 export type BoardMode = 'hybrid' | 'derivative' | 'integral' | 'json';
 
 export type MirvikMood =
@@ -61,17 +36,87 @@ export const MIRVIK_TEN_MOODS: ReadonlyArray<Exclude<MirvikMood, 'calm'>> = [
 ];
 
 /* ============================================================================
-   NDJSON STREAMING GENERATIVE BOARD + APPEND-ONLY EXAM TIMELINE TYPES
+   INFINITE LIVE SANDBOX + APPEND-ONLY EXAM TIMELINE TYPES
    ============================================================================ */
 
 export interface StreamHookEvent {
   type: 'hook';
-  skill: SkillKind;
   mood: MirvikMood;
   text: string;
   speech: string;
   transcript?: string;
 }
+
+export interface StreamSandboxEvent {
+  type: 'sandbox';
+  title: string;
+  html: string;
+}
+
+export interface ExamQuestion {
+  id: string;
+  prompt: string;
+  answer: string;
+  accepted_answers: string[];
+  hint: string;
+}
+
+export interface StreamExamEvent {
+  type: 'exam';
+  questions: ExamQuestion[];
+}
+
+export type MirvikStreamEvent = StreamHookEvent | StreamSandboxEvent | StreamExamEvent;
+
+export interface ExamProgressState {
+  currentIndex: number;
+  solvedIds: string[];
+  attemptsByQuestion: Record<string, number>;
+  wrongAttempts: number;
+  completed: boolean;
+  score: number;
+  summaryUz: string;
+}
+
+export interface LessonSession {
+  id: string;
+  createdAt: number;
+  topicPrompt: string;
+  hook: {
+    mood: MirvikMood;
+    text: string;
+    speech: string;
+  } | null;
+  sandbox: {
+    title: string;
+    html: string;
+  } | null;
+  exam: ExamQuestion[];
+  examProgress: ExamProgressState;
+  lastTelemetry?: Record<string, unknown>;
+  status: 'streaming' | 'ready' | 'error';
+  errorMessage?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/* ============================================================================
+   PRESERVED LEGACY TYPES (Untouched compatibility for archived panels)
+   ============================================================================ */
+
+export type DrawPrimitiveKind =
+  | 'curve'
+  | 'movable_point'
+  | 'tangent'
+  | 'area'
+  | 'number_line'
+  | 'vector'
+  | 'triangle'
+  | 'note_card';
 
 export interface StreamDrawEvent {
   type: 'draw';
@@ -82,36 +127,6 @@ export interface StreamDrawEvent {
   narration: string;
   speech: string;
 }
-
-export interface ExamBoardTaskQuestion {
-  id: string;
-  kind: 'board_task';
-  prompt: string;
-  target: {
-    metric: ExamMetricKind;
-    expected: number;
-    tolerance: number;
-  };
-  hint: string;
-}
-
-export interface ExamShortAnswerQuestion {
-  id: string;
-  kind: 'short_answer';
-  prompt: string;
-  expected_answer: string;
-  accepted_answers: string[];
-  hint: string;
-}
-
-export type ExamQuestion = ExamBoardTaskQuestion | ExamShortAnswerQuestion;
-
-export interface StreamExamEvent {
-  type: 'exam';
-  questions: ExamQuestion[];
-}
-
-export type MirvikStreamEvent = StreamHookEvent | StreamDrawEvent | StreamExamEvent;
 
 export interface SessionBoardMetrics {
   x: number;
@@ -140,44 +155,6 @@ export const DEFAULT_SESSION_METRICS: SessionBoardMetrics = {
   vec_sum_y: 3,
   angle_deg: 45,
 };
-
-export interface ExamProgressState {
-  currentIndex: number;
-  solvedIds: string[];
-  attemptsByQuestion: Record<string, number>;
-  wrongAttempts: number;
-  completed: boolean;
-  score: number;
-  summaryUz: string;
-}
-
-export interface LessonSession {
-  id: string;
-  createdAt: number;
-  topicPrompt: string;
-  skill: SkillKind;
-  hook: {
-    mood: MirvikMood;
-    text: string;
-    speech: string;
-  } | null;
-  draws: StreamDrawEvent[];
-  exam: ExamQuestion[];
-  examProgress: ExamProgressState;
-  lastMetrics?: Partial<SessionBoardMetrics>;
-  status: 'streaming' | 'ready' | 'error';
-  errorMessage?: string;
-}
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-/* ============================================================================
-   LEGACY / DEV INSPECTOR TYPES (Preserved for 100% compatibility)
-   ============================================================================ */
 
 export interface FunctionPlotItem {
   fn: string;
@@ -262,19 +239,16 @@ export interface FormulaPresetItem {
 export const FORMULA_PRESETS: FormulaPresetItem[] = [
   { label: 'sin(x)', fn: 'sin(x)', x: 0.8, bounds: [0, 3.14] },
   { label: '0.25 * x^2', fn: '0.25 * x^2', x: 1.6, bounds: [0, 3] },
-  { label: 'x^3 - 3*x', fn: 'x^3 - 3*x', x: 0.6, bounds: [-2, 2] },
-  { label: 'exp(-0.3 * x^2)', fn: 'exp(-0.3 * x^2)', x: 0.8, bounds: [-2.5, 2.5] },
-  { label: 'log(abs(x) + 1)', fn: 'log(abs(x) + 1)', x: 1.2, bounds: [-2, 3] },
 ];
 
-export const INTRO_GREETING_TITLE = 'Bugun qaysi mavzuni yorib tashlaymiz?';
+export const INTRO_GREETING_TITLE = 'Bugun qaysi mavzuni jonlantiramiz?';
 
 export const INTRO_TOPIC_CHIPS = [
-  '5 + (-3) algebraik yig‘indi',
-  'Pifagor teoremasi',
+  'Qarama-qarshi kelayotgan 2 poyezd uchrashishi',
   '2 ta quvur hovuzni to‘ldirishi',
-  'Hosila va qiyalik nima?',
-  'Kvadrat tenglama va diskriminant',
+  'Elektr zanjiri va Om qonuni',
+  '5 + (-3) algebraik yig‘indi',
+  'Pifagor teoremasi isboti',
 ] as const;
 
 export const DEFAULT_BOARD_CONFIG: BoardConfig = {

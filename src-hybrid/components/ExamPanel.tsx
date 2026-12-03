@@ -4,59 +4,41 @@ import {
   CheckCircle2,
   HelpCircle,
   Send,
-  SlidersHorizontal,
   Sparkles,
   Target,
 } from 'lucide-react';
-import type {
-  ExamMetricKind,
-  ExamProgressState,
-  ExamQuestion,
-  MirvikMood,
-  SessionBoardMetrics,
-} from '../types/board';
+import type { ExamProgressState, ExamQuestion, MirvikMood } from '../types/board';
 import { InlineMathText } from './Latex';
 import { MirvikMascot } from './MirvikMascot';
 
 export interface ExamPanelProps {
   questions: ExamQuestion[];
   progress: ExamProgressState;
-  metricsRef: React.MutableRefObject<SessionBoardMetrics>;
   isSpeaking: boolean;
   mouthLevel: number;
   onProgressChange: (next: ExamProgressState) => void;
-  onMirvikFeedback: (mood: MirvikMood, hintOrPraiseUz: string, isCorrect: boolean, isExamDone?: boolean) => void;
+  onMirvikFeedback: (
+    mood: MirvikMood,
+    hintOrPraiseUz: string,
+    isCorrect: boolean,
+    isExamDone?: boolean
+  ) => void;
 }
 
-const METRIC_LABELS_UZ: Record<ExamMetricKind, string> = {
-  x: 'x koordinatasi',
-  y: 'y qiymati',
-  slope: 'qiyalik',
-  area: 'bo‘yalgan yuza',
-  number: 'son o‘qidagi M nuqta',
-  hypotenuse: 'gipotenuza c',
-  leg_a: 'a katet',
-  leg_b: 'b katet',
-  vec_sum_x: 'yig‘indi vektor x',
-  vec_sum_y: 'yig‘indi vektor y',
-  angle_deg: 'burchak θ (°)',
-};
-
-function parseFlexibleNumber(raw: string): number | null {
+function parseLeadingNumber(raw: string): number | null {
   const cleaned = raw
     .trim()
     .toLowerCase()
-    .replace(/^(?:[a-z]\s*=\s*)/i, '')
+    .replace(/^(?:[a-z_]+\s*=\s*)/i, '')
     .replace(/^minus\s+/, '-')
     .replace(/^plyus\s+/, '+')
     .replace(/,/g, '.')
-    .replace(/°|%|ta\b|soat\b|sm\b|m\b/gi, '')
     .trim();
 
   if (!cleaned) return null;
 
-  // Support fractions like `-3/4` or `1/2`
-  const fracMatch = cleaned.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/);
+  // Fraction e.g. `3/4` or `-1/2`
+  const fracMatch = cleaned.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)/);
   if (fracMatch) {
     const num = Number(fracMatch[1]);
     const den = Number(fracMatch[2]);
@@ -65,71 +47,51 @@ function parseFlexibleNumber(raw: string): number | null {
     }
   }
 
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  // Number optionally followed by Uzbek units (`12 soat`, `3.5 km`, `60 %`, `45°`)
+  const numMatch = cleaned.match(/^([+-]?\d+(?:\.\d+)?)(?:\s*(?:°|%|ta|soat|sek|s|min|daqiqa|km|m|sm|l|litr|amper|a|volt|v|vt|w|kg|n))?$/i);
+  if (numMatch) {
+    const n = Number(numMatch[1]);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  return null;
 }
 
 function normalizeAnswerText(raw: string): string {
   return raw
     .trim()
     .toLowerCase()
-    .replace(/^(?:[a-z]\s*=\s*)/i, '')
+    .replace(/^(?:[a-z_]+\s*=\s*)/i, '')
     .replace(/[‘’ʻ`]/g, "'")
     .replace(/\s+/g, ' ');
 }
 
-function isShortAnswerCorrect(
-  studentInput: string,
-  expected: string,
-  acceptedList: string[]
-): boolean {
+function isAnswerMatch(studentInput: string, expected: string, acceptedList: string[]): boolean {
   const normUser = normalizeAnswerText(studentInput);
   if (!normUser) return false;
 
   const candidates = [expected, ...acceptedList].filter(Boolean);
   for (const cand of candidates) {
-    if (normalizeAnswerText(cand) === normUser) {
+    const normCand = normalizeAnswerText(cand);
+    if (normCand === normUser) {
       return true;
     }
   }
 
-  const userNum = parseFlexibleNumber(studentInput);
+  const userNum = parseLeadingNumber(studentInput);
   if (userNum !== null) {
     for (const cand of candidates) {
-      const candNum = parseFlexibleNumber(cand);
-      if (candNum !== null && Math.abs(userNum - candNum) <= 0.03) {
-        return true;
+      const candNum = parseLeadingNumber(cand);
+      if (candNum !== null) {
+        const tol = Math.max(0.05, Math.abs(candNum) * 0.02);
+        if (Math.abs(userNum - candNum) <= tol) {
+          return true;
+        }
       }
     }
   }
 
   return false;
-}
-
-function isBoardMetricMatch(
-  metric: ExamMetricKind,
-  actual: number,
-  expected: number,
-  tolerance: number
-): { ok: boolean; directionUz: string } {
-  if (metric === 'angle_deg') {
-    const normA = ((actual % 360) + 360) % 360;
-    const normE = ((expected % 360) + 360) % 360;
-    const diff = Math.min(Math.abs(normA - normE), 360 - Math.abs(normA - normE));
-    return {
-      ok: diff <= tolerance,
-      directionUz: normA < normE ? 'burchakni kattaroq qilib ko‘r' : 'burchakni kichikroq qilib ko‘r',
-    };
-  }
-
-  const diff = Math.abs(actual - expected);
-  return {
-    ok: diff <= tolerance,
-    directionUz:
-      actual < expected
-        ? 'qiymatni sal kattalashtirib (o‘ngga/tepaga) ko‘r'
-        : 'qiymatni sal kichraytirib (chapga/pastga) ko‘r',
-  };
 }
 
 function computeFinalExamScore(
@@ -152,10 +114,10 @@ function computeFinalExamScore(
   const score = Math.max(45, Math.min(100, Math.round(total)));
   const summaryUz =
     score >= 90
-      ? 'Qoyilmaqom! Doskadagi amaliy topshiriqni ham, hisoblash savollarini ham bir zarbada yorib tashlading!'
+      ? 'Qoyilmaqom! Simulyatsiyani mustaqil sinab ko‘rib, barcha imtihon savollarini a’lo darajada yechding!'
       : score >= 72
-        ? 'Juda yaxshi natija! Kichik ikkilanishlardan so‘ng qonuniyatni o‘z kuching bilan topding!'
-        : 'Oxirigacha taslim bo‘lmasdan barcha topshiriqlarni yechding — endi bu mavzu esingdan chiqmaydi!';
+        ? 'Juda yaxshi natija! Kichik ikkilanishlardan so‘ng jarayon mantiqini o‘z qo‘ling bilan topding!'
+        : 'Oxirigacha taslim bo‘lmasdan barcha savollarni yechding — amalda sinalgan bilim hech qachon unutilmaydi!';
 
   return { score, summaryUz };
 }
@@ -163,7 +125,6 @@ function computeFinalExamScore(
 export const ExamPanel: React.FC<ExamPanelProps> = ({
   questions,
   progress,
-  metricsRef,
   isSpeaking,
   mouthLevel,
   onProgressChange,
@@ -181,81 +142,9 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
   const activeIdx = Math.min(progress.currentIndex, questions.length - 1);
   const activeQuestion = progress.completed ? null : questions[activeIdx];
 
-  const advanceOrFinish = (
-    questionId: string,
-    nextAttemptsMap: Record<string, number>,
-    nextWrongs: number
-  ) => {
-    const nextSolved = progress.solvedIds.includes(questionId)
-      ? progress.solvedIds
-      : [...progress.solvedIds, questionId];
-
-    const nextIdx = progress.currentIndex + 1;
-    const isAllDone = nextIdx >= questions.length;
-
-    if (isAllDone) {
-      const { score, summaryUz } = computeFinalExamScore(questions, nextAttemptsMap);
-      setFeedbackBanner(null);
-      setCelebrateNonce((n) => n + 1);
-      onProgressChange({
-        currentIndex: questions.length,
-        solvedIds: nextSolved,
-        attemptsByQuestion: nextAttemptsMap,
-        wrongAttempts: nextWrongs,
-        completed: true,
-        score,
-        summaryUz,
-      });
-      onMirvikFeedback('celebrate', summaryUz, true, true);
-    } else {
-      setFeedbackBanner({
-        mood: 'celebrate',
-        text: 'To‘ppa-to‘g‘ri! Endi keyingi topshiriqqa o‘tamiz!',
-      });
-      onProgressChange({
-        ...progress,
-        currentIndex: nextIdx,
-        solvedIds: nextSolved,
-        attemptsByQuestion: nextAttemptsMap,
-        wrongAttempts: nextWrongs,
-      });
-      onMirvikFeedback('eureka', 'Barakalla, topding! Endi keyingi savolga qara!', true, false);
-    }
-  };
-
-  const handleCheckBoardTask = () => {
-    if (!activeQuestion || activeQuestion.kind !== 'board_task') return;
-    const { metric, expected, tolerance } = activeQuestion.target;
-    const actual = Number(metricsRef.current[metric] ?? 0);
-
-    const prevTries = progress.attemptsByQuestion[activeQuestion.id] || 0;
-    const nextAttemptsMap = {
-      ...progress.attemptsByQuestion,
-      [activeQuestion.id]: prevTries + 1,
-    };
-
-    const check = isBoardMetricMatch(metric, actual, expected, tolerance);
-    if (check.ok) {
-      advanceOrFinish(activeQuestion.id, nextAttemptsMap, progress.wrongAttempts);
-      return;
-    }
-
-    const nextWrongs = progress.wrongAttempts + 1;
-    const failMood: 'teasing' | 'angry' = prevTries >= 1 ? 'angry' : 'teasing';
-    const hintMsg = `Hozir ${METRIC_LABELS_UZ[metric]} = ${actual.toFixed(2)} — ${check.directionUz}. Maslahat: ${activeQuestion.hint}`;
-
-    setFeedbackBanner({ mood: failMood, text: hintMsg });
-    onProgressChange({
-      ...progress,
-      attemptsByQuestion: nextAttemptsMap,
-      wrongAttempts: nextWrongs,
-    });
-    onMirvikFeedback(failMood, activeQuestion.hint, false, false);
-  };
-
-  const handleShortAnswerSubmit = (e: React.FormEvent) => {
+  const handleAnswerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeQuestion || activeQuestion.kind !== 'short_answer') return;
+    if (!activeQuestion) return;
     const trimmed = answerDraft.trim();
     if (!trimmed) return;
 
@@ -265,15 +154,41 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
       [activeQuestion.id]: prevTries + 1,
     };
 
-    if (
-      isShortAnswerCorrect(
-        trimmed,
-        activeQuestion.expected_answer,
-        activeQuestion.accepted_answers
-      )
-    ) {
+    if (isAnswerMatch(trimmed, activeQuestion.answer, activeQuestion.accepted_answers)) {
       setAnswerDraft('');
-      advanceOrFinish(activeQuestion.id, nextAttemptsMap, progress.wrongAttempts);
+      const nextSolved = progress.solvedIds.includes(activeQuestion.id)
+        ? progress.solvedIds
+        : [...progress.solvedIds, activeQuestion.id];
+      const nextIdx = progress.currentIndex + 1;
+      const isAllDone = nextIdx >= questions.length;
+
+      if (isAllDone) {
+        const { score, summaryUz } = computeFinalExamScore(questions, nextAttemptsMap);
+        setFeedbackBanner(null);
+        setCelebrateNonce((n) => n + 1);
+        onProgressChange({
+          currentIndex: questions.length,
+          solvedIds: nextSolved,
+          attemptsByQuestion: nextAttemptsMap,
+          wrongAttempts: progress.wrongAttempts,
+          completed: true,
+          score,
+          summaryUz,
+        });
+        onMirvikFeedback('celebrate', summaryUz, true, true);
+      } else {
+        setFeedbackBanner({
+          mood: 'celebrate',
+          text: 'To‘ppa-to‘g‘ri! Endi keyingi savolni simulyatsiyada sinab ko‘r!',
+        });
+        onProgressChange({
+          ...progress,
+          currentIndex: nextIdx,
+          solvedIds: nextSolved,
+          attemptsByQuestion: nextAttemptsMap,
+        });
+        onMirvikFeedback('eureka', 'Barakalla, topding! Keyingi savolga o‘tamiz!', true, false);
+      }
       return;
     }
 
@@ -281,8 +196,8 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
     const failMood: 'teasing' | 'angry' = prevTries >= 1 ? 'angry' : 'teasing';
     const socraticHint =
       prevTries === 0
-        ? `Yaxshi urinish, lekin «${trimmed}» emas! O‘ylab ko‘r: ${activeQuestion.hint}`
-        : `Shoshmasdan hisobla! Yo‘naltiruvchi ishora: ${activeQuestion.hint}`;
+        ? `«${trimmed}» emas! Yuqoridagi simulyatsiyada sinab ko‘r: ${activeQuestion.hint}`
+        : `Shoshmasdan tekshir! Ishora: ${activeQuestion.hint}`;
 
     setFeedbackBanner({ mood: failMood, text: socraticHint });
     onProgressChange({
@@ -295,7 +210,7 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
 
   return (
     <div className="rounded-[22px] bg-white border border-[#E2E8F0] shadow-[0_6px_24px_rgba(15,23,42,0.04)] p-4 sm:p-5 flex flex-col gap-3.5">
-      {/* Header + Sequential Step Pills */}
+      {/* Header + Question Progress Badges */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex items-center gap-2">
           <span className="w-7 h-7 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex items-center justify-center text-[#2563EB]">
@@ -328,7 +243,7 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
         </div>
       </div>
 
-      {/* Solved Questions History inside this Block */}
+      {/* Solved Questions Trail */}
       {progress.solvedIds.length > 0 && !progress.completed && (
         <div className="flex flex-col gap-1.5">
           {questions
@@ -347,55 +262,35 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
         </div>
       )}
 
-      {/* Active Question (`board_task` OR `short_answer`) */}
+      {/* Active Question */}
       {activeQuestion && (
         <div className="rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 sm:p-4 flex flex-col gap-3">
           <div className="flex items-start gap-2.5">
             <span className="mt-0.5 w-6 h-6 rounded-lg bg-white border border-[#CBD5E1] flex items-center justify-center shrink-0 text-[#2563EB]">
-              {activeQuestion.kind === 'board_task' ? (
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-              ) : (
-                <HelpCircle className="w-3.5 h-3.5" />
-              )}
+              <HelpCircle className="w-3.5 h-3.5" />
             </span>
             <div className="text-xs sm:text-[14px] font-bold text-[#0F172A] leading-relaxed">
               <InlineMathText text={activeQuestion.prompt} mathTone="cyan" />
             </div>
           </div>
 
-          {activeQuestion.kind === 'board_task' ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-[11.5px] font-semibold text-[#64748B]">
-                Yuqoridagi doskada nuqta/strelkani surib, tayyor bo‘lgach tekshiring (0 ms):
-              </span>
-              <button
-                type="button"
-                onClick={handleCheckBoardTask}
-                className="h-9 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] text-white font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-all"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Tekshirish</span>
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleShortAnswerSubmit} className="flex items-center gap-2">
-              <input
-                type="text"
-                value={answerDraft}
-                onChange={(e) => setAnswerDraft(e.target.value)}
-                placeholder="Qisqa javobingizni kiriting (masalan: 2 yoki -8)..."
-                className="flex-1 min-w-0 h-9 px-3.5 rounded-xl bg-white border border-[#CBD5E1] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13.5px] font-semibold text-[#0F172A] placeholder:text-[#94A3B8]"
-              />
-              <button
-                type="submit"
-                disabled={!answerDraft.trim()}
-                className="h-9 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[3px] border-[#1E40AF] active:border-b-0 active:translate-y-[2px] disabled:opacity-40 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Javob berish</span>
-              </button>
-            </form>
-          )}
+          <form onSubmit={handleAnswerSubmit} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={answerDraft}
+              onChange={(e) => setAnswerDraft(e.target.value)}
+              placeholder="Simulyatsiyada sinab topgan javobingizni kiriting..."
+              className="flex-1 min-w-0 h-10 px-3.5 rounded-xl bg-white border border-[#CBD5E1] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13.5px] font-semibold text-[#0F172A] placeholder:text-[#94A3B8]"
+            />
+            <button
+              type="submit"
+              disabled={!answerDraft.trim()}
+              className="h-10 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] disabled:opacity-40 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Tekshirish</span>
+            </button>
+          </form>
 
           {feedbackBanner && (
             <div
@@ -413,7 +308,7 @@ export const ExamPanel: React.FC<ExamPanelProps> = ({
         </div>
       )}
 
-      {/* FINAL GRADE CARD (`Yakuniy Baho` — 0..100 Score + Celebrate Mirvik!) */}
+      {/* FINAL GRADE CARD (`Yakuniy Baho` — 0..100 Score + Celebrate Mirvik) */}
       {progress.completed && (
         <div className="rounded-2xl bg-gradient-to-br from-[#F0FDF4] via-white to-[#EFF6FF] border-2 border-[#86EFAC] p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">

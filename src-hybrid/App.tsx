@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import 'mafs/core.css';
 import 'katex/dist/katex.min.css';
 import './index.css';
 import {
@@ -16,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_SESSION_METRICS,
   INTRO_GREETING_TITLE,
   INTRO_TOPIC_CHIPS,
   MIRVIK_TEN_MOODS,
@@ -25,8 +23,6 @@ import {
   type LessonSession,
   type MirvikMood,
   type MirvikStreamEvent,
-  type SessionBoardMetrics,
-  type SkillKind,
 } from './types/board';
 import { mirvikReflexEngine } from './utils/reflexEngine';
 import { MirvikApiError, streamMirvikLessonTurn } from './services/mirvikLlmService';
@@ -34,18 +30,10 @@ import { modalTtsPlayer } from './services/modalTtsService';
 import { startWavVoiceRecorder, type WavVoiceRecorderHandle } from './services/uzbekSttService';
 import { ExamPanel } from './components/ExamPanel';
 import { InlineMathText } from './components/Latex';
-import { MathBoard } from './components/MathBoard';
+import { LiveSandbox } from './components/LiveSandbox';
 import { MirvikMascot, type MirvikLookAt } from './components/MirvikMascot';
 
-const STORAGE_KEY = 'mirvo_timeline_sessions_v1';
-
-const SKILL_LABELS_UZ: Record<SkillKind, string> = {
-  graph: 'Grafik va Analiz',
-  number_line: 'Son o‘qi va Ishoralar',
-  geometry: 'Geometriya va Vektorlar',
-  motion: 'Harakat va Jarayon',
-  algebra: 'Algebra va Tenglamalar',
-};
+const STORAGE_KEY = 'mirvo_live_sandbox_sessions_v1';
 
 function createEmptyExamProgress(): ExamProgressState {
   return {
@@ -67,10 +55,13 @@ function loadPersistedSessions(): LessonSession[] {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((item): item is LessonSession => Boolean(item && typeof item === 'object' && 'id' in item))
+      .filter(
+        (item): item is LessonSession =>
+          Boolean(item && typeof item === 'object' && 'id' in item && 'topicPrompt' in item)
+      )
       .map((s) => ({
         ...s,
-        draws: Array.isArray(s.draws) ? s.draws : [],
+        sandbox: s.sandbox && typeof s.sandbox.html === 'string' ? s.sandbox : null,
         exam: Array.isArray(s.exam) ? s.exam : [],
         examProgress: s.examProgress || createEmptyExamProgress(),
         status: s.status === 'streaming' ? 'ready' : s.status,
@@ -85,11 +76,10 @@ function savePersistedSessions(sessions: LessonSession[]) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
   } catch {
-    // If localStorage hits browser quota after dozens of lessons, trim oldest serialized copy only in storage
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(-20)));
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(-15)));
     } catch {
-      // ignore storage restriction
+      // ignore storage quota errors
     }
   }
 }
@@ -105,9 +95,11 @@ interface LessonBlockProps {
 }
 
 /**
- * Isolated Append-Only Lesson Block:
- * - Owns its own 60 FPS `metricsRef`, `lookAtRef`, `MirvikMascot` mood, `MathBoard`, and `ExamPanel`!
- * - Never erased when new topics are added below!
+ * Self-Contained Append-Only `LiveSandbox` Lesson Block:
+ * - Renders Mirvik's hook speech + 10-pose mascot;
+ * - Shows `MirvikSketchingCanvas` while `sandbox.html` is streaming, then hot-mounts `<iframe sandbox="allow-scripts" srcDoc={...}>`;
+ * - Unlocks `ExamPanel` + permanent `0–100` Final Grade Card right underneath;
+ * - Strictly NEVER deleted when new topics are asked!
  */
 const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
   ({
@@ -119,21 +111,14 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
     isMuted,
     onUpdateSession,
   }) => {
-    const metricsRef = useRef<SessionBoardMetrics>({
-      ...DEFAULT_SESSION_METRICS,
-      ...session.lastMetrics,
-    });
     const lookAtRef = useRef<MirvikLookAt>({ x: 0, y: 0 });
-
     const [blockMood, setBlockMood] = useState<MirvikMood>(
       session.hook?.mood || (isActiveStreaming ? 'thinking' : 'friendly')
     );
     const [reactionNonce, setReactionNonce] = useState<number>(1);
     const [liveHintUz, setLiveHintUz] = useState<string | null>(null);
-    const [drawsFinished, setDrawsFinished] = useState<boolean>(!isActiveStreaming);
     const pokeIdxRef = useRef<number>(0);
 
-    // Update mascot immediately when `hook` arrives on stream!
     useEffect(() => {
       if (session.hook?.mood) {
         setBlockMood(session.hook.mood);
@@ -141,17 +126,24 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
       }
     }, [session.hook?.mood]);
 
-    useEffect(() => {
-      if (!isActiveStreaming) {
-        setDrawsFinished(true);
-      }
-    }, [isActiveStreaming]);
-
-    const handleMetricsCommit = useCallback(
-      (committed: SessionBoardMetrics) => {
+    const handleTelemetry = useCallback(
+      (payload: Record<string, unknown>) => {
         onUpdateSession(session.id, (prev) => ({
           ...prev,
-          lastMetrics: committed,
+          lastTelemetry: payload,
+        }));
+      },
+      [onUpdateSession, session.id]
+    );
+
+    const handleHtmlRepaired = useCallback(
+      (fixedHtml: string) => {
+        onUpdateSession(session.id, (prev) => ({
+          ...prev,
+          sandbox: {
+            title: prev.sandbox?.title || prev.topicPrompt,
+            html: fixedHtml,
+          },
         }));
       },
       [onUpdateSession, session.id]
@@ -204,15 +196,14 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
       setReactionNonce((n) => n + 1);
     };
 
-    const showExam =
-      session.exam.length > 0 && (drawsFinished || session.status === 'ready');
+    const showExam = Boolean(session.sandbox?.html) && session.exam.length > 0;
 
     return (
       <section
         id={`session-${session.id}`}
-        className="w-full rounded-[28px] bg-[#FDFEFE] border border-[#E2E8F0] shadow-[0_12px_36px_rgba(15,23,42,0.05)] p-3.5 sm:p-5 flex flex-col gap-3.5"
+        className="w-full rounded-[28px] bg-[#FDFEFE] border border-[#E2E8F0] shadow-[0_12px_36px_rgba(15,23,42,0.05)] p-3.5 sm:p-5 flex flex-col gap-4"
       >
-        {/* Top Row: Lesson Number + Topic + Hook Bubble + Live 10-Pose Mirvik */}
+        {/* Lesson Header + Hook Bubble + 10-Pose Mirvik */}
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="flex flex-col gap-2 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +211,7 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
                 {`${index + 1}-dars`}
               </span>
               <span className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-bold">
-                {SKILL_LABELS_UZ[session.skill] || 'Matematika'}
+                Jonli Simulyator
               </span>
               {session.examProgress.completed && (
                 <span className="px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#86EFAC] text-[#15803D] text-[11px] font-extrabold">
@@ -230,10 +221,9 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
             </div>
 
             <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0F172A] leading-snug">
-              {session.topicPrompt}
+              {session.sandbox?.title || session.topicPrompt}
             </h2>
 
-            {/* Hook / Live Mirvik Speech Bubble */}
             <div className="rounded-2xl bg-white border border-[#DBEAFE] px-3.5 py-2.5 text-xs sm:text-[13.5px] text-[#0F172A] leading-relaxed shadow-2xs">
               {session.hook ? (
                 <div className="flex flex-col gap-1">
@@ -247,13 +237,12 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
               ) : (
                 <div className="inline-flex items-center gap-2 font-bold text-[#2563EB]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>Mirvik hayotiy misol va chizmani tayyorlayapti...</span>
+                  <span>Mirvik savolni tahlil qilib kirish so‘zini boshlayapti...</span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Interactive 10-Pose Mirvik Companion for this Lesson */}
           <button
             type="button"
             onClick={handlePoke}
@@ -271,34 +260,23 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
           </button>
         </div>
 
-        {/* Progressive Generative Mafs Board */}
-        {session.draws.length > 0 ? (
-          <MathBoard
-            sessionId={session.id}
-            draws={session.draws}
-            animateNewDraws={isActiveStreaming}
-            artistMood={blockMood === 'angry' ? 'teacher' : blockMood}
-            initialMetrics={session.lastMetrics}
-            metricsRef={metricsRef}
-            lookAtRef={lookAtRef}
-            onMetricsCommit={handleMetricsCommit}
-            onAllDrawsRevealed={() => setDrawsFinished(true)}
-          />
-        ) : (
-          isActiveStreaming && (
-            <div className="h-[240px] rounded-[22px] border border-dashed border-[#CBD5E1] bg-white/70 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
-              <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
-              <span>Doska chizilmoqda...</span>
-            </div>
-          )
-        )}
+        {/* Infinite-Domain `<iframe sandbox="allow-scripts" srcDoc={...}>` Simulation + Sketch Progress */}
+        <LiveSandbox
+          sessionId={session.id}
+          topicPrompt={session.topicPrompt}
+          title={session.sandbox?.title}
+          html={session.sandbox?.html ?? null}
+          isStreaming={isActiveStreaming}
+          lookAtRef={lookAtRef}
+          onTelemetry={handleTelemetry}
+          onHtmlRepaired={handleHtmlRepaired}
+        />
 
-        {/* Sequential Exam Panel + 0-100 Final Grade Card */}
+        {/* Sequential Exam + 0-100 Final Grade Card */}
         {showExam && (
           <ExamPanel
             questions={session.exam}
             progress={session.examProgress}
-            metricsRef={metricsRef}
             isSpeaking={isSpeaking}
             mouthLevel={mouthLevel}
             onProgressChange={handleProgressChange}
@@ -338,7 +316,6 @@ export const App: React.FC = () => {
   const mutedRef = useRef<boolean>(isMuted);
   mutedRef.current = isMuted;
 
-  // Persist append-only `sessions[]` into `localStorage` on every change
   useEffect(() => {
     savePersistedSessions(sessions);
   }, [sessions]);
@@ -378,7 +355,8 @@ export const App: React.FC = () => {
   }, []);
 
   /**
-   * Starts a brand-new lesson block APPENDED below all previous lessons (NEVER deletes history!).
+   * Appends a new `LiveSandbox` lesson block below all previous lessons (`[...prev, freshSession]`).
+   * Never deletes or overwrites previous simulations, exams, or scores!
    */
   const startNewStreamingLesson = useCallback(
     async (opts: { text?: string; audioBase64?: string }) => {
@@ -395,11 +373,10 @@ export const App: React.FC = () => {
       modalTtsPlayer.triggerIntentPrewarm();
       modalTtsPlayer.startStreamQueue(mutedRef.current);
 
-      const newSessionId = `les-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newSessionId = `sbx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const initialTitle = cleanText || 'Ovozli savol...';
 
-      // Build compact prior context from previous sessions without mutating them
-      const priorHistory: ChatMessage[] = sessions.slice(-4).flatMap((s) => [
+      const priorHistory: ChatMessage[] = sessions.slice(-3).flatMap((s) => [
         { id: `u-${s.id}`, role: 'user' as const, content: s.topicPrompt },
         {
           id: `a-${s.id}`,
@@ -412,15 +389,13 @@ export const App: React.FC = () => {
         id: newSessionId,
         createdAt: Date.now(),
         topicPrompt: initialTitle,
-        skill: 'graph',
         hook: null,
-        draws: [],
+        sandbox: null,
         exam: [],
         examProgress: createEmptyExamProgress(),
         status: 'streaming',
       };
 
-      // STRICT APPEND-ONLY: `[...prev, freshSession]` — never clears previous lessons!
       setSessions((prev) => [...prev, freshSession]);
       setActiveStreamingId(newSessionId);
       scrollToSession(newSessionId);
@@ -432,7 +407,6 @@ export const App: React.FC = () => {
         if (ev.type === 'hook') {
           updateSessionById(newSessionId, (prev) => ({
             ...prev,
-            skill: ev.skill,
             topicPrompt: !cleanText && ev.transcript ? ev.transcript : prev.topicPrompt,
             hook: {
               mood: ev.mood,
@@ -446,17 +420,14 @@ export const App: React.FC = () => {
           return;
         }
 
-        if (ev.type === 'draw') {
-          updateSessionById(newSessionId, (prev) => {
-            if (prev.draws.some((d) => d.id === ev.id)) return prev;
-            return {
-              ...prev,
-              draws: [...prev.draws, ev],
-            };
-          });
-          if (!mutedRef.current && ev.speech) {
-            modalTtsPlayer.enqueueStreamSpeech(ev.speech, 'teacher');
-          }
+        if (ev.type === 'sandbox') {
+          updateSessionById(newSessionId, (prev) => ({
+            ...prev,
+            sandbox: {
+              title: ev.title,
+              html: ev.html,
+            },
+          }));
           return;
         }
 
@@ -483,13 +454,10 @@ export const App: React.FC = () => {
         }));
       } catch (err: unknown) {
         updateSessionById(newSessionId, (prev) =>
-          prev.draws.length > 0 || prev.hook
-            ? { ...prev, status: 'ready' }
-            : { ...prev, status: 'error' }
+          prev.sandbox || prev.hook ? { ...prev, status: 'ready' } : { ...prev, status: 'error' }
         );
-        // Remove empty errored stub only if zero content arrived
         setSessions((prev) =>
-          prev.filter((s) => !(s.id === newSessionId && !s.hook && s.draws.length === 0))
+          prev.filter((s) => !(s.id === newSessionId && !s.hook && !s.sandbox))
         );
 
         if (err instanceof MirvikApiError) {
@@ -672,7 +640,7 @@ export const App: React.FC = () => {
 
       {sessions.length === 0 ? (
         /* =====================================================================
-           INITIAL EMPTY NOTEBOOK WELCOME CARD
+           INITIAL WELCOME SCREEN (Infinite-Domain LiveSandbox Studio)
            ===================================================================== */
         <main className="flex-1 min-h-0 px-4 py-6 flex items-center justify-center overflow-y-auto">
           <div className="w-full max-w-2xl bg-white border border-[#E2E8F0] rounded-[32px] shadow-[0_18px_48px_rgba(15,23,42,0.06)] px-5 sm:px-9 py-8 sm:py-10 flex flex-col items-center text-center gap-6">
@@ -689,8 +657,8 @@ export const App: React.FC = () => {
                 {INTRO_GREETING_TITLE}
               </h1>
               <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-                Mavzu yoki misol yozing — Mirvik doskada o‘zi qadamma-qadam chizib tushuntiradi va
-                oxirida amaliy imtihon olib baholaydi.
+                Istalgan mavzu yoki masalani yozing (poyezdlar, suv idishi, elektr zanjiri,
+                geometriya, iqtisodiyot) — Mirvik noldan jonli simulyatsiya yasab tushuntiradi.
               </p>
             </div>
 
@@ -704,7 +672,7 @@ export const App: React.FC = () => {
                   placeholder={
                     isRecordingVoice
                       ? 'Ovoz yozilyapti... Yuborish uchun mikrofonni bosing'
-                      : 'Masalan: 5 + (-3) yig‘indisi, Pifagor, quvur hovuz masalasi yoki hosila...'
+                      : 'Masalan: Ikkita poyezd masalasi, suv idishi, Om qonuni, Pifagor...'
                   }
                   className="flex-1 min-w-0 h-11 px-3 bg-transparent text-sm sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                 />
@@ -792,7 +760,7 @@ export const App: React.FC = () => {
         </main>
       ) : (
         /* =====================================================================
-           APPEND-ONLY PERSISTENT LESSON TIMELINE (`sessions[]`) + BOTTOM DOCK
+           APPEND-ONLY PERSISTENT LESSON TIMELINE (`sessions[]`) + STICKY DOCK
            ===================================================================== */
         <>
           <main
@@ -841,7 +809,7 @@ export const App: React.FC = () => {
             </div>
           </main>
 
-          {/* Sticky Bottom Dock: Appends a New Interactive Lesson Block Below Without Deleting History */}
+          {/* Sticky Bottom Dock: Appends New `LiveSandbox` Block Without Deleting History */}
           <div className="shrink-0 border-t border-[#E2E8F0] bg-white/95 backdrop-blur-md px-3 sm:px-5 py-2.5 z-20">
             <form
               onSubmit={handleFormSubmit}
@@ -857,8 +825,8 @@ export const App: React.FC = () => {
                   isRecordingVoice
                     ? 'Ovoz yozilyapti... Yuborish uchun bosing'
                     : isBusy
-                      ? 'Mirvik hozirgi doskani chizyapti...'
-                      : 'Keyingi mavzu yoki yangi misolni yozing (oldingi darslar o‘chmaydi)...'
+                      ? 'Mirvik hozirgi simulyatsiyani chizyapti...'
+                      : 'Yangi mavzu yozing (oldingi darslar va baholar saqlanib qoladi)...'
                 }
                 className="flex-1 min-w-0 h-10 px-4 rounded-xl bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13.5px] text-[#0F172A] placeholder:text-[#64748B] disabled:opacity-60"
               />

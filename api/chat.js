@@ -48,37 +48,6 @@ const VALID_MOODS = [
   'calm',
 ];
 
-const VALID_PRIMITIVES = [
-  'curve',
-  'movable_point',
-  'tangent',
-  'area',
-  'number_line',
-  'vector',
-  'triangle',
-  'note_card',
-];
-
-const VALID_METRICS = [
-  'x',
-  'y',
-  'slope',
-  'area',
-  'number',
-  'hypotenuse',
-  'leg_a',
-  'leg_b',
-  'vec_sum_x',
-  'vec_sum_y',
-  'angle_deg',
-];
-
-function clampNum(v, min, max, fallback) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
-}
-
 function integerToUzbekWords(num) {
   const n = Math.abs(Math.trunc(num));
   if (n === 0) return 'nol';
@@ -103,18 +72,12 @@ function integerToUzbekWords(num) {
 function cleanSpeechForModalTts(rawSpeech) {
   return String(rawSpeech || '')
     .replace(/\$[^$]+\$/g, ' ')
-    .replace(/([abcxyt])\s*(?:²|\^2)/gi, '$1 kvadrat')
-    .replace(/([abcxyt])\s*(?:³|\^3)/gi, '$1 kub')
+    .replace(/([abcxytv])\s*(?:²|\^2)/gi, '$1 kvadrat')
+    .replace(/([abcxytv])\s*(?:³|\^3)/gi, '$1 kub')
     .replace(/°/g, ' gradus ')
     .replace(/%/g, ' foiz ')
     .replace(/√/g, ' ildiz ostida ')
     .replace(/θ/g, ' teta ')
-    .replace(/f'\(x\)/gi, 'ef shtrix iks')
-    .replace(/f\(x\)/gi, 'ef iks')
-    .replace(/\bsin\s*\(\s*x\s*\)/gi, 'sinus iks')
-    .replace(/\bcos\s*\(\s*x\s*\)/gi, 'kosinus iks')
-    .replace(/\bsin\s*\(\s*(?:θ|teta)\s*\)/gi, 'sinus teta')
-    .replace(/\bcos\s*\(\s*(?:θ|teta)\s*\)/gi, 'kosinus teta')
     .replace(/-?\d+(?:[.,]\d+)?/g, (match) => {
       const normalized = match.replace(',', '.');
       const isNeg = normalized.startsWith('-');
@@ -149,123 +112,7 @@ function stripRepetitiveOpeners(raw) {
   return out;
 }
 
-function sanitizeTextUz(text) {
-  return stripRepetitiveOpeners(
-    String(text || '')
-      .replace(/urinma\s+qiyalig([a-z‘'ʻ]*)/gi, 'o‘sish tezlig$1')
-      .replace(/oniy\s+tiklig([a-z‘'ʻ]*)/gi, 'shu lahzadagi tezlig$1')
-      .replace(/mazkur\s+funksiya/gi, 'bu grafik')
-  );
-}
-
-/**
- * 0 ms Local Skill-Router: classifies user topic without a second LLM call.
- * Returns `{ skill, skillBlock }` for: `graph` | `number_line` | `geometry` | `motion` | `algebra`
- */
-function selectLocalSkillBlock(userText) {
-  const q = String(userText || '').toLowerCase();
-
-  if (
-    /tezlik|vaqt|masofa|poyezd|mashina|avtobus|piyoda|quvur|hovuz|jo['‘ʻ]?mrak|ishchi|unum|uchrash|quvib|oqim|tezlanish|arximed|kuch\s*=/.test(
-      q
-    )
-  ) {
-    return {
-      skill: 'motion',
-      skillBlock: `TANLANGAN SKILL: "motion" (Harakat, tezlik-vaqt-masofa va quvur/ish masalalari).
-CHIZISH STRATEGIYASI:
-- Masalani x=vaqt (soat/sekund) va y=natija (masofa yoki to‘lgan hovuz ulushi) grafigi YOKI "number_line" + "vector" (tezlik strelkalari) orqali jonli ko‘rsat!
-- Masalan hovuz/harakat uchun: 1-draw "curve" (params:{"fn":"0.5*x","color":"#2563EB","label":"1-jarayon"}), 2-draw "movable_point" (params:{"x":1.0,"fn":"0.5*x","label":"t","constrain":"curve"}), 3-draw "note_card" (params:{"title":"Tezlik va unum qonuni","formula":"S = v \\\\cdot t","text":"Nuqtani surib vaqt o‘tishi bilan natija qanday o‘sishini ko‘r"}).
-- "exam" da 1-savol "board_task" bo‘lsin (masalan t nuqtani kerakli masofa/ulushga olib borish: target:{"metric":"x","expected":2,"tolerance":0.25}), 2 va 3-savollar "short_answer" bo‘lsin!`,
-    };
-  }
-
-  if (
-    /pifagor|uchburchak|katet|gipotenuza|perimetr|burchak|gradus|radian|trigonometr|birlik\s*aylana|\bsin\b|\bcos\b|\btg\b|\btan\b|vektor|skalyar|parallelogram/.test(
-      q
-    ) &&
-    !/hosila|integral/.test(q)
-  ) {
-    return {
-      skill: 'geometry',
-      skillBlock: `TANLANGAN SKILL: "geometry" (Geometriya, Pifagor, Birlik aylana sin/cos va Vektorlar).
-CHIZISH STRATEGIYASI:
-- Uchburchak / Pifagor bo‘lsa: 1-draw "triangle" (params:{"a":3,"b":4,"show_right_angle":true,"movable_legs":true}, focus:[1.5,2.0]), 2-draw "note_card" (params:{"title":"Pifagor qonuni","formula":"a^2 + b^2 = c^2","text":"Katetlarni surib gipotenuza o‘zgarishini sinab ko‘r"}). Exam board_task metric: "hypotenuse" yoki "leg_a" / "leg_b".
-- Trigonometriya / sin-cos bo‘lsa: 1-draw "movable_point" (params:{"constrain":"circle","deg":45,"label":"θ"}, focus:[1.0,1.0]), 2-draw "note_card" (params:{"title":"Sinus va Kosinus","formula":"\\\\cos^2\\\\theta + \\\\sin^2\\\\theta = 1","text":"Ko‘k kesma — cos(θ), qizil kesma — sin(θ)"}). Exam board_task metric: "angle_deg" (expected: 90 yoki 0 yoki 180, tolerance: 6).
-- Vektorlar bo‘lsa: 1-draw "vector" (params:{"tail":[0,0],"tip":[2,1],"color":"#2563EB","label":"v₁","movable":false}), 2-draw "vector" (params:{"tail":[0,0],"tip":[1,2],"color":"#EA580C","label":"v₂","movable":true}), 3-draw "note_card". Exam board_task metric: "vec_sum_x" yoki "vec_sum_y".`,
-    };
-  }
-
-  if (
-    /manfiy|musbat|algebraik\s+yig|son\s+o['‘ʻ]?qi|modul|tengsizlik|oraliq|kasr|maxraj|surat|foiz|ulush|taqqosla|[+-]\s*\(\s*-\d/.test(
-      q
-    )
-  ) {
-    return {
-      skill: 'number_line',
-      skillBlock: `TANLANGAN SKILL: "number_line" (Son o‘qi, ishorali sonlar, modul, tengsizlik, kasr/foiz).
-CHIZISH STRATEGIYASI:
-- HECH QACHON quruq matn bilan cheklanma! 1-draw ALBATTA "number_line" bo‘lsin: params:{"min":-7,"max":9,"start":0,"jumps":[5,-3],"handle_x":0}, focus:[2,0.8] (jumps massivida misoldagi o‘ngga (+) va chapga (-) qadamlar beriladi, o‘quvchi M nuqtani sura oladi!).
-- 2-draw "note_card": params:{"title":"Oltin qoida","formula":"5 + (-3) = 2","text":"Qisqa 1 gaplik izoh (KaTeX ichiga o‘zbekcha gap yozma!)"}, focus:[-2.5,2.0].
-- "exam" da 1-savol ALBATTA "board_task" bo‘lsin: target:{"metric":"number","expected":3,"tolerance":0.25} (o‘quvchi son o‘qidagi M nuqtani yangi misol javobiga suradi!), 2 va 3-savol "short_answer"!`,
-    };
-  }
-
-  if (
-    /tenglama|diskriminant|vieta|kvadrat\s+tenglama|ko['‘ʻ]?paytuvchi|qavs|qisqa\s+ko['‘ʻ]?paytir|logarifm\s+xossa|progressiya|kombinator|faktorial|ehtimol/.test(
-      q
-    ) &&
-    !/grafik|hosila|integral/.test(q)
-  ) {
-    return {
-      skill: 'algebra',
-      skillBlock: `TANLANGAN SKILL: "algebra" (Tenglamalar, diskriminant, progressiya, kombinatorika).
-CHIZISH STRATEGIYASI:
-- Algebrani vizual bog‘la! Agar tenglama / diskriminant / kvadrat uchhad bo‘lsa: 1-draw "curve" (masalan params:{"fn":"x^2 - 4*x + 3","color":"#2563EB","label":"y(x)"}, focus:[2,0]), 2-draw "movable_point" (params:{"x":0,"fn":"x^2 - 4*x + 3","constrain":"curve","label":"P"}, focus:[1,0] — OX o‘qini kesgan joylar tenglama ildizlari ekanini ko‘rsat!), 3-draw "note_card" (params:{"title":"Diskriminant formulasi","formula":"D = b^2 - 4ac","text":"D > 0 bo‘lsa grafik OX o‘qini 2 nuqtada kesadi!"}).
-- Agar diskret mavzu (kombinatorika/progressiya/ehtimollik) bo‘lsa: 1-draw "number_line" (params:{"min":0,"max":10,"start":1,"jumps":[2,2,2],"handle_x":1}) + 2 ta qisqa "note_card" (har birida Sof LaTeX formula va qisqa izoh).
-- "exam" da 1-savol "board_task" (masalan P nuqtani tenglama ildiziga yoki M nuqtani keyingi hadga olib borish: metric:"x" yoki "number"), 2 va 3-savol "short_answer"!`,
-    };
-  }
-
-  return {
-    skill: 'graph',
-    skillBlock: `TANLANGAN SKILL: "graph" (2D Funksiyalar, Hosila/Qiyalik, Integral/Yuza, Kesishish).
-CHIZISH STRATEGIYASI:
-- 1-draw: "curve" (params:{"fn":"0.25*x^2","color":"#2563EB","label":"f(x)"}, focus:[0,0.5]). Ikkinchi funksiya bo‘lsa yana bitta "curve" chiz.
-- 2-draw:
-  * Agar HOSILA / QIYALIK / CHO‘QQI mavzusi bo‘lsa -> avval "movable_point" (params:{"x":1.6,"fn":"0.25*x^2","constrain":"curve","label":"P"}), keyin "tangent" (params:{"fn":"0.25*x^2"}, focus:[1.6,0.6]). Exam board_task metric: "slope" (expected:0, tolerance:0.15) yoki "x".
-  * Agar INTEGRAL / YUZA mavzusi bo‘lsa -> "area" (params:{"fn":"sin(x)","a":0,"b":2.0,"riemann":true}, focus:[1.5,0.5]). Exam board_task metric: "area" yoki "x" (b chegara).
-  * Agar ODDIY FUNKSIYA / PARABOLA / KESISHISH bo‘lsa -> "movable_point" (params:{"x":1.0,"fn":"...","constrain":"curve","label":"P"}) — URINMA CHIZMA! Exam board_task metric: "x" yoki "y".
-- Oxirgi draw: 1 ta ixcham "note_card" (asosiy formula va xulosa).`,
-  };
-}
-
-function buildStreamingSystemPrompt(skillInfo, hasAudio) {
-  return `Sen MIRVIK — o‘zbek tilida darsni JONLI DOSKADA QADAMMA-QADAM CHIZIB tushuntiradigan va oxirida IMTIHON oladigan AI ustozsan.
-
-${skillInfo.skillBlock}
-
-QAT'IY FORMAT — FAQAT NDJSON (HAR BIR QATORDA BITTA YAXLIT JSON OBYEKT, MARKDOWN \`\`\` YOZMA!):
-Javobing aynan 4–6 qator NDJSON bo‘lsin:
-
-1-QATOR (1 soniyada chiqadigan qiziqarli hayotiy ilmoq — "Hoy/Hey/Shoshma" so‘zlarisiz!):
-{"type":"hook",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"mood":"eureka","text":"Zerikarsiz 1-2 gaplik hayotiy ilmoq!","speech":"Raqamlar so‘z bilan yozilgan og‘zaki talqin"}
-
-2..N-QATORLAR (2 tadan 4 tagacha "draw" qadami — Mirvik doskada [x,y] ga uchib borib chizadi!):
-{"type":"draw","id":"d1","primitive":"curve|movable_point|tangent|area|number_line|vector|triangle|note_card","params":{...},"focus":[1.0,1.0],"narration":"Doskada shu detalni chizayotganda aytiladigan 1 ta qisqa jonli gap"}
-
-OXIRGI QATOR ("exam" — 2 yoki 3 ta amaliy savol: 1-si doskada surib bajariladigan "board_task", qolganlari "short_answer"):
-{"type":"exam","questions":[{"id":"q1","kind":"board_task","prompt":"Aniq doska topshirig‘i","target":{"metric":"x|y|slope|area|number|hypotenuse|angle_deg|vec_sum_x","expected":0,"tolerance":0.25},"hint":"Javobni sotib qo‘ymaydigan Sokrat ishorasi"},{"id":"q2","kind":"short_answer","prompt":"Qisqa hisoblash savoli","expected_answer":"4","accepted_answers":["4","+4"],"hint":"Yo‘naltiruvchi ishora"}]}
-
-ENG MUHIM TAQIQLAR:
-1. Har bir JSON obyektni BITTA QATORDA yoz va yangi qatordan keyingisini boshla!
-2. Matn ichida qo‘shtirnoq uchun faqat «...» ishlat (ichki " JSON ni buzadi!).
-3. "note_card" ning "formula" maydoniga FAQAT sof matematik ifoda yoz (masalan "D = b^2 - 4ac" yoki "5 + (-3) = 2"); o‘zbekcha gaplarni "title" va "text" maydoniga yoz!
-4. "curve" va "movable_point" dagi "fn" faqat mathjs o‘qiy oladigan x ifodasi bo‘lsin (masalan "0.25*x^2", "sin(x)", "2*x - 3").
-5. "hint" ichida HECH QACHON tayyor javobni aytib qo‘yma — faqat o‘ylantiruvchi yo‘nalish ber!`;
-}
-
-function repairLooseLlmJson(str) {
+function repairLooseJson(str) {
   const out = String(str || '').replace(/,\s*([}\]])/g, '$1');
   let rebuilt = '';
   let inString = false;
@@ -273,26 +120,23 @@ function repairLooseLlmJson(str) {
 
   for (let i = 0; i < out.length; i++) {
     const ch = out[i];
-
     if (escaped) {
       rebuilt += ch;
       escaped = false;
       continue;
     }
-
     if (ch === '\\') {
       rebuilt += ch;
       if (inString) escaped = true;
       continue;
     }
-
     if (ch === '"') {
       if (!inString) {
         inString = true;
         rebuilt += ch;
       } else {
         const rest = out.slice(i + 1);
-        const isClosingQuote = /^\s*(?::|\}|\]|,\s*"[a-zA-Z0-9_]+"\s*:|$)/.test(rest);
+        const isClosingQuote = /^\s*(?::|\}|\]|,\s*"[a-zA-Z0-9_]+"\s*:|,\s*\{|$)/.test(rest);
         if (isClosingQuote) {
           inString = false;
           rebuilt += ch;
@@ -302,299 +146,219 @@ function repairLooseLlmJson(str) {
       }
       continue;
     }
-
     if (inString && (ch === '\n' || ch === '\r')) {
       rebuilt += ' ';
       continue;
     }
-
     rebuilt += ch;
   }
 
-  return rebuilt
-    .replace(
-      /(?<!\\)\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx|implies|Rightarrow|vec)/g,
-      '\\\\$1'
-    )
-    .replace(/(?<!\\)\\(?![\\"\/bfnrtu])/g, '\\\\');
+  return rebuilt.replace(/(?<!\\)\\(?![\\"\/bfnrtu])/g, '\\\\');
 }
 
-function tryParseJsonChunk(rawChunk) {
-  const trimmed = String(rawChunk || '')
-    .replace(/^```(?:ndjson|json)?/i, '')
+function parseJsonSafe(raw) {
+  const trimmed = String(raw || '')
+    .replace(/^```(?:json)?/i, '')
     .replace(/```$/i, '')
     .trim();
-  if (!trimmed || !trimmed.startsWith('{')) return null;
+  if (!trimmed) return null;
   try {
     return JSON.parse(trimmed);
   } catch {
     try {
-      return JSON.parse(repairLooseLlmJson(trimmed));
+      return JSON.parse(repairLooseJson(trimmed));
     } catch {
       return null;
     }
   }
 }
 
-/**
- * Extracts complete top-level `{ ... }` JSON objects from a streaming text buffer
- * as soon as brace depth returns to 0 — works for 1-line NDJSON, concatenated `}{`, AND multi-line JSON!
- */
-function drainCompleteJsonObjects(buffer) {
-  const extracted = [];
-  let inString = false;
-  let escaped = false;
-  let depth = 0;
-  let startIdx = -1;
-  let lastConsumedIdx = 0;
+function extractCleanHtml(rawHtml) {
+  let html = String(rawHtml || '')
+    .replace(/^```(?:html)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
 
-  for (let i = 0; i < buffer.length; i++) {
-    const ch = buffer[i];
+  const doctypeIdx = html.search(/<!doctype\s+html/i);
+  const htmlTagIdx = html.search(/<html[\s>]/i);
+  if (doctypeIdx >= 0) {
+    html = html.slice(doctypeIdx);
+  } else if (htmlTagIdx >= 0) {
+    html = `<!DOCTYPE html>\n${html.slice(htmlTagIdx)}`;
+  } else if (html && !html.toLowerCase().includes('<html')) {
+    html = `<!DOCTYPE html>\n<html lang="uz"><head><meta charset="UTF-8"><style>html,body{margin:0;padding:16px;width:100%;height:100%;overflow:hidden;background:#f8fafc;font-family:system-ui,sans-serif;box-sizing:border-box;}</style></head><body>${html}</body></html>`;
+  }
 
-    if (escaped) {
-      escaped = false;
-      continue;
-    }
-    if (ch === '\\' && inString) {
-      escaped = true;
-      continue;
-    }
-    if (ch === '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString) continue;
+  const endHtmlIdx = html.toLowerCase().lastIndexOf('</html>');
+  if (endHtmlIdx >= 0) {
+    html = html.slice(0, endHtmlIdx + 7);
+  }
+  return html;
+}
 
-    if (ch === '{') {
-      if (depth === 0) startIdx = i;
-      depth += 1;
-    } else if (ch === '}' && depth > 0) {
-      depth -= 1;
-      if (depth === 0 && startIdx >= 0) {
-        extracted.push(buffer.slice(startIdx, i + 1));
-        lastConsumedIdx = i + 1;
-        startIdx = -1;
+function buildInfiniteSandboxSystemPrompt(hasAudio) {
+  return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, ehtimollik, iqtisodiyot, kimyo va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan daho o‘zbek muhandis-ustozsan!
+
+JAVOBNI QAT'IY 3 TA TEG KETMA-KETLIGIDA QAYTAR (hech qanday qo‘shimcha izoh va markdown \`\`\` yozma!):
+
+1) DARHOL (~1s da) <HOOK>...</HOOK>:
+<HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Zerikarsiz, o‘quvchi ilgari eshitmagan 2 gaplik qiziqarli hayotiy ilmoq!","speech":"Barcha raqam va belgilar so‘z bilan yozilgan 2–3 gaplik jonli og‘zaki kirish"}</HOOK>
+- Gapni HECH QACHON "Hoy", "Hey", "Shoshma", "Polvon" bilan boshlama!
+- "mood" qiymati: "teasing" | "eureka" | "teacher" | "friendly" | "shocked".
+
+2) INTERAKTIV SIMULYATSIYA <SANDBOX title="Aniq o‘zbekcha sarlavha">...</SANDBOX>:
+<SANDBOX title="Mavzu sarlavhasi">
+<!DOCTYPE html>
+<html lang="uz">
+...to‘liq mustaqil HTML + CSS + inline SVG/Canvas + Vanilla JS...
+</html>
+</SANDBOX>
+
+QAT'IY VIZUAL VA TEXNIK QOIDALAR (<SANDBOX> UCHUN):
+1. TASHQI KUTUBXONA VA CDN TAQIQLANGAN! Faqat 100% mustaqil toza HTML5 + CSS + inline SVG yoki HTML5 Canvas + xatosiz Vanilla JS yoz.
+2. DIZAYN VA O‘LCHAM:
+   - Fon toza oq / och kulrang (#ffffff va #f8fafc), kartalar oq (#ffffff, border: 1px solid #e2e8f0, border-radius: 16px), matn to‘q ko‘mir (#0f172a), aksent ranglar (#2563eb ko‘k, #10b981 yashil, #f59e0b kahrabo, #ef4444 qizil).
+   - 100% responsive va scrollsiz sig‘sin: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; box-sizing: border-box; }\`
+   - 520px balandlikdagi oynaga ideal joylashsin (yuqorida/chapda jonli vizual SVG/Canvas sahna ~68% joy, pastda/o‘ngda ixcham boshqaruv slayderlari va jonli raqamli ko‘rsatkichlar ~32% joy).
+3. INTERAKTIVLIK (SHART):
+   - Kamida 2 ta qo‘l bilan boshqariladigan element bo‘lsin: masalan \`<input type="range">\` slayderlar, "Boshlash / To‘xtatish / Qayta" tugmalari yoki barmoq bilan suriladigan (pointerdown/pointermove) SVG/Canvas obyektlar!
+   - Har bir o‘zgarishda ekranda REAL VAQTDA o‘zgaradigan aniq sonli ko‘rsatkichlar (masalan: Masofa, Uchrashish vaqti, Suv sathi %, Tok kuchi, Natija) ko‘rinib tursin!
+   - Mavzuning O‘ZINI jonli chiz: poyezd so‘ralsa relsda harakatlanadigan 2 ta poyezd; quvur/hovuz so‘ralsa krani ochilib suvi ko‘tariladigan idish; elektr zanjiri so‘ralsa batareya, lampochka yorqinligi va oqayotgan elektronlar; manfiy sonlar so‘ralsa sakraydigan son o‘qi yoki +1/-1 sharlar; funksiya/geometriya so‘ralsa silliq interaktiv chizma!
+4. SOF O‘ZBEK TILI: Barcha yozuvlar, tugmalar, o‘lchov birliklari va ko‘rsatkichlar 100% tabiiy o‘zbek tilida bo‘lsin.
+5. TELEMETRIYA (SHART): Foydalanuvchi har safar slayder/tugmani o‘zgartirganda quyidagini chaqir:
+   \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: { ...asosiy_parametrlar_va_natija } }, '*');\`
+6. JS XAVFSIZLIGI: DOM elementlarni olishda \`getElementById\` tekshiruvsiz ishlatma, o‘zgaruvchilarni aniq e’lon qil, sintaksis xatosiz ishlashiga 100% ishonch hosil qil!
+
+3) IMTIHON SAVOLLARI <EXAM>...</EXAM>:
+<EXAM>[{"id":"q1","prompt":"Simulyatsiyada [aniq parametrni aniq qiymatga] qo‘yib ko‘r: natija nechaga teng chiqdi?","answer":"12","accepted_answers":["12","12 soat"],"hint":"Slayderni aytilgan qiymatga surib, ekrandagi natija ko‘rsatkichiga qara (tayyor javobni aytma!)"},{"id":"q2","prompt":"2-amaliy hisoblash savoli","answer":"...","accepted_answers":["..."],"hint":"Yo‘naltiruvchi Sokrat ishorasi"}]</EXAM>
+- 2 yoki 3 ta savol bo‘lsin va ular AYNAN SHU SIMULYATSIYADA o‘quvchi slayder/tugmalarni o‘ynab topa oladigan aniq sonlarga asoslansin!`;
+}
+
+function buildFixCodeSystemPrompt() {
+  return `Sen HTML5 + Vanilla JS simulyatsiya xatolarini tuzatuvchi muhandissan.
+Berilgan HTML kodda JavaScript xatosi yuz berdi. Dizaynni, o‘zbekcha yozuvlarni, slayderlarni va \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', ... }, '*')\` mantiqini saqlab qolgan holda xatoni to‘liq tuzat.
+FAQAT tuzatilgan to‘liq \`<!DOCTYPE html>...</html>\` kodni qaytar, hech qanday izoh yoki markdown \`\`\` yozma!`;
+}
+
+function normalizeHookPayload(rawStr) {
+  const obj = parseJsonSafe(rawStr);
+  if (!obj || typeof obj !== 'object') return null;
+  const text = stripRepetitiveOpeners(obj.text || obj.display_text || '');
+  if (!text) return null;
+  const moodRaw = String(obj.mood || 'eureka').toLowerCase();
+  const mood = VALID_MOODS.includes(moodRaw) ? moodRaw : 'eureka';
+  const speech = cleanSpeechForModalTts(obj.speech || text);
+  return {
+    type: 'hook',
+    mood,
+    text,
+    speech,
+    transcript:
+      typeof obj.transcript === 'string' && obj.transcript.trim()
+        ? obj.transcript.trim()
+        : undefined,
+  };
+}
+
+function normalizeExamPayload(rawStr) {
+  const parsed = parseJsonSafe(rawStr);
+  const rawArr = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray(parsed.questions)
+      ? parsed.questions
+      : [];
+
+  const questions = rawArr
+    .slice(0, 4)
+    .filter((q) => q && typeof q === 'object')
+    .map((q, idx) => {
+      const answer = String(q.answer ?? q.expected_answer ?? q.expected ?? '').trim();
+      const accepted = Array.isArray(q.accepted_answers)
+        ? q.accepted_answers.map((x) => String(x).trim()).filter(Boolean)
+        : [];
+      if (answer && !accepted.includes(answer)) {
+        accepted.unshift(answer);
       }
-    }
-  }
+      return {
+        id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `q-${idx + 1}`,
+        prompt: stripRepetitiveOpeners(q.prompt || q.question || `${idx + 1}-savolni yeching.`),
+        answer: answer || '0',
+        accepted_answers: accepted.length > 0 ? accepted : ['0'],
+        hint: stripRepetitiveOpeners(
+          q.hint || 'Yuqoridagi simulyatsiyada slayderlarni o‘zgartirib ko‘rsatkichni tekshir!'
+        ),
+      };
+    });
 
-  const remaining =
-    depth > 0 && startIdx >= 0 ? buffer.slice(startIdx) : buffer.slice(lastConsumedIdx);
-
-  return { extracted, remaining };
+  if (questions.length === 0) return null;
+  return { type: 'exam', questions };
 }
 
-function normalizeStreamEvent(rawObj, skill, drawSeqRef) {
-  if (!rawObj || typeof rawObj !== 'object') return [];
-  const events = [];
-  const rawType = String(rawObj.type || '').toLowerCase();
-
-  if (rawType === 'hook') {
-    const moodRaw = String(rawObj.mood || 'eureka').toLowerCase();
-    const mood = VALID_MOODS.includes(moodRaw) ? moodRaw : 'eureka';
-    const text = sanitizeTextUz(rawObj.text || rawObj.display_text || '');
-    if (!text) return [];
-    const speech = cleanSpeechForModalTts(rawObj.speech || text);
-    events.push({
-      type: 'hook',
-      skill,
-      mood,
-      text,
-      speech,
-      transcript:
-        typeof rawObj.transcript === 'string' && rawObj.transcript.trim()
-          ? rawObj.transcript.trim()
-          : undefined,
-    });
-    return events;
+function buildFallbackSandboxHtml(topicText) {
+  const safeTitle = String(topicText || 'Interaktiv tajriba')
+    .replace(/[<>&"]/g, '')
+    .slice(0, 70);
+  return `<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; color: #0f172a; }
+  .wrap { display: flex; flex-direction: column; height: 100%; padding: 16px; gap: 12px; }
+  .stage { flex: 1; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 18px; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+  .controls { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+  .ctrl { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; }
+  .badge { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 6px 12px; border-radius: 12px; font-weight: 800; font-size: 13px; }
+  input[type=range] { accent-color: #2563eb; width: 130px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="stage">
+    <svg id="svg" viewBox="0 0 600 260" width="100%" height="100%">
+      <line x1="40" y1="210" x2="560" y2="210" stroke="#cbd5e1" stroke-width="3" />
+      <rect id="barA" x="140" y="110" width="90" height="100" rx="12" fill="#2563eb" />
+      <rect id="barB" x="270" y="130" width="90" height="80" rx="12" fill="#10b981" />
+      <rect id="barSum" x="410" y="50" width="90" height="160" rx="12" fill="#f59e0b" />
+      <text x="185" y="235" text-anchor="middle" font-size="13" font-weight="700" fill="#334155">1-miqdor (A)</text>
+      <text x="315" y="235" text-anchor="middle" font-size="13" font-weight="700" fill="#334155">2-miqdor (B)</text>
+      <text x="455" y="235" text-anchor="middle" font-size="13" font-weight="700" fill="#334155">Jami (A + B)</text>
+      <text x="300" y="28" text-anchor="middle" font-size="15" font-weight="800" fill="#0f172a">${safeTitle}</text>
+    </svg>
+  </div>
+  <div class="controls">
+    <label class="ctrl">A = <span id="valA">5</span> <input id="slA" type="range" min="1" max="12" value="5" /></label>
+    <label class="ctrl">B = <span id="valB">4</span> <input id="slB" type="range" min="1" max="12" value="4" /></label>
+    <div class="badge" id="out">Natija: A + B = 9 · A × B = 20</div>
+  </div>
+</div>
+<script>
+  const slA = document.getElementById('slA');
+  const slB = document.getElementById('slB');
+  function sync() {
+    const a = Number(slA.value);
+    const b = Number(slB.value);
+    document.getElementById('valA').textContent = a;
+    document.getElementById('valB').textContent = b;
+    const hA = a * 7;
+    const hB = b * 7;
+    const hS = (a + b) * 7;
+    const barA = document.getElementById('barA');
+    const barB = document.getElementById('barB');
+    const barS = document.getElementById('barSum');
+    barA.setAttribute('y', 210 - hA); barA.setAttribute('height', hA);
+    barB.setAttribute('y', 210 - hB); barB.setAttribute('height', hB);
+    barS.setAttribute('y', 210 - hS); barS.setAttribute('height', hS);
+    document.getElementById('out').textContent = 'Natija: A + B = ' + (a + b) + ' · A × B = ' + (a * b);
+    window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: { a, b, sum: a + b, product: a * b } }, '*');
   }
-
-  if (rawType === 'draw') {
-    const primRaw = String(rawObj.primitive || '').toLowerCase();
-    const primitive = VALID_PRIMITIVES.includes(primRaw) ? primRaw : 'note_card';
-    drawSeqRef.count += 1;
-    const id =
-      typeof rawObj.id === 'string' && rawObj.id.trim()
-        ? rawObj.id.trim()
-        : `draw-${drawSeqRef.count}`;
-    const rawFocus = Array.isArray(rawObj.focus) ? rawObj.focus : [0, 0];
-    const focus = [clampNum(rawFocus[0], -6, 6, 0), clampNum(rawFocus[1], -4, 4, 0)];
-    const narration = sanitizeTextUz(rawObj.narration || rawObj.text || '');
-    const speech = narration ? cleanSpeechForModalTts(rawObj.speech || narration) : '';
-    const params =
-      rawObj.params && typeof rawObj.params === 'object' && !Array.isArray(rawObj.params)
-        ? rawObj.params
-        : {};
-
-    events.push({
-      type: 'draw',
-      id,
-      primitive,
-      params,
-      focus,
-      narration,
-      speech,
-    });
-    return events;
-  }
-
-  if (rawType === 'exam') {
-    const rawQs = Array.isArray(rawObj.questions) ? rawObj.questions : [];
-    const questions = rawQs
-      .slice(0, 4)
-      .filter((q) => q && typeof q === 'object')
-      .map((q, idx) => {
-        const kind =
-          String(q.kind || q.type || '').toLowerCase() === 'board_task'
-            ? 'board_task'
-            : 'short_answer';
-        const prompt = sanitizeTextUz(q.prompt || q.question || `${idx + 1}-savolni yeching.`);
-        const hint = sanitizeTextUz(
-          q.hint || 'Doskadagi chizma va ishoralarga diqqat bilan qarab yana bir urinib ko‘r!'
-        );
-
-        if (kind === 'board_task') {
-          const rawTarget = q.target && typeof q.target === 'object' ? q.target : {};
-          const metricRaw = String(rawTarget.metric || 'x').toLowerCase();
-          const metric = VALID_METRICS.includes(metricRaw) ? metricRaw : 'x';
-          const expected = clampNum(rawTarget.expected ?? q.expected, -500, 500, 0);
-          const defaultTol = metric === 'angle_deg' ? 6 : 0.28;
-          const tolerance = clampNum(rawTarget.tolerance, 0.05, 25, defaultTol);
-          return {
-            id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `q-${idx + 1}`,
-            kind: 'board_task',
-            prompt,
-            target: { metric, expected, tolerance },
-            hint,
-          };
-        }
-
-        const expectedStr = String(q.expected_answer ?? q.answer ?? q.expected ?? '').trim();
-        const acceptedRaw = Array.isArray(q.accepted_answers)
-          ? q.accepted_answers.map((a) => String(a).trim()).filter(Boolean)
-          : [];
-        if (expectedStr && !acceptedRaw.includes(expectedStr)) {
-          acceptedRaw.unshift(expectedStr);
-        }
-
-        return {
-          id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `q-${idx + 1}`,
-          kind: 'short_answer',
-          prompt,
-          expected_answer: expectedStr || '0',
-          accepted_answers: acceptedRaw.length > 0 ? acceptedRaw : ['0'],
-          hint,
-        };
-      });
-
-    if (questions.length > 0) {
-      events.push({ type: 'exam', questions });
-    }
-    return events;
-  }
-
-  return events;
-}
-
-function buildFallbackEventsIfIncomplete(skill, userText, emittedStats) {
-  const fallbacks = [];
-  if (!emittedStats.hasHook) {
-    const text = 'Keling, bu mavzuni quruq yodlamasdan jonli doskada birga kashf qilamiz!';
-    fallbacks.push({
-      type: 'hook',
-      skill,
-      mood: 'teacher',
-      text,
-      speech: cleanSpeechForModalTts(text),
-    });
-  }
-  if (emittedStats.drawCount === 0) {
-    if (skill === 'number_line') {
-      fallbacks.push({
-        type: 'draw',
-        id: 'fb-nl',
-        primitive: 'number_line',
-        params: { min: -6, max: 8, start: 0, jumps: [4, -2], handle_x: 0 },
-        focus: [2, 0.6],
-        narration: 'Son o‘qida musbat son o‘ngga, manfiy son esa chapga yurgizadi.',
-        speech: cleanSpeechForModalTts(
-          'Son o‘qida musbat son o‘ngga, manfiy son esa chapga yurgizadi.'
-        ),
-      });
-    } else if (skill === 'geometry') {
-      fallbacks.push({
-        type: 'draw',
-        id: 'fb-tri',
-        primitive: 'triangle',
-        params: { a: 3, b: 4, show_right_angle: true, movable_legs: true },
-        focus: [1.5, 2],
-        narration: 'To‘g‘ri burchakli uchburchakning katetlarini surib gipotenuzani kuzating.',
-        speech: cleanSpeechForModalTts(
-          'To‘g‘ri burchakli uchburchakning katetlarini surib gipotenuzani kuzating.'
-        ),
-      });
-    } else {
-      fallbacks.push({
-        type: 'draw',
-        id: 'fb-curve',
-        primitive: 'curve',
-        params: { fn: '0.25*x^2', color: '#2563EB', label: 'f(x)' },
-        focus: [0, 0.5],
-        narration: 'Grafikdagi bog‘liqlikka va nuqta harakatiga e’tibor bering.',
-        speech: cleanSpeechForModalTts(
-          'Grafikdagi bog‘liqlikka va nuqta harakatiga e’tibor bering.'
-        ),
-      });
-      fallbacks.push({
-        type: 'draw',
-        id: 'fb-pt',
-        primitive: 'movable_point',
-        params: { x: 2, fn: '0.25*x^2', constrain: 'curve', label: 'P' },
-        focus: [2, 1],
-        narration: '',
-        speech: '',
-      });
-    }
-  }
-  if (!emittedStats.hasExam) {
-    fallbacks.push({
-      type: 'exam',
-      questions: [
-        skill === 'number_line'
-          ? {
-              id: 'fb-q1',
-              kind: 'board_task',
-              prompt: 'Son o‘qidagi M nuqtani 2 ga olib borib «Tekshirish» ni bosing!',
-              target: { metric: 'number', expected: 2, tolerance: 0.25 },
-              hint: '0 dan 2 birlik o‘ng tomondagi nuqtani toping.',
-            }
-          : skill === 'geometry'
-            ? {
-                id: 'fb-q1',
-                kind: 'board_task',
-                prompt: 'Katetlarni surib gipotenuza c = 5 bo‘ladigan holatni toping!',
-                target: { metric: 'hypotenuse', expected: 5, tolerance: 0.25 },
-                hint: 'Katetlar 3 va 4 bo‘lganda kvadratlar yig‘indisi nechaga teng bo‘ladi?',
-              }
-            : {
-                id: 'fb-q1',
-                kind: 'board_task',
-                prompt: 'P nuqtani x = 0 nuqtaga surib «Tekshirish» ni bosing!',
-                target: { metric: 'x', expected: 0, tolerance: 0.28 },
-                hint: 'Koordinata boshiga (x = 0) yaqinlashtiring.',
-              },
-        {
-          id: 'fb-q2',
-          kind: 'short_answer',
-          prompt: `Savol bo‘yicha tekshiruv: 3² + 4² nechaga teng? (${String(userText || '').slice(0, 40)})`,
-          expected_answer: '25',
-          accepted_answers: ['25'],
-          hint: '9 va 16 sonlarini qo‘shib ko‘ring.',
-        },
-      ],
-    });
-  }
-  return fallbacks;
+  slA.addEventListener('input', sync);
+  slB.addEventListener('input', sync);
+  sync();
+</script>
+</body>
+</html>`;
 }
 
 function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
@@ -618,25 +382,23 @@ function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
   return list;
 }
 
-async function openUpstreamStreamWithRetry(endpoint, apiKey, basePayload, isDashScope, isOmni) {
+async function callUpstreamChat(endpoint, apiKey, basePayload, isDashScope, isOmni, streamMode) {
   const attempts = [];
 
-  const firstPayload = { ...basePayload, stream: true };
+  const first = { ...basePayload, stream: streamMode };
   if (isDashScope) {
-    firstPayload.enable_thinking = false;
-    if (isOmni) {
-      firstPayload.modalities = ['text'];
-    }
+    first.enable_thinking = false;
+    if (isOmni) first.modalities = ['text'];
   } else {
-    firstPayload.reasoning_effort = 'none';
+    first.reasoning_effort = 'none';
   }
-  attempts.push(firstPayload);
+  attempts.push(first);
 
-  const fallbackPayload = { ...basePayload, stream: true };
+  const second = { ...basePayload, stream: streamMode };
   if (isOmni && isDashScope) {
-    fallbackPayload.modalities = ['text'];
+    second.modalities = ['text'];
   }
-  attempts.push(fallbackPayload);
+  attempts.push(second);
 
   let lastResp = null;
   let lastErrText = '';
@@ -651,7 +413,7 @@ async function openUpstreamStreamWithRetry(endpoint, apiKey, basePayload, isDash
       body: JSON.stringify(payload),
     });
 
-    if (resp.ok && resp.body) {
+    if (resp.ok && (!streamMode || resp.body)) {
       return { ok: true, resp };
     }
 
@@ -714,29 +476,6 @@ export default async function handler(req, res) {
   }
   body = body || {};
 
-  const userText = String(body.userText || '').trim();
-  const rawAudioB64 = String(body.audioBase64 || '')
-    .trim()
-    .replace(/^data:[^,]+,/, '');
-  const hasAudio = rawAudioB64.length > 64;
-  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-
-  // 0 ms Local Skill Router (Zero extra LLM latency!)
-  const skillInfo = selectLocalSkillBlock(userText);
-  const systemPrompt = buildStreamingSystemPrompt(skillInfo, hasAudio);
-
-  const historyMessages = rawMessages
-    .slice(-6)
-    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content.slice(0, 500),
-    }));
-
-  const textInstruction = hasAudio
-    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib NDJSON oqimida avval 1-qator "hook" (ichida "transcript" bilan!), keyin 2-3 ta "draw" detali va oxirida 2-3 savollik "exam" qaytar!`
-    : `O‘quvchi mavzu/savol yozdi: «${userText}». Darhol NDJSON oqimida 1-qator "hook", keyin 2-4 ta bosqichli "draw" va oxirida 2-3 savollik "exam" qaytar!`;
-
   const candidateBaseUrls = explicitBaseUrl
     ? [explicitBaseUrl]
     : cachedWorkingEndpoint
@@ -745,6 +484,96 @@ export default async function handler(req, res) {
           ...DASHSCOPE_REGIONAL_URLS.filter((u) => u !== cachedWorkingEndpoint),
         ]
       : DASHSCOPE_REGIONAL_URLS;
+
+  /* ==========================================================================
+     MODE B: AUTO-FIX SANDBOX (`mode === "fix_code"`)
+     ========================================================================== */
+  if (body.mode === 'fix_code') {
+    const brokenHtml = String(body.html || '').slice(0, 18000);
+    const runtimeError = String(body.error || 'Unknown JS error').slice(0, 400);
+    const topicPrompt = String(body.topicPrompt || '').slice(0, 200);
+
+    if (!brokenHtml) {
+      res.status(400).json({ ok: false, error: 'Missing broken html' });
+      return;
+    }
+
+    for (const baseUrl of candidateBaseUrls) {
+      const isDashScope = baseUrl.includes('aliyuncs.com');
+      const endpoint = baseUrl.endsWith('/chat/completions')
+        ? baseUrl
+        : `${baseUrl}/chat/completions`;
+      const models = resolveModelCandidates(configuredModel, baseUrl, false);
+
+      for (const modelName of models) {
+        const isOmni = modelName.toLowerCase().includes('omni');
+        try {
+          const opened = await callUpstreamChat(
+            endpoint,
+            rawApiKey,
+            {
+              model: modelName,
+              messages: [
+                { role: 'system', content: buildFixCodeSystemPrompt() },
+                {
+                  role: 'user',
+                  content: `Mavzu: ${topicPrompt}\nIframe ichidagi JS xatosi: ${runtimeError}\n\nTuzatilishi kerak bo‘lgan HTML:\n${brokenHtml}`,
+                },
+              ],
+              temperature: 0.15,
+              max_tokens: 3500,
+            },
+            isDashScope,
+            isOmni,
+            false
+          );
+
+          if (!opened.ok) {
+            if (opened.status === 401 && !explicitBaseUrl) break;
+            continue;
+          }
+
+          cachedWorkingEndpoint = baseUrl;
+          const data = await opened.resp.json();
+          const content = data?.choices?.[0]?.message?.content || '';
+          const fixedHtml = extractCleanHtml(content);
+          if (fixedHtml && fixedHtml.includes('<html')) {
+            res.status(200).json({ ok: true, html: fixedHtml });
+            return;
+          }
+        } catch {
+          // try next fallback model
+        }
+      }
+    }
+
+    res.status(502).json({ ok: false, error: 'Auto-fix failed' });
+    return;
+  }
+
+  /* ==========================================================================
+     MODE A: 3-STAGE NDJSON STREAMING (`hook` -> `sandbox` -> `exam`)
+     ========================================================================== */
+  const userText = String(body.userText || '').trim();
+  const rawAudioB64 = String(body.audioBase64 || '')
+    .trim()
+    .replace(/^data:[^,]+,/, '');
+  const hasAudio = rawAudioB64.length > 64;
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+
+  const systemPrompt = buildInfiniteSandboxSystemPrompt(hasAudio);
+
+  const historyMessages = rawMessages
+    .slice(-4)
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: m.content.slice(0, 350),
+    }));
+
+  const textInstruction = hasAudio
+    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib ketma-ket <HOOK>...</HOOK>, <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> va <EXAM>...</EXAM> qaytar!`
+    : `O‘quvchi so‘radi: «${userText}». Aynan shu savolning o‘zi uchun noldan jonli, qo‘l bilan boshqariladigan interaktiv simulyatsiya va imtihon tuzib <HOOK>...</HOOK>, <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> va <EXAM>...</EXAM> tartibida qaytar!`;
 
   let lastDetail = 'Upstream javob qaytarmadi.';
   let authenticatedRegion = false;
@@ -755,7 +584,6 @@ export default async function handler(req, res) {
     const endpoint = baseUrl.endsWith('/chat/completions')
       ? baseUrl
       : `${baseUrl}/chat/completions`;
-
     const modelsToTry = resolveModelCandidates(configuredModel, baseUrl, hasAudio);
 
     for (const modelName of modelsToTry) {
@@ -780,24 +608,23 @@ export default async function handler(req, res) {
           ]
         : textInstruction;
 
-      const basePayload = {
-        model: modelName,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          ...historyMessages,
-          { role: 'user', content: userContent },
-        ],
-        temperature: 0.35,
-        max_tokens: 950,
-      };
-
       try {
-        const opened = await openUpstreamStreamWithRetry(
+        const opened = await callUpstreamChat(
           endpoint,
           rawApiKey,
-          basePayload,
+          {
+            model: modelName,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...historyMessages,
+              { role: 'user', content: userContent },
+            ],
+            temperature: 0.35,
+            max_tokens: 3500,
+          },
           isDashScope,
-          isOmni
+          isOmni,
+          true
         );
 
         if (!opened.ok || !opened.resp?.body) {
@@ -812,13 +639,11 @@ export default async function handler(req, res) {
         authenticatedRegion = true;
         cachedWorkingEndpoint = baseUrl;
 
-        // Upstream SSE stream is live! Open NDJSON streaming headers immediately.
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');
         res.setHeader('X-Accel-Buffering', 'no');
-        res.setHeader('X-Mirvo-Skill', skillInfo.skill);
         res.setHeader('X-LLM-Model', modelName);
         if (typeof res.flushHeaders === 'function') {
           res.flushHeaders();
@@ -827,24 +652,64 @@ export default async function handler(req, res) {
         const reader = opened.resp.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let sseBuffer = '';
-        let contentBuffer = '';
-        const drawSeqRef = { count: 0 };
-        const emittedStats = { hasHook: false, drawCount: 0, hasExam: false };
+        let fullStreamText = '';
+        let hookEmitted = false;
+        let sandboxEmitted = false;
+        let examEmitted = false;
 
-        const flushNormalizedObjects = (rawChunks) => {
-          for (const rawChunk of rawChunks) {
-            try {
-              const parsedObj = tryParseJsonChunk(rawChunk);
-              if (!parsedObj) continue;
-              const normList = normalizeStreamEvent(parsedObj, skillInfo.skill, drawSeqRef);
-              for (const ev of normList) {
-                if (ev.type === 'hook') emittedStats.hasHook = true;
-                if (ev.type === 'draw') emittedStats.drawCount += 1;
-                if (ev.type === 'exam') emittedStats.hasExam = true;
-                res.write(`${JSON.stringify(ev)}\n`);
+        const scanAndEmitStages = () => {
+          // 1. Emit `hook` immediately as soon as `</HOOK>` arrives (~1s!)
+          if (!hookEmitted) {
+            const hookMatch = fullStreamText.match(/<HOOK[^>]*>([\s\S]*?)<\/HOOK>/i);
+            if (hookMatch) {
+              const hookEv = normalizeHookPayload(hookMatch[1]);
+              if (hookEv) {
+                hookEmitted = true;
+                res.write(`${JSON.stringify(hookEv)}\n`);
               }
-            } catch {
-              // Safely skip malformed partial JSON chunk without breaking the stream
+            } else {
+              // Fallback if LLM emitted raw NDJSON line `{"type":"hook",...}\n`
+              const ndHook = fullStreamText.match(/(\{"type"\s*:\s*"hook"[^\n]*\})\s*\n/);
+              if (ndHook) {
+                const hookEv = normalizeHookPayload(ndHook[1]);
+                if (hookEv) {
+                  hookEmitted = true;
+                  res.write(`${JSON.stringify(hookEv)}\n`);
+                }
+              }
+            }
+          }
+
+          // 2. Emit `sandbox` immediately as soon as `</SANDBOX>` arrives!
+          if (!sandboxEmitted) {
+            const sbMatch = fullStreamText.match(
+              /<SANDBOX(?:\s+title="([^"]*)")?[^>]*>([\s\S]*?)<\/SANDBOX>/i
+            );
+            if (sbMatch) {
+              const title = (sbMatch[1] || userText || 'Interaktiv simulyatsiya').trim();
+              const html = extractCleanHtml(sbMatch[2]);
+              if (html) {
+                sandboxEmitted = true;
+                res.write(
+                  `${JSON.stringify({
+                    type: 'sandbox',
+                    title,
+                    html,
+                  })}\n`
+                );
+              }
+            }
+          }
+
+          // 3. Emit `exam` immediately as soon as `</EXAM>` arrives!
+          if (!examEmitted) {
+            const exMatch = fullStreamText.match(/<EXAM[^>]*>([\s\S]*?)<\/EXAM>/i);
+            if (exMatch) {
+              const examEv = normalizeExamPayload(exMatch[1]);
+              if (examEv) {
+                examEmitted = true;
+                res.write(`${JSON.stringify(examEv)}\n`);
+              }
             }
           }
         };
@@ -855,53 +720,86 @@ export default async function handler(req, res) {
             if (done) break;
             sseBuffer += decoder.decode(value, { stream: true });
 
-            let nlIdx = sseBuffer.indexOf('\n');
-            while (nlIdx !== -1) {
-              const rawSseLine = sseBuffer.slice(0, nlIdx).trim();
-              sseBuffer = sseBuffer.slice(nlIdx + 1);
-              nlIdx = sseBuffer.indexOf('\n');
+            let nl = sseBuffer.indexOf('\n');
+            while (nl !== -1) {
+              const rawLine = sseBuffer.slice(0, nl).trim();
+              sseBuffer = sseBuffer.slice(nl + 1);
+              nl = sseBuffer.indexOf('\n');
 
-              if (!rawSseLine || !rawSseLine.startsWith('data:')) continue;
-              const dataStr = rawSseLine.slice(5).trim();
+              if (!rawLine || !rawLine.startsWith('data:')) continue;
+              const dataStr = rawLine.slice(5).trim();
               if (!dataStr || dataStr === '[DONE]') continue;
 
               try {
-                const sseJson = JSON.parse(dataStr);
-                const deltaText = sseJson?.choices?.[0]?.delta?.content;
-                if (typeof deltaText === 'string' && deltaText.length > 0) {
-                  contentBuffer += deltaText;
-                  const drained = drainCompleteJsonObjects(contentBuffer);
-                  contentBuffer = drained.remaining;
-                  if (drained.extracted.length > 0) {
-                    flushNormalizedObjects(drained.extracted);
-                  }
+                const sseObj = JSON.parse(dataStr);
+                const delta = sseObj?.choices?.[0]?.delta?.content;
+                if (typeof delta === 'string' && delta.length > 0) {
+                  fullStreamText += delta;
+                  scanAndEmitStages();
                 }
               } catch {
-                // Ignore malformed SSE heartbeats/metadata frames
+                // ignore non-JSON SSE control frames
               }
             }
           }
 
-          // Drain any trailing content left in buffer
-          if (contentBuffer.trim()) {
-            const finalDrain = drainCompleteJsonObjects(`${contentBuffer}\n`);
-            if (finalDrain.extracted.length > 0) {
-              flushNormalizedObjects(finalDrain.extracted);
-            } else {
-              flushNormalizedObjects([contentBuffer]);
-            }
-          }
+          scanAndEmitStages();
         } catch {
-          // If upstream stream drops mid-flight, fallbacks below ensure clean lesson completion
+          // Stream interrupted — recover gracefully below
         }
 
-        const safetyEvents = buildFallbackEventsIfIncomplete(
-          skillInfo.skill,
-          userText,
-          emittedStats
-        );
-        for (const fbEv of safetyEvents) {
-          res.write(`${JSON.stringify(fbEv)}\n`);
+        // Recovery if `<HOOK>`, `<SANDBOX>`, or `<EXAM>` was truncated or unclosed at EOF
+        if (!hookEmitted) {
+          const fallbackText =
+            'Keling, bu jarayonni quruq qoidasiz — o‘zingiz boshqaradigan jonli modelda sinab ko‘ramiz!';
+          res.write(
+            `${JSON.stringify({
+              type: 'hook',
+              mood: 'teacher',
+              text: fallbackText,
+              speech: cleanSpeechForModalTts(fallbackText),
+            })}\n`
+          );
+        }
+
+        if (!sandboxEmitted) {
+          // Check if LLM wrote `<!DOCTYPE html...</html>` without `<SANDBOX>` tags
+          const rawHtmlMatch = fullStreamText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
+          const recoveredHtml = rawHtmlMatch
+            ? extractCleanHtml(rawHtmlMatch[1])
+            : buildFallbackSandboxHtml(userText);
+          res.write(
+            `${JSON.stringify({
+              type: 'sandbox',
+              title: userText || 'Interaktiv laboratoriya',
+              html: recoveredHtml,
+            })}\n`
+          );
+        }
+
+        if (!examEmitted) {
+          res.write(
+            `${JSON.stringify({
+              type: 'exam',
+              questions: [
+                {
+                  id: 'fb-q1',
+                  prompt:
+                    'Simulyatsiyada A = 5 va B = 4 bo‘lganda A + B yig‘indi nechaga teng bo‘ladi?',
+                  answer: '9',
+                  accepted_answers: ['9', '+9'],
+                  hint: 'Slayderlarda A ni 5 ga, B ni 4 ga qo‘yib pastdagi ko‘rsatkichga qarang.',
+                },
+                {
+                  id: 'fb-q2',
+                  prompt: 'A = 6 va B = 5 qilib qo‘ysangiz, A × B ko‘paytma nechaga teng chiqadi?',
+                  answer: '30',
+                  accepted_answers: ['30'],
+                  hint: 'Olti va besh sonlari ko‘paytmasini simulyatorda tekshiring.',
+                },
+              ],
+            })}\n`
+          );
         }
 
         res.end();
@@ -916,6 +814,6 @@ export default async function handler(req, res) {
     error: true,
     studentMessage:
       'Mirvik bilan bog‘lanishda vaqtinchalik uzilish bo‘ldi. Qayta urinib ko‘ring!',
-    devMessage: `LLM streaming muvaffaqiyatsiz: ${lastDetail}`,
+    devMessage: `LLM sandbox streaming muvaffaqiyatsiz: ${lastDetail}`,
   });
 }
