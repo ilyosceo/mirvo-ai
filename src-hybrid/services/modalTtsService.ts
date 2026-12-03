@@ -16,10 +16,6 @@ function resolveDirectModalBaseUrl(): string {
   return DEFAULT_GPU_DIRECT_MODAL_URL;
 }
 
-/**
- * Splits spoken Uzbek text into natural sentence chunks for low-latency sentence pipelining.
- * Sentence 1 plays immediately while Sentence 2 preloads concurrently in the background.
- */
 export function splitIntoPipelineSentences(rawSpeech: string): string[] {
   const cleaned = (rawSpeech || '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return [];
@@ -44,13 +40,16 @@ export function splitIntoPipelineSentences(rawSpeech: string): string[] {
   return merged.slice(0, 4);
 }
 
+interface QueuedSpeechTask {
+  blobPromise: Promise<Blob | null>;
+  mood: MirvikMood;
+  onStart?: () => void;
+}
+
 /**
  * Ultra-Low-Latency Modal OmniVoice Audio Controller:
- * - Intent Pre-warm (`triggerIntentPrewarm`): wakes Modal GPU (`scaledown_window=15`, memory snapshot)
- *   only when user shows active intent (3+ chars typed, Mic clicked, or topic chip hovered/touched),
- *   throttled to once every 12 seconds so idle visitors burn zero GPU credits.
- * - Sentence Pipelining: splits `speech` into sentences, starts Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
- *   while preloading Sentence 2 in parallel in the background.
+ * - Supports both one-shot `speak()` and progressive NDJSON streaming `startStreamQueue()` + `enqueueStreamSpeech()`
+ *   so `hook` starts speaking in ~1s while incoming `draw` narrations prefetch concurrently and play seamlessly!
  * - Strictly NEVER uses `window.speechSynthesis`.
  */
 class ModalOmniVoicePlayer {
@@ -65,6 +64,11 @@ class ModalOmniVoicePlayer {
   private lastWarmupAt = 0;
   private listener: SpeakingStateListener | null = null;
 
+  // Progressive stream queue state
+  private streamQueue: QueuedSpeechTask[] = [];
+  private streamMuted = false;
+  private streamDraining = false;
+
   setListener(cb: SpeakingStateListener | null) {
     this.listener = cb;
   }
@@ -77,11 +81,6 @@ class ModalOmniVoicePlayer {
     }
   }
 
-  /**
-   * Throttled Intent Pre-warm (12s cooldown):
-   * Triggered when the student types >= 3 characters, clicks Mic, or hovers/touches a topic chip.
-   * Wakes the snapshot-backed Modal GPU right before `/speak` is needed without wasting idle GPU time.
-   */
   triggerIntentPrewarm() {
     if (typeof window === 'undefined') return;
     const now = Date.now();
@@ -134,6 +133,8 @@ class ModalOmniVoicePlayer {
 
   stop() {
     this.tokenCounter += 1;
+    this.streamQueue = [];
+    this.streamDraining = false;
     if (this.abortController) {
       this.abortController.abort();
       this.abortController = null;
@@ -159,6 +160,86 @@ class ModalOmniVoicePlayer {
     this.listener?.(false, 0);
   }
 
+  /**
+   * Resets and prepares a fresh progressive TTS queue for an incoming NDJSON lesson stream.
+   */
+  startStreamQueue(muted = false) {
+    this.stop();
+    this.streamMuted = muted;
+    if (!muted) {
+      this.abortController = new AbortController();
+    }
+  }
+
+  /**
+   * Enqueues spoken text from `hook` or `draw` events immediately as NDJSON lines arrive:
+   * - Starts fetching MP3 audio from Modal GPU right away in parallel;
+   * - Plays chunks sequentially without cutting off earlier speech!
+   */
+  enqueueStreamSpeech(rawSpeech: string, mood: MirvikMood, onStart?: () => void) {
+    if (this.streamMuted || !rawSpeech.trim()) {
+      onStart?.();
+      return;
+    }
+
+    const sentences = splitIntoPipelineSentences(rawSpeech);
+    if (sentences.length === 0) {
+      onStart?.();
+      return;
+    }
+
+    if (!this.abortController || this.abortController.signal.aborted) {
+      this.abortController = new AbortController();
+    }
+
+    this.lastWarmupAt = Date.now();
+    const signal = this.abortController.signal;
+
+    sentences.forEach((sent, idx) => {
+      const blobPromise = this.fetchSentenceBlob(sent, mood, signal);
+      this.streamQueue.push({
+        blobPromise,
+        mood,
+        onStart: idx === 0 ? onStart : undefined,
+      });
+    });
+
+    if (!this.streamDraining) {
+      void this.drainStreamQueue(this.tokenCounter);
+    }
+  }
+
+  private async drainStreamQueue(activeToken: number): Promise<void> {
+    this.streamDraining = true;
+    while (this.streamQueue.length > 0 && activeToken === this.tokenCounter) {
+      const task = this.streamQueue.shift()!;
+      const blob = await task.blobPromise;
+      if (activeToken !== this.tokenCounter) break;
+      if (!blob) {
+        task.onStart?.();
+        continue;
+      }
+
+      if (this.activeObjectUrl) {
+        URL.revokeObjectURL(this.activeObjectUrl);
+        this.activeObjectUrl = null;
+      }
+      const playUrl = URL.createObjectURL(blob);
+      this.activeObjectUrl = playUrl;
+
+      const resetOnEnd = this.streamQueue.length === 0;
+      await this.playAudioUrl(playUrl, activeToken, resetOnEnd, task.onStart);
+      this.lastWarmupAt = Date.now();
+    }
+
+    if (activeToken === this.tokenCounter) {
+      this.streamDraining = false;
+      if (this.streamQueue.length === 0) {
+        this.listener?.(false, 0);
+      }
+    }
+  }
+
   private async fetchSentenceBlob(
     sentence: string,
     mood: MirvikMood,
@@ -180,7 +261,6 @@ class ModalOmniVoicePlayer {
       format: 'mp3',
     });
 
-    // 1) Direct Modal `/speak` (GPU-direct Modal endpoint with CORS `*`)
     if (directBase) {
       try {
         const resp = await fetch(`${directBase}/speak`, {
@@ -212,7 +292,6 @@ class ModalOmniVoicePlayer {
       }
     }
 
-    // 2) Fallback to Vercel `/api/speak` proxy
     if (!signal.aborted) {
       try {
         const resp = await fetch('/api/speak', {
@@ -233,73 +312,14 @@ class ModalOmniVoicePlayer {
     return null;
   }
 
-  /**
-   * Sentence-pipelined playback:
-   * Splits `speech` into sentences, dispatches Sentence 1 immediately (`num_step: 12`, 96kbps MP3)
-   * while Sentence 2+ preloads in the background for seamless back-to-back playback.
-   */
   async speak(
     speech: string,
     mood: MirvikMood,
     muted = false,
-    onFirstPlaybackStart?: () => void,
-    onSentenceIndexStart?: (sentenceIdx: number, totalSentences: number) => void
+    onFirstPlaybackStart?: () => void
   ): Promise<void> {
-    this.stop();
-
-    if (muted || !speech.trim()) {
-      onFirstPlaybackStart?.();
-      return;
-    }
-
-    const sentences = splitIntoPipelineSentences(speech);
-    if (sentences.length === 0) {
-      onFirstPlaybackStart?.();
-      return;
-    }
-
-    this.lastWarmupAt = Date.now();
-    const myToken = this.tokenCounter;
-    const controller = new AbortController();
-    this.abortController = controller;
-    let notifiedStart = false;
-    const fireFirstStart = () => {
-      if (notifiedStart) return;
-      notifiedStart = true;
-      onFirstPlaybackStart?.();
-    };
-
-    // Kick off Sentence 1 immediately and preload Sentence 2+ concurrently in background!
-    const sentencePromises = sentences.map((sent) =>
-      this.fetchSentenceBlob(sent, mood, controller.signal)
-    );
-
-    for (let i = 0; i < sentencePromises.length; i++) {
-      if (myToken !== this.tokenCounter || controller.signal.aborted) break;
-      const blob = await sentencePromises[i];
-      if (!blob || myToken !== this.tokenCounter || controller.signal.aborted) continue;
-
-      if (this.activeObjectUrl) {
-        URL.revokeObjectURL(this.activeObjectUrl);
-        this.activeObjectUrl = null;
-      }
-      const playUrl = URL.createObjectURL(blob);
-      this.activeObjectUrl = playUrl;
-
-      const isLast = i === sentencePromises.length - 1;
-      await this.playAudioUrl(playUrl, myToken, isLast, () => {
-        if (i === 0) fireFirstStart();
-        onSentenceIndexStart?.(i, sentencePromises.length);
-      });
-      this.lastWarmupAt = Date.now();
-    }
-
-    // Ensure text still reveals even if network/TTS failed
-    fireFirstStart();
-
-    if (myToken === this.tokenCounter) {
-      this.listener?.(false, 0);
-    }
+    this.startStreamQueue(muted);
+    this.enqueueStreamSpeech(speech, mood, onFirstPlaybackStart);
   }
 
   private playAudioUrl(
@@ -332,7 +352,7 @@ class ModalOmniVoicePlayer {
           URL.revokeObjectURL(src);
           this.activeObjectUrl = null;
         }
-        if (resetListenerOnEnd && activeToken === this.tokenCounter) {
+        if (resetListenerOnEnd && activeToken === this.tokenCounter && this.streamQueue.length === 0) {
           this.listener?.(false, 0);
         }
         resolve();

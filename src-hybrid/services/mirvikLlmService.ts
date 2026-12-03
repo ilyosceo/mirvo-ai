@@ -1,16 +1,12 @@
-import {
-  DEFAULT_BOARD_CONFIG,
-  type BoardChoreoAction,
-  type ChalkboardStep,
-  type ChatMessage,
-  type FunctionPlotItem,
-  type MirvikBoardUpdatePayload,
-  type MirvikLlmTurnResult,
-  type MirvikMood,
-  type SceneType,
-  type StudentBoardSnapshot,
+import type {
+  ChatMessage,
+  DrawPrimitiveKind,
+  ExamMetricKind,
+  ExamQuestion,
+  MirvikMood,
+  MirvikStreamEvent,
+  SkillKind,
 } from '../types/board';
-import { compileMathExpression } from '../utils/mathEngine';
 
 export class MirvikApiError extends Error {
   studentMessage: string;
@@ -24,26 +20,60 @@ export class MirvikApiError extends Error {
   }
 }
 
-export interface RequestMirvikTurnParams {
+export interface StreamMirvikLessonParams {
   userText: string;
   audioBase64?: string;
-  isCheckAction?: boolean;
   messages: ChatMessage[];
-  boardState: StudentBoardSnapshot;
-  currentChallenge: string;
+  signal?: AbortSignal;
+  onEvent: (event: MirvikStreamEvent) => void;
 }
 
-const VALID_SCENE_TYPES: readonly SceneType[] = [
-  'pythagoras',
-  'unit_circle',
-  'vectors',
-  'functions',
-  'derivative',
-  'integral',
-  'chalkboard',
+const VALID_SKILLS: readonly SkillKind[] = [
+  'graph',
+  'number_line',
+  'geometry',
+  'motion',
+  'algebra',
 ];
 
-const FUNCTION_PALETTE = ['#2563EB', '#EA580C', '#7C3AED'] as const;
+const VALID_MOODS: readonly MirvikMood[] = [
+  'friendly',
+  'angry',
+  'teasing',
+  'thinking',
+  'celebrate',
+  'deadpan',
+  'shocked',
+  'eureka',
+  'sleepy',
+  'teacher',
+  'calm',
+];
+
+const VALID_PRIMITIVES: readonly DrawPrimitiveKind[] = [
+  'curve',
+  'movable_point',
+  'tangent',
+  'area',
+  'number_line',
+  'vector',
+  'triangle',
+  'note_card',
+];
+
+const VALID_METRICS: readonly ExamMetricKind[] = [
+  'x',
+  'y',
+  'slope',
+  'area',
+  'number',
+  'hypotenuse',
+  'leg_a',
+  'leg_b',
+  'vec_sum_x',
+  'vec_sum_y',
+  'angle_deg',
+];
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v);
@@ -51,12 +81,136 @@ function clampNum(v: unknown, min: number, max: number, fallback: number): numbe
   return Math.max(min, Math.min(max, n));
 }
 
+function parseNdjsonEventSafe(rawLine: string, fallbackIdx: number): MirvikStreamEvent | null {
+  const trimmed = rawLine.trim();
+  if (!trimmed || !trimmed.startsWith('{')) return null;
+
+  let obj: Record<string, unknown>;
+  try {
+    obj = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    // Safely skip corrupted/incomplete NDJSON line without crashing stream
+    return null;
+  }
+
+  const rawType = String(obj.type || '').toLowerCase();
+
+  if (rawType === 'hook') {
+    const text = String(obj.text || '').trim();
+    if (!text) return null;
+    const rawMood = String(obj.mood || 'eureka').toLowerCase() as MirvikMood;
+    const mood: MirvikMood = VALID_MOODS.includes(rawMood) ? rawMood : 'eureka';
+    const rawSkill = String(obj.skill || 'graph').toLowerCase() as SkillKind;
+    const skill: SkillKind = VALID_SKILLS.includes(rawSkill) ? rawSkill : 'graph';
+
+    return {
+      type: 'hook',
+      skill,
+      mood,
+      text,
+      speech: String(obj.speech || text).trim(),
+      transcript:
+        typeof obj.transcript === 'string' && obj.transcript.trim()
+          ? obj.transcript.trim()
+          : undefined,
+    };
+  }
+
+  if (rawType === 'draw') {
+    const rawPrim = String(obj.primitive || 'note_card').toLowerCase() as DrawPrimitiveKind;
+    const primitive: DrawPrimitiveKind = VALID_PRIMITIVES.includes(rawPrim)
+      ? rawPrim
+      : 'note_card';
+    const rawFocus = Array.isArray(obj.focus) ? obj.focus : [0, 0];
+    const focus: [number, number] = [
+      clampNum(rawFocus[0], -6, 6, 0),
+      clampNum(rawFocus[1], -4, 4, 0),
+    ];
+    const params =
+      obj.params && typeof obj.params === 'object' && !Array.isArray(obj.params)
+        ? (obj.params as Record<string, unknown>)
+        : {};
+    const narration = String(obj.narration || '').trim();
+
+    return {
+      type: 'draw',
+      id:
+        typeof obj.id === 'string' && obj.id.trim()
+          ? obj.id.trim()
+          : `draw-${fallbackIdx}`,
+      primitive,
+      params,
+      focus,
+      narration,
+      speech: String(obj.speech || narration).trim(),
+    };
+  }
+
+  if (rawType === 'exam') {
+    const rawQs = Array.isArray(obj.questions) ? obj.questions : [];
+    const questions: ExamQuestion[] = [];
+
+    for (let i = 0; i < rawQs.length; i++) {
+      const q = rawQs[i];
+      if (!q || typeof q !== 'object') continue;
+      const rec = q as Record<string, unknown>;
+      const kind = String(rec.kind || '').toLowerCase();
+      const id =
+        typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `q-${i + 1}`;
+      const prompt = String(rec.prompt || `${i + 1}-topshiriqni bajaring.`).trim();
+      const hint = String(
+        rec.hint || 'Doskadagi chizma va sonlarga qarab yana bir urinib ko‘ring!'
+      ).trim();
+
+      if (kind === 'board_task') {
+        const rawTarget =
+          rec.target && typeof rec.target === 'object'
+            ? (rec.target as Record<string, unknown>)
+            : {};
+        const rawMetric = String(rawTarget.metric || 'x').toLowerCase() as ExamMetricKind;
+        const metric: ExamMetricKind = VALID_METRICS.includes(rawMetric) ? rawMetric : 'x';
+        const expected = clampNum(rawTarget.expected, -500, 500, 0);
+        const tolerance = clampNum(
+          rawTarget.tolerance,
+          0.05,
+          25,
+          metric === 'angle_deg' ? 6 : 0.28
+        );
+        questions.push({
+          id,
+          kind: 'board_task',
+          prompt,
+          target: { metric, expected, tolerance },
+          hint,
+        });
+      } else {
+        const expectedAnswer = String(rec.expected_answer ?? '0').trim();
+        const accepted = Array.isArray(rec.accepted_answers)
+          ? rec.accepted_answers.map((v) => String(v).trim()).filter(Boolean)
+          : [expectedAnswer];
+        questions.push({
+          id,
+          kind: 'short_answer',
+          prompt,
+          expected_answer: expectedAnswer,
+          accepted_answers: accepted.length > 0 ? accepted : [expectedAnswer],
+          hint,
+        });
+      }
+    }
+
+    if (questions.length === 0) return null;
+    return { type: 'exam', questions };
+  }
+
+  return null;
+}
+
 /**
- * Calls `/api/chat` and validates all 7 `scene_type` payloads cleanly.
+ * Streams progressive NDJSON (`hook` -> `draw`... -> `exam`) from `/api/chat`
+ * with strict per-line `try/catch` fault isolation so broken chunks or interrupted streams never crash UI.
  */
-export async function requestMirvikLlmTurn(
-  params: RequestMirvikTurnParams
-): Promise<MirvikLlmTurnResult> {
+export async function streamMirvikLessonTurn(params: StreamMirvikLessonParams): Promise<void> {
   let response: Response;
   try {
     response = await fetch('/api/chat', {
@@ -67,30 +221,28 @@ export async function requestMirvikLlmTurn(
       body: JSON.stringify({
         userText: params.userText,
         audioBase64: params.audioBase64 || undefined,
-        isCheckAction: Boolean(params.isCheckAction),
-        messages: params.messages.slice(-8).map((m) => ({
+        messages: params.messages.slice(-6).map((m) => ({
           role: m.role,
           content: m.content,
         })),
-        boardState: params.boardState,
-        currentChallenge: params.currentChallenge,
       }),
+      signal: params.signal,
     });
   } catch (err: unknown) {
+    if (params.signal?.aborted) return;
     throw new MirvikApiError(
       'Internet yoki server bilan aloqa uzildi. Iltimos, qayta urinib ko‘ring.',
       err instanceof Error ? err.message : 'Network error calling /api/chat'
     );
   }
 
-  let data: Record<string, unknown> | null = null;
-  try {
-    data = (await response.json()) as Record<string, unknown>;
-  } catch {
-    data = null;
-  }
-
-  if (!response.ok || !data || data.error) {
+  if (!response.ok) {
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = (await response.json()) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
     const studentMsg =
       typeof data?.studentMessage === 'string' && data.studentMessage.trim()
         ? data.studentMessage.trim()
@@ -102,225 +254,61 @@ export async function requestMirvikLlmTurn(
     throw new MirvikApiError(studentMsg, devMsg);
   }
 
-  const display_text = String(data.display_text || '').trim();
-  const speech = String(data.speech || '').trim();
-  if (!display_text) {
+  if (!response.body) {
     throw new MirvikApiError(
-      'Mirvik javobi bo‘sh keldi. Qayta urinib ko‘ring.',
-      'Missing display_text in /api/chat response'
+      'Mirvik oqimi bo‘sh keldi. Qayta urinib ko‘ring.',
+      'Missing ReadableStream body in /api/chat'
     );
   }
 
-  const transcript =
-    typeof data.transcript === 'string' && data.transcript.trim()
-      ? data.transcript.trim()
-      : undefined;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let lineCounter = 0;
 
-  const validMoods: MirvikMood[] = [
-    'friendly',
-    'angry',
-    'teasing',
-    'thinking',
-    'celebrate',
-    'deadpan',
-    'shocked',
-    'eureka',
-    'sleepy',
-    'teacher',
-    'calm',
-  ];
-  const rawMood = String(data.mood || 'friendly').toLowerCase() as MirvikMood;
-  const mood: MirvikMood = validMoods.includes(rawMood) ? rawMood : 'friendly';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
 
-  const rawDelta = Number(data.patience_delta);
-  const patience_delta = Number.isFinite(rawDelta)
-    ? Math.max(-35, Math.min(35, Math.round(rawDelta)))
-    : 0;
+      let nl = buffer.indexOf('\n');
+      while (nl !== -1) {
+        const rawLine = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf('\n');
 
-  const rawBu =
-    data.board_update && typeof data.board_update === 'object'
-      ? (data.board_update as Record<string, unknown>)
-      : {};
-
-  const should_update = Boolean(rawBu.should_update === true);
-
-  const rawScene = String(rawBu.scene_type || '').toLowerCase() as SceneType;
-  const rawMode = String(rawBu.mode || 'derivative');
-  const safeScene: SceneType = VALID_SCENE_TYPES.includes(rawScene)
-    ? rawScene
-    : rawMode === 'integral'
-      ? 'integral'
-      : rawMode === 'derivative'
-        ? 'derivative'
-        : params.boardState.scene_type || 'functions';
-
-  const safeMode: MirvikBoardUpdatePayload['mode'] =
-    safeScene === 'integral' ? 'integral' : safeScene === 'derivative' ? 'derivative' : 'hybrid';
-
-  const fallbackFn = params.boardState.fn || 'sin(x)';
-  const candidateFn =
-    typeof rawBu.fn === 'string' && rawBu.fn.trim() ? rawBu.fn.trim() : fallbackFn;
-  const fnProbe = compileMathExpression(candidateFn);
-  const safeFn = fnProbe.ok ? fnProbe.normalizedExpr : fallbackFn;
-
-  const safeX = clampNum(rawBu.x, -4.8, 4.8, params.boardState.x ?? 1.0);
-
-  let safeBounds: [number, number] = [...DEFAULT_BOARD_CONFIG.bounds];
-  if (Array.isArray(rawBu.bounds) && rawBu.bounds.length === 2) {
-    safeBounds = [
-      clampNum(rawBu.bounds[0], -4.8, 4.8, 0),
-      clampNum(rawBu.bounds[1], -4.8, 4.8, 3.14),
-    ];
-  }
-
-  // 1. Pythagoras payload
-  const rawPyth =
-    rawBu.pythagoras && typeof rawBu.pythagoras === 'object'
-      ? (rawBu.pythagoras as Record<string, unknown>)
-      : {};
-  const pythagoras = {
-    a: clampNum(rawPyth.a ?? rawBu.a, 1.0, 6.2, 3.0),
-    b: clampNum(rawPyth.b ?? rawBu.b, 1.0, 5.0, 4.0),
-  };
-
-  // 2. Unit circle payload
-  const theta_deg = clampNum(rawBu.theta_deg ?? rawBu.deg, -360, 360, 45);
-
-  // 3. Vectors payload
-  const rawVec =
-    rawBu.vectors && typeof rawBu.vectors === 'object'
-      ? (rawBu.vectors as Record<string, unknown>)
-      : {};
-  const parseVec2 = (val: unknown, fb: [number, number]): [number, number] => {
-    if (Array.isArray(val) && val.length >= 2) {
-      return [clampNum(val[0], -4.5, 4.5, fb[0]), clampNum(val[1], -3.2, 3.2, fb[1])];
+        lineCounter += 1;
+        try {
+          const ev = parseNdjsonEventSafe(rawLine, lineCounter);
+          if (ev) {
+            params.onEvent(ev);
+          }
+        } catch {
+          // Safely ignore any unexpected callback/line error
+        }
+      }
     }
-    return fb;
-  };
-  const vectors = {
-    v1: parseVec2(rawVec.v1 ?? rawBu.v1, [2.5, 1.0]),
-    v2: parseVec2(rawVec.v2 ?? rawBu.v2, [1.0, 2.2]),
-  };
 
-  // 4. Multi-function plot payload (1 to 3 functions)
-  const rawFunctions = Array.isArray(rawBu.functions) ? rawBu.functions : [];
-  const functions: FunctionPlotItem[] = [];
-  for (let i = 0; i < Math.min(3, rawFunctions.length); i++) {
-    const item = rawFunctions[i];
-    const exprStr =
-      typeof item === 'string'
-        ? item.trim()
-        : item && typeof item === 'object' && typeof (item as { fn?: unknown }).fn === 'string'
-          ? String((item as { fn: string }).fn).trim()
-          : '';
-    if (!exprStr) continue;
-    const probe = compileMathExpression(exprStr);
-    if (!probe.ok) continue;
-    const customColor =
-      item && typeof item === 'object' && typeof (item as { color?: unknown }).color === 'string'
-        ? String((item as { color: string }).color).trim()
-        : '';
-    functions.push({
-      fn: probe.normalizedExpr,
-      color: /^#[0-9a-fA-F]{3,8}$/.test(customColor)
-        ? customColor
-        : FUNCTION_PALETTE[functions.length % FUNCTION_PALETTE.length],
-    });
+    if (buffer.trim()) {
+      lineCounter += 1;
+      try {
+        const ev = parseNdjsonEventSafe(buffer, lineCounter);
+        if (ev) {
+          params.onEvent(ev);
+        }
+      } catch {
+        // Safely ignore trailing malformed fragment
+      }
+    }
+  } catch (err: unknown) {
+    if (params.signal?.aborted) return;
+    // If stream broke before ANY event arrived, surface error; if partial lesson arrived, keep what rendered!
+    if (lineCounter === 0) {
+      throw new MirvikApiError(
+        'Oqim uzilib qoldi. Iltimos, qayta urinib ko‘ring.',
+        err instanceof Error ? err.message : 'Stream read interrupted'
+      );
+    }
   }
-  if (functions.length === 0) {
-    functions.push({ fn: safeFn, color: FUNCTION_PALETTE[0] });
-  }
-
-  // 5. Chalkboard steps payload
-  const rawSteps = Array.isArray(rawBu.steps) ? rawBu.steps : [];
-  const steps: ChalkboardStep[] = rawSteps
-    .slice(0, 6)
-    .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
-    .map((s, idx) => ({
-      title:
-        typeof s.title === 'string' && s.title.trim()
-          ? s.title.trim()
-          : `${idx + 1}-qadam`,
-      formula: typeof s.formula === 'string' && s.formula.trim() ? s.formula.trim() : undefined,
-      note: typeof s.note === 'string' && s.note.trim() ? s.note.trim() : undefined,
-    }));
-
-  const rawLayers =
-    rawBu.layers && typeof rawBu.layers === 'object'
-      ? (rawBu.layers as Record<string, unknown>)
-      : {};
-
-  const safeLayers = {
-    derivative:
-      safeScene === 'derivative' && typeof rawLayers.derivative === 'boolean'
-        ? rawLayers.derivative
-        : false,
-    tangent: safeScene === 'derivative',
-    integral: safeScene === 'integral',
-    riemann:
-      safeScene === 'integral' && typeof rawLayers.riemann === 'boolean'
-        ? rawLayers.riemann
-        : false,
-    riemannN: clampNum(rawLayers.riemannN, 4, 60, 16),
-  };
-
-  // IMPORTANT: On `should_update === true` (new topic/scene), NEVER carry over stale parabola challenges!
-  // If `challenge` is empty or scene is `chalkboard`, keep `""` so "Tekshirish" bar stays hidden!
-  const rawChallenge = typeof rawBu.challenge === 'string' ? rawBu.challenge.trim() : '';
-  const challenge = should_update
-    ? safeScene === 'chalkboard'
-      ? ''
-      : rawChallenge
-    : rawChallenge || params.currentChallenge;
-
-  const rawActions = Array.isArray(data.actions) ? data.actions : [];
-  const actions: BoardChoreoAction[] = rawActions
-    .slice(0, 5)
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item) => {
-      const actionMoodRaw = String(item.mood || '').toLowerCase() as MirvikMood;
-      return {
-        delay: clampNum(item.delay, 0, 12, 0),
-        move_x: Number.isFinite(Number(item.move_x))
-          ? clampNum(item.move_x, -4.8, 4.8, 0)
-          : undefined,
-        move_b: Number.isFinite(Number(item.move_b))
-          ? clampNum(item.move_b, -4.8, 6.2, 0)
-          : undefined,
-        move_a: Number.isFinite(Number(item.move_a))
-          ? clampNum(item.move_a, -4.8, 6.2, 0)
-          : undefined,
-        move_deg: Number.isFinite(Number(item.move_deg))
-          ? clampNum(item.move_deg, -360, 360, 45)
-          : undefined,
-        move_v2: Array.isArray(item.move_v2) && item.move_v2.length >= 2
-          ? [clampNum(item.move_v2[0], -4.5, 4.5, 1), clampNum(item.move_v2[1], -3.2, 3.2, 2)]
-          : undefined,
-        mood: validMoods.includes(actionMoodRaw) ? actionMoodRaw : undefined,
-      };
-    });
-
-  return {
-    transcript,
-    speech,
-    display_text,
-    mood,
-    patience_delta,
-    board_update: {
-      should_update,
-      scene_type: safeScene,
-      fn: safeFn,
-      mode: safeMode,
-      x: safeX,
-      bounds: safeBounds,
-      layers: safeLayers,
-      pythagoras,
-      theta_deg,
-      vectors,
-      functions,
-      steps,
-      challenge,
-    },
-    actions,
-  };
 }

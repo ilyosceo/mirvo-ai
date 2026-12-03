@@ -19,37 +19,21 @@ const TONE_CLASS: Record<LatexTone, string> = {
   white: 'mirvo-katex-white text-white',
 };
 
-/**
- * Memoized daylight KaTeX renderer — only re-renders when `math`, `displayMode`, `tone`, or `className` changes.
- */
-export const Latex: React.FC<LatexProps> = React.memo(
-  ({ math, displayMode = false, tone = 'bright', className = '' }) => {
-    const html = useMemo(() => {
-      try {
-        return katex.renderToString(math || '', {
-          displayMode,
-          throwOnError: false,
-          strict: 'ignore',
-        });
-      } catch {
-        return '';
-      }
-    }, [displayMode, math]);
-
-    if (!html) {
-      return <code className={`font-mono ${TONE_CLASS[tone]} ${className}`}>{math}</code>;
-    }
-
-    return (
-      <span
-        style={{ overflow: 'visible' }}
-        className={`inline-block align-middle overflow-visible ${TONE_CLASS[tone]} ${className}`}
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-    );
+function normalizeSafeFormula(raw: string): { isMixedText: boolean; cleaned: string } {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return { isMixedText: false, cleaned: '' };
+  // If string mixes prose and inline `$...$`, render via InlineMathText instead of raw math mode
+  if (trimmed.includes('$') && !(trimmed.startsWith('$') && trimmed.endsWith('$') && trimmed.indexOf('$', 1) === trimmed.length - 1)) {
+    return { isMixedText: true, cleaned: trimmed };
   }
-);
-Latex.displayName = 'Latex';
+  const stripped =
+    trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4
+      ? trimmed.slice(2, -2).trim()
+      : trimmed.startsWith('$') && trimmed.endsWith('$') && trimmed.length > 2
+        ? trimmed.slice(1, -1).trim()
+        : trimmed;
+  return { isMixedText: false, cleaned: stripped };
+}
 
 export const InlineMathText: React.FC<{
   text: string;
@@ -79,3 +63,43 @@ export const InlineMathText: React.FC<{
   );
 });
 InlineMathText.displayName = 'InlineMathText';
+
+/**
+ * Memoized daylight KaTeX renderer — automatically guards against mixed `$...$` prose so red errors never appear.
+ */
+export const Latex: React.FC<LatexProps> = React.memo(
+  ({ math, displayMode = false, tone = 'bright', className = '' }) => {
+    const normalized = useMemo(() => normalizeSafeFormula(math), [math]);
+
+    const html = useMemo(() => {
+      if (normalized.isMixedText || !normalized.cleaned) return '';
+      try {
+        return katex.renderToString(normalized.cleaned, {
+          displayMode,
+          throwOnError: false,
+          strict: 'ignore',
+          errorColor: '#1E293B',
+        });
+      } catch {
+        return '';
+      }
+    }, [displayMode, normalized]);
+
+    if (normalized.isMixedText) {
+      return <InlineMathText text={normalized.cleaned} mathTone={tone} className={className} />;
+    }
+
+    if (!html) {
+      return <code className={`font-mono ${TONE_CLASS[tone]} ${className}`}>{math}</code>;
+    }
+
+    return (
+      <span
+        style={{ overflow: 'visible' }}
+        className={`inline-block align-middle overflow-visible ${TONE_CLASS[tone]} ${className}`}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
+  }
+);
+Latex.displayName = 'Latex';

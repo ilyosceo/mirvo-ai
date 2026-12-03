@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import gsap from 'gsap';
 import type { BoardTelemetry, MirvikMood } from '../types/board';
 
@@ -62,13 +62,6 @@ function preloadMirvikSpritesOnce() {
   }
 }
 
-/**
- * Authentic 10-Pose Mirvik Character (`public/mirvik/*.webp` + 60 FPS GSAP GPU Animation):
- * - Renders all 10 artist-drawn character poses (`friendly`, `angry`, `teasing`, `thinking`,
- *   `celebrate`, `deadpan`, `shocked`, `eureka`, `sleepy`, `teacher`) with instant preloaded switching.
- * - 60 FPS zero-re-render gaze tilt toward point `P` via `gsap.quickTo` + `lookAtRef`.
- * - Expressive squash-and-stretch pose transitions and audio-reactive talk bounce.
- */
 export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
   ({
     mood,
@@ -101,7 +94,6 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
       preloadMirvikSpritesOnce();
     }, []);
 
-    // 1. 60 FPS Zero-Re-Render Gaze Lean toward Board Point `P` (`gsap.quickTo` + `lookAtRef`)
     useEffect(() => {
       const el = gazeWrapRef.current;
       if (!el) return;
@@ -137,7 +129,6 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
       };
     }, [lookAtRef]);
 
-    // 2. Continuous GPU Idle Float / Sway per Pose
     useEffect(() => {
       if (!floatWrapRef.current) return;
       const ctx = gsap.context(() => {
@@ -155,7 +146,6 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
       return () => ctx.revert();
     }, [pose]);
 
-    // 3. Snappy Cartoon Squash-and-Stretch / Shake on Pose Change
     useEffect(() => {
       if (!reactionWrapRef.current) return;
       const ctx = gsap.context(() => {
@@ -201,7 +191,6 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
       return () => ctx.revert();
     }, [pose, reactionNonce]);
 
-    // 4. Audio-Reactive Talk Bounce while Speaking
     useEffect(() => {
       if (!talkWrapRef.current) return;
       if (isSpeaking) {
@@ -259,9 +248,170 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
 );
 MirvikMascot.displayName = 'MirvikMascot';
 
+export interface FlyingMirvikArtistHandle {
+  flyAndDraw: (targetXPx: number, targetYPx: number, caption?: string) => Promise<void>;
+  stepAside: (parkXPx: number, parkYPx: number) => void;
+}
+
 /**
- * Compact Autonomous Teaching Pointer on `MathBoard` using the exact 10-pose character sprites.
+ * GSAP Flying Artist Mirvik on `MathBoard`:
+ * - Smoothly flies to `focus: [x, y]` (`gsap.to`), wiggles a marker/wand with an ink-sparkle ring
+ *   as the new primitive draws in, and then glides aside so the learner has full access to the board!
  */
+export const FlyingMirvikArtist = forwardRef<FlyingMirvikArtistHandle, { mood?: MirvikMood }>(
+  ({ mood = 'teacher' }, ref) => {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const wandRef = useRef<SVGSVGElement | null>(null);
+    const rippleRef = useRef<HTMLDivElement | null>(null);
+    const captionRef = useRef<HTMLDivElement | null>(null);
+
+    const pose = resolveMirvikPose(mood);
+
+    useEffect(() => {
+      preloadMirvikSpritesOnce();
+    }, []);
+
+    useImperativeHandle(ref, () => ({
+      flyAndDraw: (targetXPx: number, targetYPx: number, caption?: string) =>
+        new Promise<void>((resolve) => {
+          const el = containerRef.current;
+          if (!el) {
+            resolve();
+            return;
+          }
+          gsap.killTweensOf(el);
+          if (captionRef.current) {
+            captionRef.current.textContent = caption ? caption.slice(0, 110) : '';
+            captionRef.current.style.display = caption ? 'block' : 'none';
+          }
+
+          const tl = gsap.timeline({
+            onComplete: () => resolve(),
+          });
+
+          // 1. Fly smoothly to `focus: [x, y]`
+          tl.to(el, {
+            x: targetXPx,
+            y: targetYPx,
+            opacity: 1,
+            scale: 1,
+            duration: 0.36,
+            ease: 'power2.out',
+          });
+
+          // 2. Ink ripple + playful pencil/wand stroke motion
+          if (rippleRef.current) {
+            tl.fromTo(
+              rippleRef.current,
+              { scale: 0.3, opacity: 0.85 },
+              { scale: 1.9, opacity: 0, duration: 0.42, ease: 'power2.out' },
+              '-=0.05'
+            );
+          }
+
+          if (wandRef.current && bodyRef.current) {
+            tl.to(
+              wandRef.current,
+              {
+                keyframes: [
+                  { rotation: -22, x: -5, y: 2, duration: 0.09 },
+                  { rotation: 18, x: 7, y: -3, duration: 0.09 },
+                  { rotation: -12, x: -3, y: 1, duration: 0.09 },
+                  { rotation: 0, x: 0, y: 0, duration: 0.09 },
+                ],
+                ease: 'sine.inOut',
+              },
+              '-=0.38'
+            );
+            tl.fromTo(
+              bodyRef.current,
+              { rotation: -6, scale: 1.06 },
+              { rotation: 0, scale: 1, duration: 0.32, ease: 'back.out(2)' },
+              '-=0.34'
+            );
+          }
+        }),
+      stepAside: (parkXPx: number, parkYPx: number) => {
+        const el = containerRef.current;
+        if (!el) return;
+        gsap.killTweensOf(el);
+        gsap.to(el, {
+          x: parkXPx,
+          y: parkYPx,
+          scale: 0.82,
+          opacity: 0,
+          duration: 0.42,
+          ease: 'power2.inOut',
+        });
+      },
+    }));
+
+    return (
+      <div
+        ref={containerRef}
+        style={{
+          top: 0,
+          left: 0,
+          opacity: 0,
+          transform: 'translate3d(40px, 40px, 0) scale(0.8)',
+          willChange: 'transform, opacity',
+        }}
+        className="pointer-events-none absolute z-30"
+        aria-hidden="true"
+      >
+        {/* Ink Ripple centered right at `[0, 0]` (the exact Mafs focus coordinate!) */}
+        <div
+          ref={rippleRef}
+          style={{ opacity: 0 }}
+          className="absolute -left-5 -top-5 w-10 h-10 rounded-full border-2 border-[#2563EB] bg-[#3B82F6]/20"
+        />
+
+        {/* Pencil / Wand Tip + Mirvik Sprite offset slightly above-right of the ink point */}
+        <div
+          ref={bodyRef}
+          className="relative -translate-y-12 translate-x-1 flex items-center gap-1.5"
+        >
+          {/* SVG Marker/Wand */}
+          <svg
+            ref={wandRef}
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="shrink-0 drop-shadow-sm"
+          >
+            <path
+              d="M4 20L8.5 18.5L19.2 7.8C19.8 7.2 19.8 6.2 19.2 5.6L18.4 4.8C17.8 4.2 16.8 4.2 16.2 4.8L5.5 15.5L4 20Z"
+              fill="#2563EB"
+              stroke="#1E3A8A"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <circle cx="4.3" cy="19.7" r="1.8" fill="#F59E0B" />
+          </svg>
+
+          <div className="w-14 h-14 rounded-full bg-white/90 backdrop-blur-sm border border-[#BFDBFE] shadow-[0_8px_22px_rgba(37,99,235,0.18)] p-1 flex items-center justify-center">
+            <img
+              src={`/mirvik/${pose}.webp`}
+              alt=""
+              draggable={false}
+              className="w-full h-full object-contain"
+            />
+          </div>
+
+          <div
+            ref={captionRef}
+            style={{ display: 'none' }}
+            className="hidden sm:block max-w-[230px] rounded-xl bg-[#0F172A]/90 text-white text-[11px] font-semibold leading-snug px-2.5 py-1.5 shadow-md"
+          />
+        </div>
+      </div>
+    );
+  }
+);
+FlyingMirvikArtist.displayName = 'FlyingMirvikArtist';
+
 export const MiniMirvikPointer: React.FC<{
   mood: MirvikMood;
   visible: boolean;

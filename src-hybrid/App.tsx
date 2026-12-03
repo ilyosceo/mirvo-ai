@@ -1,246 +1,315 @@
-import React, {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import gsap from 'gsap';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import 'mafs/core.css';
 import 'katex/dist/katex.min.css';
 import './index.css';
 import {
   AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  BookOpen,
   Loader2,
   Mic,
   PlusCircle,
   Send,
   Sparkles,
   Square,
-  Target,
   Volume2,
   VolumeX,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_BOARD_CONFIG,
-  INITIAL_LESSON_CHALLENGE,
+  DEFAULT_SESSION_METRICS,
   INTRO_GREETING_TITLE,
   INTRO_TOPIC_CHIPS,
   MIRVIK_TEN_MOODS,
-  type BoardChoreoAction,
-  type BoardConfig,
-  type BoardLayersConfig,
-  type BoardMode,
   type ChatMessage,
+  type ExamProgressState,
+  type LessonSession,
   type MirvikMood,
-  type StudentBoardSnapshot,
+  type MirvikStreamEvent,
+  type SessionBoardMetrics,
+  type SkillKind,
 } from './types/board';
-import {
-  compileMathExpression,
-  computeBoardTelemetry,
-  parseAndValidateBoardJson,
-} from './utils/mathEngine';
-import { mirvikReflexEngine, useMirvikReflex } from './utils/reflexEngine';
-import { MirvikApiError, requestMirvikLlmTurn } from './services/mirvikLlmService';
+import { mirvikReflexEngine } from './utils/reflexEngine';
+import { MirvikApiError, streamMirvikLessonTurn } from './services/mirvikLlmService';
 import { modalTtsPlayer } from './services/modalTtsService';
 import { startWavVoiceRecorder, type WavVoiceRecorderHandle } from './services/uzbekSttService';
-import { DevInspectorModal } from './components/DevInspectorModal';
+import { ExamPanel } from './components/ExamPanel';
 import { InlineMathText } from './components/Latex';
-import {
-  MathBoard,
-  type LiveBoardCoordinatesRef,
-  type MathBoardHandle,
-} from './components/MathBoard';
+import { MathBoard } from './components/MathBoard';
 import { MirvikMascot, type MirvikLookAt } from './components/MirvikMascot';
 
-type ViewStage = 'intro' | 'studio';
+const STORAGE_KEY = 'mirvo_timeline_sessions_v1';
 
-const VOICE_TEXT_SYNC_TIMEOUT_MS = 2400;
+const SKILL_LABELS_UZ: Record<SkillKind, string> = {
+  graph: 'Grafik va Analiz',
+  number_line: 'Son o‘qi va Ishoralar',
+  geometry: 'Geometriya va Vektorlar',
+  motion: 'Harakat va Jarayon',
+  algebra: 'Algebra va Tenglamalar',
+};
 
-/**
- * Picks natural multi-pose progression across sentences so Mirvik never looks frozen in 1 pose!
- */
-function resolveSentencePose(
-  baseMood: MirvikMood,
-  sentenceIdx: number,
-  totalSentences: number
-): MirvikMood {
-  if (sentenceIdx === 0 || totalSentences <= 1) {
-    return baseMood;
-  }
-  if (sentenceIdx === 1) {
-    if (baseMood === 'angry') return 'teasing';
-    if (baseMood === 'celebrate') return 'eureka';
-    if (baseMood === 'shocked') return 'eureka';
-    if (baseMood === 'calm') return 'teacher';
-    if (baseMood === 'eureka') return 'teacher';
-    return 'eureka';
-  }
-  // Closing challenge sentence
-  if (baseMood === 'celebrate') return 'friendly';
-  if (baseMood === 'angry') return 'deadpan';
-  return 'teasing';
-}
-
-interface FloatingMirvikStageHandle {
-  showInstantReflex: (mood: MirvikMood, bubbleHintUz?: string) => void;
-  setPoseOnly: (mood: MirvikMood) => void;
-  setSubtitleAndPose: (mood: MirvikMood, subtitleText: string) => void;
-}
-
-/**
- * Floating Live Mirvik Stage Overlay (Top-Right of the 88% Interactive Board):
- * - Replaces the distracting 40% chat history wall with ONE focused floating companion + live subtitle card!
- * - Self-contained state so 50ms reflex changes NEVER re-render `App` or `MathBoard`!
- * - Clicking Mirvik lets the learner playfully cycle poses / poke Mirvik!
- */
-const FloatingMirvikHud = forwardRef<
-  FloatingMirvikStageHandle,
-  {
-    isLoadingLlm: boolean;
-    isSpeaking: boolean;
-    mouthLevel: number;
-    lookAtRef: React.MutableRefObject<MirvikLookAt>;
-    onStopAudio: () => void;
-  }
->(({ isLoadingLlm, isSpeaking, mouthLevel, lookAtRef, onStopAudio }, ref) => {
-  const [mood, setMood] = useState<MirvikMood>('friendly');
-  const [reactionNonce, setReactionNonce] = useState<number>(0);
-  const [subtitleText, setSubtitleText] = useState<string>('');
-  const [reflexHint, setReflexHint] = useState<string | null>(null);
-  const [minimizedText, setMinimizedText] = useState<boolean>(false);
-  const hintTimerRef = useRef<number | null>(null);
-  const pokeIndexRef = useRef<number>(0);
-
-  useEffect(() => {
-    return () => {
-      if (hintTimerRef.current !== null) {
-        window.clearTimeout(hintTimerRef.current);
-      }
-    };
-  }, []);
-
-  useImperativeHandle(ref, () => ({
-    showInstantReflex: (nextMood: MirvikMood, bubbleHintUz?: string) => {
-      setMood(nextMood);
-      setReactionNonce((n) => n + 1);
-      if (hintTimerRef.current !== null) {
-        window.clearTimeout(hintTimerRef.current);
-        hintTimerRef.current = null;
-      }
-      if (bubbleHintUz) {
-        setReflexHint(bubbleHintUz);
-        hintTimerRef.current = window.setTimeout(() => {
-          setReflexHint(null);
-          hintTimerRef.current = null;
-        }, 2300);
-      }
-    },
-    setPoseOnly: (nextMood: MirvikMood) => {
-      setMood(nextMood);
-      setReactionNonce((n) => n + 1);
-    },
-    setSubtitleAndPose: (nextMood: MirvikMood, nextSubtitle: string) => {
-      if (hintTimerRef.current !== null) {
-        window.clearTimeout(hintTimerRef.current);
-        hintTimerRef.current = null;
-      }
-      setReflexHint(null);
-      setMinimizedText(false);
-      setMood(nextMood);
-      setReactionNonce((n) => n + 1);
-      setSubtitleText(nextSubtitle);
-    },
-  }));
-
-  const effectiveMood: MirvikMood = isLoadingLlm ? 'thinking' : mood;
-
-  const handlePokeMascot = () => {
-    if (isLoadingLlm) return;
-    pokeIndexRef.current = (pokeIndexRef.current + 1) % MIRVIK_TEN_MOODS.length;
-    const nextPose = MIRVIK_TEN_MOODS[pokeIndexRef.current];
-    setMood(nextPose);
-    setReactionNonce((n) => n + 1);
+function createEmptyExamProgress(): ExamProgressState {
+  return {
+    currentIndex: 0,
+    solvedIds: [],
+    attemptsByQuestion: {},
+    wrongAttempts: 0,
+    completed: false,
+    score: 0,
+    summaryUz: '',
   };
+}
 
-  return (
-    <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-start justify-end gap-2.5 max-w-[calc(100%-1.5rem)] sm:max-w-[460px]">
-      {/* Live Crisp Subtitle Bubble (Only current explanation — ZERO chat-wall clutter!) */}
-      {(isLoadingLlm || reflexHint || subtitleText) && (
-        <div className="pointer-events-auto min-w-0 rounded-2xl bg-white/95 backdrop-blur-md border border-[#DBEAFE] shadow-[0_10px_30px_rgba(15,23,42,0.09)] px-3.5 py-2.5 text-xs sm:text-[13.5px] text-[#0F172A] leading-relaxed">
-          {isLoadingLlm ? (
-            <div className="inline-flex items-center gap-2 font-bold text-[#2563EB]">
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              <span>Mirvik o‘ylayapti...</span>
-            </div>
-          ) : reflexHint ? (
-            <div className="font-extrabold text-[#1D4ED8]">{reflexHint}</div>
-          ) : minimizedText ? (
-            <button
-              type="button"
-              onClick={() => setMinimizedText(false)}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] cursor-pointer"
-            >
-              <span>Izohni ochish</span>
-              <ChevronDown className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <InlineMathText text={subtitleText} mathTone="cyan" />
-              <div className="flex items-center justify-end gap-2 pt-0.5">
-                {isSpeaking && (
-                  <button
-                    type="button"
-                    onClick={onStopAudio}
-                    className="h-6 px-2.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Square className="w-2.5 h-2.5 fill-current" />
-                    <span>To‘xta</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setMinimizedText(true)}
-                  className="h-6 px-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#64748B] text-[11px] font-semibold inline-flex items-center gap-0.5 cursor-pointer"
-                  title="Matnni yig‘ish"
-                >
-                  <ChevronUp className="w-3 h-3" />
-                  <span>Yig‘ish</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+function loadPersistedSessions(): LessonSession[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is LessonSession => Boolean(item && typeof item === 'object' && 'id' in item))
+      .map((s) => ({
+        ...s,
+        draws: Array.isArray(s.draws) ? s.draws : [],
+        exam: Array.isArray(s.exam) ? s.exam : [],
+        examProgress: s.examProgress || createEmptyExamProgress(),
+        status: s.status === 'streaming' ? 'ready' : s.status,
+      }));
+  } catch {
+    return [];
+  }
+}
 
-      {/* Hero 10-Pose Mirvik Companion (Click to poke & preview expressions!) */}
-      <button
-        type="button"
-        onClick={handlePokeMascot}
-        title="Mirvik (bosib turli holatlarini ko‘ring!)"
-        className="pointer-events-auto shrink-0 rounded-full p-1 bg-white/85 backdrop-blur-md border border-[#E2E8F0] shadow-[0_8px_24px_rgba(37,99,235,0.12)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+function savePersistedSessions(sessions: LessonSession[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions));
+  } catch {
+    // If localStorage hits browser quota after dozens of lessons, trim oldest serialized copy only in storage
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sessions.slice(-20)));
+    } catch {
+      // ignore storage restriction
+    }
+  }
+}
+
+interface LessonBlockProps {
+  index: number;
+  session: LessonSession;
+  isActiveStreaming: boolean;
+  isSpeaking: boolean;
+  mouthLevel: number;
+  isMuted: boolean;
+  onUpdateSession: (sessionId: string, updater: (prev: LessonSession) => LessonSession) => void;
+}
+
+/**
+ * Isolated Append-Only Lesson Block:
+ * - Owns its own 60 FPS `metricsRef`, `lookAtRef`, `MirvikMascot` mood, `MathBoard`, and `ExamPanel`!
+ * - Never erased when new topics are added below!
+ */
+const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
+  ({
+    index,
+    session,
+    isActiveStreaming,
+    isSpeaking,
+    mouthLevel,
+    isMuted,
+    onUpdateSession,
+  }) => {
+    const metricsRef = useRef<SessionBoardMetrics>({
+      ...DEFAULT_SESSION_METRICS,
+      ...session.lastMetrics,
+    });
+    const lookAtRef = useRef<MirvikLookAt>({ x: 0, y: 0 });
+
+    const [blockMood, setBlockMood] = useState<MirvikMood>(
+      session.hook?.mood || (isActiveStreaming ? 'thinking' : 'friendly')
+    );
+    const [reactionNonce, setReactionNonce] = useState<number>(1);
+    const [liveHintUz, setLiveHintUz] = useState<string | null>(null);
+    const [drawsFinished, setDrawsFinished] = useState<boolean>(!isActiveStreaming);
+    const pokeIdxRef = useRef<number>(0);
+
+    // Update mascot immediately when `hook` arrives on stream!
+    useEffect(() => {
+      if (session.hook?.mood) {
+        setBlockMood(session.hook.mood);
+        setReactionNonce((n) => n + 1);
+      }
+    }, [session.hook?.mood]);
+
+    useEffect(() => {
+      if (!isActiveStreaming) {
+        setDrawsFinished(true);
+      }
+    }, [isActiveStreaming]);
+
+    const handleMetricsCommit = useCallback(
+      (committed: SessionBoardMetrics) => {
+        onUpdateSession(session.id, (prev) => ({
+          ...prev,
+          lastMetrics: committed,
+        }));
+      },
+      [onUpdateSession, session.id]
+    );
+
+    const handleProgressChange = useCallback(
+      (nextProgress: ExamProgressState) => {
+        onUpdateSession(session.id, (prev) => ({
+          ...prev,
+          examProgress: nextProgress,
+        }));
+      },
+      [onUpdateSession, session.id]
+    );
+
+    const handleMirvikExamFeedback = useCallback(
+      (
+        mood: MirvikMood,
+        hintOrPraiseUz: string,
+        isCorrect: boolean,
+        isExamDone?: boolean
+      ) => {
+        setBlockMood(mood);
+        setReactionNonce((n) => n + 1);
+        setLiveHintUz(hintOrPraiseUz);
+
+        if (isCorrect) {
+          mirvikReflexEngine.playClip('bullseye', {
+            bypassCooldown: true,
+            isMuted,
+            isMainSpeaking: isSpeaking,
+          });
+          if (isExamDone && !isMuted) {
+            void modalTtsPlayer.speak(hintOrPraiseUz, 'celebrate', isMuted);
+          }
+        } else {
+          mirvikReflexEngine.playClip(mood === 'angry' ? 'deadpan' : 'overshoot_1', {
+            bypassCooldown: true,
+            isMuted,
+            isMainSpeaking: isSpeaking,
+          });
+        }
+      },
+      [isMuted, isSpeaking]
+    );
+
+    const handlePoke = () => {
+      pokeIdxRef.current = (pokeIdxRef.current + 1) % MIRVIK_TEN_MOODS.length;
+      setBlockMood(MIRVIK_TEN_MOODS[pokeIdxRef.current]);
+      setReactionNonce((n) => n + 1);
+    };
+
+    const showExam =
+      session.exam.length > 0 && (drawsFinished || session.status === 'ready');
+
+    return (
+      <section
+        id={`session-${session.id}`}
+        className="w-full rounded-[28px] bg-[#FDFEFE] border border-[#E2E8F0] shadow-[0_12px_36px_rgba(15,23,42,0.05)] p-3.5 sm:p-5 flex flex-col gap-3.5"
       >
-        <MirvikMascot
-          mood={effectiveMood}
-          reactionNonce={reactionNonce}
-          isSpeaking={isSpeaking}
-          mouthLevel={mouthLevel}
-          lookAtRef={lookAtRef}
-          size={92}
-        />
-      </button>
-    </div>
-  );
-});
-FloatingMirvikHud.displayName = 'FloatingMirvikHud';
+        {/* Top Row: Lesson Number + Topic + Hook Bubble + Live 10-Pose Mirvik */}
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="flex flex-col gap-2 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-full bg-[#2563EB] text-white text-[11px] font-extrabold tracking-wide">
+                {`${index + 1}-dars`}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-bold">
+                {SKILL_LABELS_UZ[session.skill] || 'Matematika'}
+              </span>
+              {session.examProgress.completed && (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#DCFCE7] border border-[#86EFAC] text-[#15803D] text-[11px] font-extrabold">
+                  {`Baho: ${session.examProgress.score}/100`}
+                </span>
+              )}
+            </div>
+
+            <h2 className="font-display text-base sm:text-lg font-extrabold text-[#0F172A] leading-snug">
+              {session.topicPrompt}
+            </h2>
+
+            {/* Hook / Live Mirvik Speech Bubble */}
+            <div className="rounded-2xl bg-white border border-[#DBEAFE] px-3.5 py-2.5 text-xs sm:text-[13.5px] text-[#0F172A] leading-relaxed shadow-2xs">
+              {session.hook ? (
+                <div className="flex flex-col gap-1">
+                  <InlineMathText text={session.hook.text} mathTone="cyan" />
+                  {liveHintUz && (
+                    <div className="mt-1 pt-1 border-t border-[#EFF6FF] text-xs font-bold text-[#1D4ED8]">
+                      <InlineMathText text={liveHintUz} mathTone="green" />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="inline-flex items-center gap-2 font-bold text-[#2563EB]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Mirvik hayotiy misol va chizmani tayyorlayapti...</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Interactive 10-Pose Mirvik Companion for this Lesson */}
+          <button
+            type="button"
+            onClick={handlePoke}
+            title="Mirvik (bosib qiyofalarini ko‘ring)"
+            className="self-end sm:self-start shrink-0 rounded-full p-1 bg-white border border-[#E2E8F0] shadow-[0_8px_22px_rgba(37,99,235,0.10)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+          >
+            <MirvikMascot
+              mood={isActiveStreaming && !session.hook ? 'thinking' : blockMood}
+              reactionNonce={reactionNonce}
+              isSpeaking={isActiveStreaming && isSpeaking}
+              mouthLevel={isActiveStreaming ? mouthLevel : 0}
+              lookAtRef={lookAtRef}
+              size={84}
+            />
+          </button>
+        </div>
+
+        {/* Progressive Generative Mafs Board */}
+        {session.draws.length > 0 ? (
+          <MathBoard
+            sessionId={session.id}
+            draws={session.draws}
+            animateNewDraws={isActiveStreaming}
+            artistMood={blockMood === 'angry' ? 'teacher' : blockMood}
+            initialMetrics={session.lastMetrics}
+            metricsRef={metricsRef}
+            lookAtRef={lookAtRef}
+            onMetricsCommit={handleMetricsCommit}
+            onAllDrawsRevealed={() => setDrawsFinished(true)}
+          />
+        ) : (
+          isActiveStreaming && (
+            <div className="h-[240px] rounded-[22px] border border-dashed border-[#CBD5E1] bg-white/70 flex flex-col items-center justify-center gap-2 text-xs font-bold text-[#64748B]">
+              <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
+              <span>Doska chizilmoqda...</span>
+            </div>
+          )
+        )}
+
+        {/* Sequential Exam Panel + 0-100 Final Grade Card */}
+        {showExam && (
+          <ExamPanel
+            questions={session.exam}
+            progress={session.examProgress}
+            metricsRef={metricsRef}
+            isSpeaking={isSpeaking}
+            mouthLevel={mouthLevel}
+            onProgressChange={handleProgressChange}
+            onMirvikFeedback={handleMirvikExamFeedback}
+          />
+        )}
+      </section>
+    );
+  }
+);
+LessonSessionBlock.displayName = 'LessonSessionBlock';
 
 export const App: React.FC = () => {
   const isDevQueryEnabled = useMemo(() => {
@@ -248,18 +317,10 @@ export const App: React.FC = () => {
     return new URLSearchParams(window.location.search).get('dev') === '1';
   }, []);
 
-  const [viewStage, setViewStage] = useState<ViewStage>('intro');
-  const [studioTransitionNonce, setStudioTransitionNonce] = useState<number>(0);
+  const [sessions, setSessions] = useState<LessonSession[]>(() => loadPersistedSessions());
+  const [activeStreamingId, setActiveStreamingId] = useState<string | null>(null);
 
-  const [config, setConfig] = useState<BoardConfig>(DEFAULT_BOARD_CONFIG);
-  const [challengeText, setChallengeText] = useState<string>(INITIAL_LESSON_CHALLENGE);
-  const [introMood, setIntroMood] = useState<MirvikMood>('friendly');
-  const [introReactionNonce, setIntroReactionNonce] = useState<number>(0);
-
-  // Kept in ref/memory for 8-turn LLM context without rendering a distracting chat history wall!
-  const historyRef = useRef<ChatMessage[]>([]);
   const [inputText, setInputText] = useState<string>('');
-  const [isLoadingLlm, setIsLoadingLlm] = useState<boolean>(false);
   const [errorState, setErrorState] = useState<{
     studentMessage: string;
     devMessage: string;
@@ -269,589 +330,186 @@ export const App: React.FC = () => {
   const [mouthLevel, setMouthLevel] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
-  const [devOpen, setDevOpen] = useState<boolean>(false);
 
-  // Autonomous teaching choreography state
-  const [isAutoTeaching, setIsAutoTeaching] = useState<boolean>(false);
-  const [autoTeachingTarget, setAutoTeachingTarget] = useState<
-    'x' | 'b' | 'a' | 'deg' | 'v2'
-  >('x');
-  const [autoTeachingMood, setAutoTeachingMood] = useState<MirvikMood>('teacher');
-
-  const liveBoardRef = useRef<LiveBoardCoordinatesRef>({
-    scene_type: DEFAULT_BOARD_CONFIG.scene_type,
-    fn: DEFAULT_BOARD_CONFIG.fn,
-    mode: DEFAULT_BOARD_CONFIG.mode,
-    x: DEFAULT_BOARD_CONFIG.x,
-    y: 0.72,
-    derivative: 0.7,
-    a: DEFAULT_BOARD_CONFIG.pythagoras.a,
-    b: DEFAULT_BOARD_CONFIG.pythagoras.b,
-    c: 5.0,
-    integral: 2.0,
-    deg: DEFAULT_BOARD_CONFIG.theta_deg,
-    sin: 0.707,
-    cos: 0.707,
-    v1: DEFAULT_BOARD_CONFIG.vectors.v1,
-    v2: DEFAULT_BOARD_CONFIG.vectors.v2,
-    sum: [3.5, 3.2],
-    functions: ['sin(x)'],
-    isNearExtremum: false,
-  });
-  const lookAtRef = useRef<MirvikLookAt>({ x: DEFAULT_BOARD_CONFIG.x, y: 0.72 });
-  const mathBoardRef = useRef<MathBoardHandle | null>(null);
-  const floatingHudRef = useRef<FloatingMirvikStageHandle | null>(null);
-  const activeMoodRef = useRef<MirvikMood>('friendly');
-
-  const patienceRef = useRef<number>(85);
-  const attemptsRef = useRef<number>(0);
-
-  const studioStageRef = useRef<HTMLElement | null>(null);
-  const introCardRef = useRef<HTMLDivElement | null>(null);
+  const timelineScrollRef = useRef<HTMLElement | null>(null);
+  const bottomInputRef = useRef<HTMLInputElement | null>(null);
   const wavRecorderRef = useRef<WavVoiceRecorderHandle | null>(null);
-  const choreoTimelineRef = useRef<gsap.core.Timeline | null>(null);
-  const pendingRevealTimerRef = useRef<number | null>(null);
-  const turnSeqRef = useRef<number>(0);
+  const streamAbortRef = useRef<AbortController | null>(null);
   const mutedRef = useRef<boolean>(isMuted);
   mutedRef.current = isMuted;
 
-  const model = useMemo(() => compileMathExpression(config.fn), [config.fn]);
-
-  const clearPendingRevealTimer = useCallback(() => {
-    if (pendingRevealTimerRef.current !== null) {
-      window.clearTimeout(pendingRevealTimerRef.current);
-      pendingRevealTimerRef.current = null;
-    }
-  }, []);
-
-  const stopChoreography = useCallback(() => {
-    if (choreoTimelineRef.current) {
-      choreoTimelineRef.current.kill();
-      choreoTimelineRef.current = null;
-    }
-    setIsAutoTeaching(false);
-  }, []);
-
-  const handleReflexMood = useCallback(
-    (nextMood: MirvikMood, bubbleHintUz?: string) => {
-      activeMoodRef.current = nextMood;
-      if (viewStage === 'studio') {
-        floatingHudRef.current?.showInstantReflex(nextMood, bubbleHintUz);
-      } else {
-        setIntroMood(nextMood);
-        setIntroReactionNonce((n) => n + 1);
-      }
-    },
-    [viewStage]
-  );
-
-  const {
-    triggerThinkingReflex,
-    handleStudentPointDrag,
-    resetReflexZonesForNewBoard,
-  } = useMirvikReflex({
-    enabled: viewStage === 'studio',
-    sceneType: config.scene_type,
-    mode: config.mode,
-    currentMood: activeMoodRef.current,
-    isMainSpeaking: isSpeaking,
-    isMuted,
-    isAutoTeaching,
-    isLoadingLlm,
-    isRecordingVoice,
-    onReflexMood: handleReflexMood,
-  });
+  // Persist append-only `sessions[]` into `localStorage` on every change
+  useEffect(() => {
+    savePersistedSessions(sessions);
+  }, [sessions]);
 
   useEffect(() => {
+    mirvikReflexEngine.installGlobalUnlock();
+    void mirvikReflexEngine.preloadAll();
+
     modalTtsPlayer.setListener((speaking, level) => {
       setIsSpeaking(speaking);
       setMouthLevel(level);
     });
+
     return () => {
-      clearPendingRevealTimer();
-      stopChoreography();
+      streamAbortRef.current?.abort();
       modalTtsPlayer.stop();
       mirvikReflexEngine.stopActiveClip();
       modalTtsPlayer.setListener(null);
       wavRecorderRef.current?.cancel();
     };
-  }, [clearPendingRevealTimer, stopChoreography]);
-
-  // 0.4s GPU-only GSAP Full-Focus Studio entrance
-  useLayoutEffect(() => {
-    if (viewStage !== 'studio' || studioTransitionNonce === 0) return;
-    const ctx = gsap.context(() => {
-      if (studioStageRef.current) {
-        gsap.fromTo(
-          studioStageRef.current,
-          { opacity: 0, scale: 0.975 },
-          {
-            opacity: 1,
-            scale: 1,
-            duration: 0.38,
-            ease: 'power2.out',
-            clearProps: 'transform',
-          }
-        );
-      }
-    });
-    return () => ctx.revert();
-  }, [viewStage, studioTransitionNonce]);
-
-  useLayoutEffect(() => {
-    if (viewStage !== 'intro' || !introCardRef.current) return;
-    const ctx = gsap.context(() => {
-      gsap.fromTo(
-        introCardRef.current,
-        { opacity: 0, y: 14, scale: 0.985 },
-        {
-          opacity: 1,
-          y: 0,
-          scale: 1,
-          duration: 0.34,
-          ease: 'power2.out',
-          clearProps: 'transform',
-        }
-      );
-    });
-    return () => ctx.revert();
-  }, [viewStage]);
-
-  const runBoardChoreography = useCallback(
-    (
-      actions: BoardChoreoAction[],
-      sceneType: BoardConfig['scene_type'],
-      startState: {
-        x: number;
-        a: number;
-        b: number;
-        deg: number;
-        v2: [number, number];
-      },
-      baseMood: MirvikMood
-    ) => {
-      stopChoreography();
-      if (sceneType === 'chalkboard') return;
-
-      const validSteps = actions.filter(
-        (a) =>
-          typeof a.move_x === 'number' ||
-          typeof a.move_b === 'number' ||
-          typeof a.move_a === 'number' ||
-          typeof a.move_deg === 'number' ||
-          Array.isArray(a.move_v2)
-      );
-      if (validSteps.length === 0) return;
-
-      const proxy = {
-        x: startState.x,
-        a: startState.a,
-        b: startState.b,
-        deg: startState.deg,
-        v2x: startState.v2[0],
-        v2y: startState.v2[1],
-      };
-
-      setIsAutoTeaching(true);
-      setAutoTeachingMood(baseMood);
-
-      const tl = gsap.timeline({
-        onComplete: () => {
-          choreoTimelineRef.current = null;
-          setIsAutoTeaching(false);
-        },
-      });
-      choreoTimelineRef.current = tl;
-
-      let cursorSec = 0;
-      validSteps.forEach((step, idx) => {
-        const rawDelay = Math.max(0, Number(step.delay) || 0);
-        const startAt =
-          idx === 0
-            ? Math.min(1.2, rawDelay)
-            : rawDelay > cursorSec
-              ? Math.min(cursorSec + 1.8, rawDelay)
-              : cursorSec + Math.max(0.18, Math.min(1.2, rawDelay));
-
-        const targetHandle: 'x' | 'b' | 'a' | 'deg' | 'v2' =
-          typeof step.move_deg === 'number'
-            ? 'deg'
-            : Array.isArray(step.move_v2)
-              ? 'v2'
-              : typeof step.move_b === 'number'
-                ? 'b'
-                : typeof step.move_a === 'number'
-                  ? 'a'
-                  : 'x';
-
-        tl.call(
-          () => {
-            setAutoTeachingTarget(targetHandle);
-            if (step.mood) {
-              setAutoTeachingMood(step.mood);
-              activeMoodRef.current = step.mood;
-              floatingHudRef.current?.setPoseOnly(step.mood);
-            }
-          },
-          [],
-          startAt
-        );
-
-        const duration = 0.95;
-        tl.to(
-          proxy,
-          {
-            x: typeof step.move_x === 'number' ? step.move_x : proxy.x,
-            a: typeof step.move_a === 'number' ? step.move_a : proxy.a,
-            b: typeof step.move_b === 'number' ? step.move_b : proxy.b,
-            deg: typeof step.move_deg === 'number' ? step.move_deg : proxy.deg,
-            v2x: Array.isArray(step.move_v2) ? step.move_v2[0] : proxy.v2x,
-            v2y: Array.isArray(step.move_v2) ? step.move_v2[1] : proxy.v2y,
-            duration,
-            ease: 'sine.inOut',
-            onUpdate: () => {
-              if (sceneType === 'unit_circle') {
-                mathBoardRef.current?.setInteractivePosition({ deg: proxy.deg });
-              } else if (sceneType === 'vectors') {
-                mathBoardRef.current?.setInteractivePosition({ v2: [proxy.v2x, proxy.v2y] });
-              } else if (sceneType === 'pythagoras' || sceneType === 'integral') {
-                mathBoardRef.current?.setInteractivePosition({ a: proxy.a, b: proxy.b });
-              } else {
-                mathBoardRef.current?.setInteractivePosition({ x: proxy.x });
-              }
-            },
-          },
-          startAt
-        );
-
-        cursorSec = startAt + duration;
-      });
-
-      tl.to({}, { duration: 0.45 });
-    },
-    [stopChoreography]
-  );
-
-  const applyBoardJson = useCallback(
-    (input: string | BoardConfig): { ok: boolean; errorUz?: string } => {
-      stopChoreography();
-      if (typeof input === 'string') {
-        const res = parseAndValidateBoardJson(input);
-        if (!res.ok || !res.config) {
-          return { ok: false, errorUz: res.errorUz };
-        }
-        setConfig(res.config);
-        return { ok: true };
-      }
-      const probe = compileMathExpression(input.fn);
-      if (!probe.ok) {
-        return { ok: false, errorUz: probe.errorUz || 'Formula xatosi.' };
-      }
-      setConfig({
-        ...input,
-        engine: 'mafs_calculus',
-        fn: probe.normalizedExpr,
-      });
-      return { ok: true };
-    },
-    [stopChoreography]
-  );
-
-  const handleStopAudio = useCallback(() => {
-    modalTtsPlayer.stop();
   }, []);
 
-  const handleToggleMute = useCallback(() => {
-    setIsMuted((prev) => {
-      const next = !prev;
-      if (next) {
-        modalTtsPlayer.stop();
-        mirvikReflexEngine.stopActiveClip();
+  const updateSessionById = useCallback(
+    (sessionId: string, updater: (prev: LessonSession) => LessonSession) => {
+      setSessions((prev) => prev.map((s) => (s.id === sessionId ? updater(s) : s)));
+    },
+    []
+  );
+
+  const scrollToSession = useCallback((sessionId: string) => {
+    window.setTimeout(() => {
+      const el = document.getElementById(`session-${sessionId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }
-      return next;
-    });
+    }, 60);
   }, []);
 
-  const handleResetToNewTopic = useCallback(() => {
-    turnSeqRef.current += 1;
-    clearPendingRevealTimer();
-    stopChoreography();
-    modalTtsPlayer.stop();
-    mirvikReflexEngine.stopActiveClip();
-    wavRecorderRef.current?.cancel();
-    wavRecorderRef.current = null;
-    setIsRecordingVoice(false);
-    setIsLoadingLlm(false);
-    setErrorState(null);
-    historyRef.current = [];
-    setInputText('');
-    activeMoodRef.current = 'friendly';
-    setIntroMood('friendly');
-    attemptsRef.current = 0;
-    setViewStage('intro');
-  }, [clearPendingRevealTimer, stopChoreography]);
+  /**
+   * Starts a brand-new lesson block APPENDED below all previous lessons (NEVER deletes history!).
+   */
+  const startNewStreamingLesson = useCallback(
+    async (opts: { text?: string; audioBase64?: string }) => {
+      if (activeStreamingId) return;
 
-  const executeStudentTurn = useCallback(
-    async (opts: { text?: string; audioBase64?: string; isCheckAction?: boolean }) => {
-      if (isLoadingLlm) return;
+      const cleanText = (opts.text || '').trim();
+      const hasAudio = Boolean(opts.audioBase64 && opts.audioBase64.length > 64);
+      if (!cleanText && !hasAudio) return;
 
-      clearPendingRevealTimer();
-      stopChoreography();
-      modalTtsPlayer.stop();
+      setErrorState(null);
+      mirvikReflexEngine.stopActiveClip();
+      mirvikReflexEngine.unlockAndPreload();
       modalTtsPlayer.unlockAudio();
       modalTtsPlayer.triggerIntentPrewarm();
-      setErrorState(null);
+      modalTtsPlayer.startStreamQueue(mutedRef.current);
 
-      const cleanUserText = (opts.text || '').trim();
-      const hasAudio = Boolean(opts.audioBase64 && opts.audioBase64.length > 64);
-      if (!opts.isCheckAction && !cleanUserText && !hasAudio) return;
+      const newSessionId = `les-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const initialTitle = cleanText || 'Ovozli savol...';
 
-      const myTurnId = ++turnSeqRef.current;
+      // Build compact prior context from previous sessions without mutating them
+      const priorHistory: ChatMessage[] = sessions.slice(-4).flatMap((s) => [
+        { id: `u-${s.id}`, role: 'user' as const, content: s.topicPrompt },
+        {
+          id: `a-${s.id}`,
+          role: 'assistant' as const,
+          content: s.hook?.text || s.topicPrompt,
+        },
+      ]);
 
-      // 0ms visual switch to `thinking` pose
-      triggerThinkingReflex();
+      const freshSession: LessonSession = {
+        id: newSessionId,
+        createdAt: Date.now(),
+        topicPrompt: initialTitle,
+        skill: 'graph',
+        hook: null,
+        draws: [],
+        exam: [],
+        examProgress: createEmptyExamProgress(),
+        status: 'streaming',
+      };
 
-      const live = liveBoardRef.current;
-      const isCheck = Boolean(opts.isCheckAction);
-      const nextAttempts = isCheck
-        ? live.isNearExtremum
-          ? attemptsRef.current
-          : attemptsRef.current + 1
-        : attemptsRef.current;
+      // STRICT APPEND-ONLY: `[...prev, freshSession]` — never clears previous lessons!
+      setSessions((prev) => [...prev, freshSession]);
+      setActiveStreamingId(newSessionId);
+      scrollToSession(newSessionId);
 
-      const priorHistory = historyRef.current.slice(-8);
-      setIsLoadingLlm(true);
+      const abortController = new AbortController();
+      streamAbortRef.current = abortController;
 
-      let snapshot: StudentBoardSnapshot;
-      if (live.scene_type === 'pythagoras') {
-        snapshot = {
-          scene_type: 'pythagoras',
-          a: live.a,
-          b: live.b,
-          c: live.c,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else if (live.scene_type === 'unit_circle') {
-        snapshot = {
-          scene_type: 'unit_circle',
-          deg: live.deg,
-          sin: live.sin,
-          cos: live.cos,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else if (live.scene_type === 'vectors') {
-        snapshot = {
-          scene_type: 'vectors',
-          v1: live.v1,
-          v2: live.v2,
-          sum: live.sum,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else if (live.scene_type === 'functions') {
-        snapshot = {
-          scene_type: 'functions',
-          fn: live.fn,
-          x: live.x,
-          y: live.y,
-          functions: live.functions,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else if (live.scene_type === 'integral') {
-        snapshot = {
-          scene_type: 'integral',
-          fn: live.fn,
-          mode: 'integral',
-          a: live.a,
-          b: live.b,
-          integral: live.integral,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else if (live.scene_type === 'chalkboard') {
-        snapshot = {
-          scene_type: 'chalkboard',
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      } else {
-        snapshot = {
-          scene_type: 'derivative',
-          fn: live.fn,
-          mode: 'derivative',
-          x: live.x,
-          y: live.y,
-          derivative: live.derivative,
-          isNearExtremum: live.isNearExtremum,
-          attempts: nextAttempts,
-          patience: patienceRef.current,
-        };
-      }
+      const handleStreamEvent = (ev: MirvikStreamEvent) => {
+        if (ev.type === 'hook') {
+          updateSessionById(newSessionId, (prev) => ({
+            ...prev,
+            skill: ev.skill,
+            topicPrompt: !cleanText && ev.transcript ? ev.transcript : prev.topicPrompt,
+            hook: {
+              mood: ev.mood,
+              text: ev.text,
+              speech: ev.speech,
+            },
+          }));
+          if (!mutedRef.current && ev.speech) {
+            modalTtsPlayer.enqueueStreamSpeech(ev.speech, ev.mood);
+          }
+          return;
+        }
+
+        if (ev.type === 'draw') {
+          updateSessionById(newSessionId, (prev) => {
+            if (prev.draws.some((d) => d.id === ev.id)) return prev;
+            return {
+              ...prev,
+              draws: [...prev.draws, ev],
+            };
+          });
+          if (!mutedRef.current && ev.speech) {
+            modalTtsPlayer.enqueueStreamSpeech(ev.speech, 'teacher');
+          }
+          return;
+        }
+
+        if (ev.type === 'exam') {
+          updateSessionById(newSessionId, (prev) => ({
+            ...prev,
+            exam: ev.questions,
+          }));
+        }
+      };
 
       try {
-        const result = await requestMirvikLlmTurn({
-          userText: cleanUserText || (isCheck ? 'Tekshirib ko‘r-chi!' : ''),
+        await streamMirvikLessonTurn({
+          userText: cleanText,
           audioBase64: opts.audioBase64,
-          isCheckAction: isCheck,
           messages: priorHistory,
-          boardState: snapshot,
-          currentChallenge: challengeText,
+          signal: abortController.signal,
+          onEvent: handleStreamEvent,
         });
 
-        if (myTurnId !== turnSeqRef.current) return;
-
-        // Record full 8-turn memory in ref so LLM never repeats itself
-        const recordedUserText =
-          cleanUserText || result.transcript || (isCheck ? 'Tekshirib ko‘r-chi!' : 'Ovozli savol');
-        historyRef.current = [
-          ...historyRef.current.slice(-7),
-          { id: `u-${Date.now()}`, role: 'user', content: recordedUserText },
-          { id: `a-${Date.now()}`, role: 'assistant', content: result.display_text },
-        ];
-
-        patienceRef.current = Math.max(
-          5,
-          Math.min(100, patienceRef.current + result.patience_delta)
-        );
-        if (result.mood === 'celebrate' || result.mood === 'teacher' || result.mood === 'calm') {
-          attemptsRef.current = 0;
-        } else if (isCheck) {
-          attemptsRef.current = nextAttempts;
-        }
-
-        const targetScene = result.board_update.should_update
-          ? result.board_update.scene_type
-          : config.scene_type;
-
-        const nextX = result.board_update.should_update ? result.board_update.x : live.x;
-        const nextA = result.board_update.should_update
-          ? targetScene === 'pythagoras'
-            ? result.board_update.pythagoras.a
-            : result.board_update.bounds[0]
-          : live.a;
-        const nextB = result.board_update.should_update
-          ? targetScene === 'pythagoras'
-            ? result.board_update.pythagoras.b
-            : result.board_update.bounds[1]
-          : live.b;
-        const nextDeg = result.board_update.should_update
-          ? result.board_update.theta_deg
-          : live.deg;
-        const nextV2: [number, number] = result.board_update.should_update
-          ? result.board_update.vectors.v2
-          : live.v2;
-
-        // 1. Update board immediately — clearing any stale parabola/challenge on topic switch!
-        if (result.board_update.should_update) {
-          const nextCompiled = compileMathExpression(result.board_update.fn);
-          resetReflexZonesForNewBoard(nextX, nextCompiled.derivAt(nextX));
-          setConfig({
-            engine: 'mafs_calculus',
-            scene_type: result.board_update.scene_type,
-            fn: result.board_update.fn,
-            mode: result.board_update.mode,
-            x: result.board_update.x,
-            bounds: result.board_update.bounds,
-            layers: result.board_update.layers,
-            pythagoras: result.board_update.pythagoras,
-            theta_deg: result.board_update.theta_deg,
-            vectors: result.board_update.vectors,
-            functions: result.board_update.functions,
-            steps: result.board_update.steps,
-          });
-          setChallengeText(result.board_update.challenge);
-        } else if (
-          result.board_update.challenge &&
-          result.board_update.challenge !== challengeText
-        ) {
-          setChallengeText(result.board_update.challenge);
-        }
-
-        if (viewStage === 'intro') {
-          setViewStage('studio');
-          setStudioTransitionNonce((n) => n + 1);
-        }
-
-        let revealed = false;
-        const revealTurnTextAndChoreo = () => {
-          if (revealed || myTurnId !== turnSeqRef.current) return;
-          revealed = true;
-          clearPendingRevealTimer();
-          mirvikReflexEngine.stopActiveClip();
-          activeMoodRef.current = result.mood;
-          setIntroMood(result.mood);
-          setIsLoadingLlm(false);
-          requestAnimationFrame(() => {
-            floatingHudRef.current?.setSubtitleAndPose(result.mood, result.display_text);
-          });
-          if (result.actions.length > 0) {
-            runBoardChoreography(
-              result.actions,
-              targetScene,
-              { x: nextX, a: nextA, b: nextB, deg: nextDeg, v2: nextV2 },
-              result.mood
-            );
-          }
-        };
-
-        // 2. Sync subtitle reveal + multi-pose sentence progression with voice playback!
-        if (mutedRef.current || !result.speech.trim()) {
-          revealTurnTextAndChoreo();
-        } else {
-          pendingRevealTimerRef.current = window.setTimeout(
-            revealTurnTextAndChoreo,
-            VOICE_TEXT_SYNC_TIMEOUT_MS
-          );
-          void modalTtsPlayer.speak(
-            result.speech,
-            result.mood,
-            false,
-            revealTurnTextAndChoreo,
-            (sentIdx, totalSents) => {
-              if (myTurnId !== turnSeqRef.current) return;
-              const poseForSentence = resolveSentencePose(result.mood, sentIdx, totalSents);
-              activeMoodRef.current = poseForSentence;
-              floatingHudRef.current?.setPoseOnly(poseForSentence);
-            }
-          );
-        }
+        updateSessionById(newSessionId, (prev) => ({
+          ...prev,
+          status: 'ready',
+        }));
       } catch (err: unknown) {
-        if (myTurnId !== turnSeqRef.current) return;
-        clearPendingRevealTimer();
-        setIsLoadingLlm(false);
-        activeMoodRef.current = 'friendly';
-        floatingHudRef.current?.setPoseOnly('friendly');
-        setIntroMood('friendly');
-        modalTtsPlayer.stop();
+        updateSessionById(newSessionId, (prev) =>
+          prev.draws.length > 0 || prev.hook
+            ? { ...prev, status: 'ready' }
+            : { ...prev, status: 'error' }
+        );
+        // Remove empty errored stub only if zero content arrived
+        setSessions((prev) =>
+          prev.filter((s) => !(s.id === newSessionId && !s.hook && s.draws.length === 0))
+        );
+
         if (err instanceof MirvikApiError) {
           setErrorState({
             studentMessage: err.studentMessage,
             devMessage: err.devMessage,
           });
         } else {
-          const fallbackMsg =
-            'Mirvik bilan aloqa o‘rnatishda xatolik yuz berdi. Qayta urinib ko‘ring.';
+          const msg = 'Mirvik bilan aloqa uzildi. Iltimos, qayta urinib ko‘ring.';
           setErrorState({
-            studentMessage: fallbackMsg,
-            devMessage: err instanceof Error ? err.message : fallbackMsg,
+            studentMessage: msg,
+            devMessage: err instanceof Error ? err.message : msg,
           });
         }
+      } finally {
+        setActiveStreamingId(null);
+        streamAbortRef.current = null;
       }
     },
-    [
-      challengeText,
-      clearPendingRevealTimer,
-      config.scene_type,
-      isLoadingLlm,
-      resetReflexZonesForNewBoard,
-      runBoardChoreography,
-      stopChoreography,
-      triggerThinkingReflex,
-      viewStage,
-    ]
+    [activeStreamingId, scrollToSession, sessions, updateSessionById]
   );
 
   const stopVoiceAndSend = useCallback(async () => {
@@ -861,12 +519,12 @@ export const App: React.FC = () => {
     setIsRecordingVoice(false);
     const wavBase64 = await active.stopAndEncodeWav();
     if (wavBase64) {
-      void executeStudentTurn({ audioBase64: wavBase64 });
+      void startNewStreamingLesson({ audioBase64: wavBase64 });
     }
-  }, [executeStudentTurn]);
+  }, [startNewStreamingLesson]);
 
   const handleToggleVoiceMic = useCallback(async () => {
-    if (isLoadingLlm) return;
+    if (activeStreamingId) return;
 
     modalTtsPlayer.stop();
     mirvikReflexEngine.stopActiveClip();
@@ -889,7 +547,7 @@ export const App: React.FC = () => {
       onAutoStop: (wavBase64) => {
         wavRecorderRef.current = null;
         setIsRecordingVoice(false);
-        void executeStudentTurn({ audioBase64: wavBase64 });
+        void startNewStreamingLesson({ audioBase64: wavBase64 });
       },
     });
 
@@ -897,7 +555,7 @@ export const App: React.FC = () => {
       wavRecorderRef.current = handle;
       setIsRecordingVoice(true);
     }
-  }, [executeStudentTurn, isLoadingLlm, isRecordingVoice, stopVoiceAndSend]);
+  }, [activeStreamingId, isRecordingVoice, startNewStreamingLesson, stopVoiceAndSend]);
 
   const handleInputChange = useCallback((val: string) => {
     setInputText(val);
@@ -909,7 +567,7 @@ export const App: React.FC = () => {
   const handleFormSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
-      if (isLoadingLlm) return;
+      if (activeStreamingId) return;
       if (isRecordingVoice && wavRecorderRef.current) {
         void stopVoiceAndSend();
         return;
@@ -917,144 +575,73 @@ export const App: React.FC = () => {
       const q = inputText.trim();
       if (!q) return;
       setInputText('');
-      void executeStudentTurn({ text: q });
+      void startNewStreamingLesson({ text: q });
     },
-    [executeStudentTurn, inputText, isLoadingLlm, isRecordingVoice, stopVoiceAndSend]
+    [activeStreamingId, inputText, isRecordingVoice, startNewStreamingLesson, stopVoiceAndSend]
   );
 
-  const handleCheckChallenge = useCallback(() => {
-    void executeStudentTurn({ isCheckAction: true });
-  }, [executeStudentTurn]);
-
-  const handleDevFormula = useCallback(
-    (nextFn: string, presetPatch?: { x: number; bounds: [number, number] }): string | null => {
-      stopChoreography();
-      const compiled = compileMathExpression(nextFn);
-      if (!compiled.ok) return compiled.errorUz || 'Formula xato.';
-      const targetX = presetPatch ? presetPatch.x : liveBoardRef.current.x;
-      resetReflexZonesForNewBoard(targetX, compiled.derivAt(targetX));
-      setConfig((prev) => ({
-        ...prev,
-        scene_type:
-          prev.scene_type === 'integral' || prev.scene_type === 'derivative'
-            ? prev.scene_type
-            : 'functions',
-        fn: compiled.normalizedExpr,
-        functions: [{ fn: compiled.normalizedExpr, color: '#2563EB' }],
-        x: presetPatch ? presetPatch.x : liveBoardRef.current.x,
-        bounds: presetPatch
-          ? presetPatch.bounds
-          : [liveBoardRef.current.a, liveBoardRef.current.b],
-      }));
-      if (viewStage === 'intro') {
-        setViewStage('studio');
-        setStudioTransitionNonce((n) => n + 1);
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      if (next) {
+        modalTtsPlayer.stop();
+        mirvikReflexEngine.stopActiveClip();
       }
-      return null;
-    },
-    [resetReflexZonesForNewBoard, stopChoreography, viewStage]
-  );
+      return next;
+    });
+  }, []);
 
-  const handleDevMode = useCallback(
-    (nextMode: BoardMode) => {
-      stopChoreography();
-      setConfig((prev) => {
-        const synced = {
-          ...prev,
-          x: liveBoardRef.current.x,
-          bounds: [liveBoardRef.current.a, liveBoardRef.current.b] as [number, number],
-        };
-        if (nextMode === 'hybrid') {
-          return {
-            ...synced,
-            scene_type: 'functions',
-            mode: 'hybrid',
-            layers: { ...synced.layers, derivative: false, tangent: false, integral: false },
-          };
-        }
-        if (nextMode === 'derivative') {
-          return {
-            ...synced,
-            scene_type: 'derivative',
-            mode: 'derivative',
-            layers: {
-              ...synced.layers,
-              derivative: false,
-              tangent: true,
-              integral: false,
-              riemann: false,
-            },
-          };
-        }
-        if (nextMode === 'integral') {
-          return {
-            ...synced,
-            scene_type: 'integral',
-            mode: 'integral',
-            layers: {
-              ...synced.layers,
-              derivative: false,
-              tangent: false,
-              integral: true,
-              riemann: true,
-            },
-          };
-        }
-        return { ...synced, mode: nextMode };
+  const handleJumpToNewPrompt = useCallback(() => {
+    if (timelineScrollRef.current) {
+      timelineScrollRef.current.scrollTo({
+        top: timelineScrollRef.current.scrollHeight,
+        behavior: 'smooth',
       });
-    },
-    [stopChoreography]
-  );
+    }
+    bottomInputRef.current?.focus();
+  }, []);
 
-  const handleDevLayers = useCallback(
-    (patch: Partial<BoardLayersConfig>) => {
-      stopChoreography();
-      setConfig((prev) => ({
-        ...prev,
-        x: liveBoardRef.current.x,
-        bounds: [liveBoardRef.current.a, liveBoardRef.current.b],
-        layers: { ...prev.layers, ...patch },
-      }));
-    },
-    [stopChoreography]
-  );
-
-  const devTelemetry = useMemo(() => {
-    if (!devOpen) return computeBoardTelemetry(DEFAULT_BOARD_CONFIG, model);
-    return computeBoardTelemetry(
-      {
-        ...config,
-        x: liveBoardRef.current.x,
-        bounds: [liveBoardRef.current.a, liveBoardRef.current.b],
-      },
-      model
-    );
-  }, [config, devOpen, model]);
-
-  const showTechnicalErrors = isDevQueryEnabled || devOpen;
+  const isBusy = Boolean(activeStreamingId);
 
   return (
     <div className="h-[100dvh] w-full bg-[#F7F8FC] text-[#0F172A] flex flex-col overflow-hidden mirvo-hybrid-root">
-      {/* Compact 48px Top Bar */}
+      {/* Compact 48px Top Header */}
       <header className="h-12 shrink-0 px-3.5 sm:px-5 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#38BDF8] flex items-center justify-center text-white">
             <Sparkles className="w-3.5 h-3.5" />
           </span>
           <span className="font-display text-base font-extrabold tracking-tight text-[#0F172A]">
             Mirvo
           </span>
+          {sessions.length > 0 && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-bold text-[#475569]">
+              <BookOpen className="w-3 h-3 text-[#2563EB]" />
+              <span>{`${sessions.length} ta dars saqlangan`}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
-          {viewStage === 'studio' && (
+          {isSpeaking && (
             <button
               type="button"
-              onClick={handleResetToNewTopic}
+              onClick={() => modalTtsPlayer.stop()}
+              className="h-8 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>To‘xta</span>
+            </button>
+          )}
+
+          {sessions.length > 0 && (
+            <button
+              type="button"
+              onClick={handleJumpToNewPrompt}
               className="h-8 px-3 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>Yangi mavzu</span>
+              <span>Yangi dars</span>
             </button>
           )}
 
@@ -1080,39 +667,21 @@ export const App: React.FC = () => {
               </>
             )}
           </button>
-
-          {isDevQueryEnabled && (
-            <button
-              type="button"
-              onClick={() => setDevOpen((v) => !v)}
-              className={`h-8 px-2.5 rounded-xl text-xs font-mono font-semibold inline-flex items-center gap-1 border cursor-pointer ${
-                devOpen
-                  ? 'bg-[#EFF6FF] border-[#2563EB] text-[#1D4ED8]'
-                  : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#64748B]'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Dev</span>
-            </button>
-          )}
         </div>
       </header>
 
-      {viewStage === 'intro' ? (
+      {sessions.length === 0 ? (
         /* =====================================================================
-           STAGE 1: CHAT-FIRST INTRO SCREEN
+           INITIAL EMPTY NOTEBOOK WELCOME CARD
            ===================================================================== */
         <main className="flex-1 min-h-0 px-4 py-6 flex items-center justify-center overflow-y-auto">
-          <div
-            ref={introCardRef}
-            className="w-full max-w-2xl bg-white border border-[#E2E8F0] rounded-[32px] shadow-[0_18px_48px_rgba(15,23,42,0.06)] px-5 sm:px-9 py-8 sm:py-10 flex flex-col items-center text-center gap-6"
-          >
+          <div className="w-full max-w-2xl bg-white border border-[#E2E8F0] rounded-[32px] shadow-[0_18px_48px_rgba(15,23,42,0.06)] px-5 sm:px-9 py-8 sm:py-10 flex flex-col items-center text-center gap-6">
             <MirvikMascot
-              mood={isLoadingLlm ? 'thinking' : introMood}
-              reactionNonce={introReactionNonce}
+              mood={isBusy ? 'thinking' : 'friendly'}
+              reactionNonce={1}
               isSpeaking={isSpeaking}
               mouthLevel={mouthLevel}
-              size={124}
+              size={120}
             />
 
             <div className="space-y-2 max-w-lg">
@@ -1120,9 +689,8 @@ export const App: React.FC = () => {
                 {INTRO_GREETING_TITLE}
               </h1>
               <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-                {isLoadingLlm
-                  ? 'Mirvik jonli doskani tayyorlayapti...'
-                  : 'Mavzu yozing yoki ovozli so‘rang — Mirvik katta interaktiv doskada jonli ko‘rsatib tushuntiradi.'}
+                Mavzu yoki misol yozing — Mirvik doskada o‘zi qadamma-qadam chizib tushuntiradi va
+                oxirida amaliy imtihon olib baholaydi.
               </p>
             </div>
 
@@ -1132,18 +700,18 @@ export const App: React.FC = () => {
                   type="text"
                   value={inputText}
                   onChange={(e) => handleInputChange(e.target.value)}
-                  disabled={isLoadingLlm || isRecordingVoice}
+                  disabled={isBusy || isRecordingVoice}
                   placeholder={
                     isRecordingVoice
                       ? 'Ovoz yozilyapti... Yuborish uchun mikrofonni bosing'
-                      : 'Masalan: Pifagor teoremasi, sin va cos, vektorlar, hosila yoki diskriminant...'
+                      : 'Masalan: 5 + (-3) yig‘indisi, Pifagor, quvur hovuz masalasi yoki hosila...'
                   }
                   className="flex-1 min-w-0 h-11 px-3 bg-transparent text-sm sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                 />
 
                 <button
                   type="button"
-                  disabled={isLoadingLlm}
+                  disabled={isBusy}
                   onClick={() => void handleToggleVoiceMic()}
                   className={`h-11 px-3.5 rounded-2xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                     isRecordingVoice
@@ -1166,11 +734,11 @@ export const App: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={(!inputText.trim() && !isRecordingVoice) || isLoadingLlm}
-                  className="w-11 h-11 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[3px] border-[#1E40AF] active:border-b-0 active:translate-y-[2px] disabled:opacity-40 disabled:border-b-0 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
+                  disabled={(!inputText.trim() && !isRecordingVoice) || isBusy}
+                  className="w-11 h-11 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[3px] border-[#1E40AF] active:border-b-0 active:translate-y-[2px] disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
                   aria-label="Yuborish"
                 >
-                  {isLoadingLlm ? (
+                  {isBusy ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
                     <Send className="w-4 h-4" />
@@ -1183,10 +751,10 @@ export const App: React.FC = () => {
                   <button
                     key={chip}
                     type="button"
-                    disabled={isLoadingLlm || isRecordingVoice}
+                    disabled={isBusy || isRecordingVoice}
                     onPointerEnter={() => modalTtsPlayer.triggerIntentPrewarm()}
                     onTouchStart={() => modalTtsPlayer.triggerIntentPrewarm()}
-                    onClick={() => void executeStudentTurn({ text: chip })}
+                    onClick={() => void startNewStreamingLesson({ text: chip })}
                     className="px-4 py-2 rounded-full bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#3B82F6] text-[#1E293B] hover:text-[#1D4ED8] text-xs sm:text-[13px] font-bold transition-all hover:-translate-y-[1px] cursor-pointer disabled:opacity-50"
                   >
                     {chip}
@@ -1204,19 +772,17 @@ export const App: React.FC = () => {
                   <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
                   <div className="leading-relaxed break-words">
                     <div className="font-semibold">{errorState.studentMessage}</div>
-                    {showTechnicalErrors &&
-                      errorState.devMessage !== errorState.studentMessage && (
-                        <div className="mt-1.5 pt-1.5 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
-                          [Dev]: {errorState.devMessage}
-                        </div>
-                      )}
+                    {isDevQueryEnabled && errorState.devMessage !== errorState.studentMessage && (
+                      <div className="mt-1 pt-1 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
+                        [Dev]: {errorState.devMessage}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setErrorState(null)}
-                  className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] flex items-center justify-center text-[#991B1B] cursor-pointer"
-                  aria-label="Yopish"
+                  className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] flex items-center justify-center text-[#991B1B] cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1226,119 +792,82 @@ export const App: React.FC = () => {
         </main>
       ) : (
         /* =====================================================================
-           STAGE 2: 88% FULL-FOCUS INTERACTIVE BOARD + FLOATING MIRVIK + BOTTOM DOCK
+           APPEND-ONLY PERSISTENT LESSON TIMELINE (`sessions[]`) + BOTTOM DOCK
            ===================================================================== */
-        <main
-          ref={studioStageRef}
-          className="flex-1 min-h-0 px-2.5 sm:px-4 pt-2.5 pb-2.5 flex flex-col gap-2.5 overflow-hidden"
-        >
-          {/* 88% FULL-VIEWPORT INTERACTIVE BOARD + FLOATING 10-POSE MIRVIK OVERLAY */}
-          <div className="relative flex-1 min-h-0 w-full">
-            <MathBoard
-              ref={mathBoardRef}
-              config={config}
-              model={model}
-              autoTeachingActive={isAutoTeaching}
-              autoTeachingTarget={autoTeachingTarget}
-              autoTeachingMood={autoTeachingMood}
-              liveBoardRef={liveBoardRef}
-              lookAtRef={lookAtRef}
-              onUserPointerInterrupt={stopChoreography}
-              onStudentPointDrag={handleStudentPointDrag}
-            />
+        <>
+          <main
+            ref={timelineScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto px-2.5 sm:px-5 py-4 scroll-smooth"
+          >
+            <div className="max-w-5xl mx-auto flex flex-col gap-6 pb-4">
+              {sessions.map((session, idx) => (
+                <LessonSessionBlock
+                  key={session.id}
+                  index={idx}
+                  session={session}
+                  isActiveStreaming={activeStreamingId === session.id}
+                  isSpeaking={isSpeaking}
+                  mouthLevel={mouthLevel}
+                  isMuted={isMuted}
+                  onUpdateSession={updateSessionById}
+                />
+              ))}
 
-            <FloatingMirvikHud
-              ref={floatingHudRef}
-              isLoadingLlm={isLoadingLlm}
-              isSpeaking={isSpeaking}
-              mouthLevel={mouthLevel}
-              lookAtRef={lookAtRef}
-              onStopAudio={handleStopAudio}
-            />
-
-            {errorState && (
-              <div
-                role="alert"
-                className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md z-20 rounded-2xl bg-[#FEF2F2]/95 backdrop-blur-md border border-[#FECACA] p-3 text-xs text-[#991B1B] flex items-start justify-between gap-2 shadow-md"
-              >
-                <div className="flex items-start gap-2 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
-                  <div className="leading-relaxed break-words">
-                    <div className="font-semibold">{errorState.studentMessage}</div>
-                    {showTechnicalErrors &&
-                      errorState.devMessage !== errorState.studentMessage && (
+              {errorState && (
+                <div
+                  role="alert"
+                  className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] p-3.5 text-xs text-[#991B1B] flex items-start justify-between gap-2"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                    <div className="leading-relaxed break-words">
+                      <div className="font-semibold">{errorState.studentMessage}</div>
+                      {isDevQueryEnabled && errorState.devMessage !== errorState.studentMessage && (
                         <div className="mt-1 pt-1 border-t border-[#FECACA] font-mono text-[11px] text-[#B91C1C]">
                           [Dev]: {errorState.devMessage}
                         </div>
                       )}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setErrorState(null)}
+                    className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] flex items-center justify-center text-[#991B1B] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setErrorState(null)}
-                  className="shrink-0 w-6 h-6 rounded-lg bg-[#FEE2E2] flex items-center justify-center text-[#991B1B] cursor-pointer"
-                  aria-label="Yopish"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          </main>
 
-          {/* COMPACT UNIFIED BOTTOM DOCK (~10% Height: Conditional Mission/Tekshirish + Ask/Mic) */}
-          <div className="shrink-0 rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_6px_24px_rgba(15,23,42,0.05)] px-3 py-2 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
-            {Boolean(challengeText.trim()) && config.scene_type !== 'chalkboard' && (
-              <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
-                <div className="flex items-center gap-2 min-w-0 overflow-visible">
-                  <span className="w-7 h-7 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] flex items-center justify-center shrink-0">
-                    <Target className="w-4 h-4 text-[#F43F5E]" />
-                  </span>
-                  <InlineMathText
-                    text={challengeText}
-                    mathTone="green"
-                    className="text-xs sm:text-[13px] font-semibold text-[#1E293B] truncate sm:whitespace-normal overflow-visible"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={isLoadingLlm}
-                  onClick={handleCheckChallenge}
-                  className="h-9 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] disabled:opacity-50 text-white font-extrabold text-xs tracking-wide inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Tekshirish</span>
-                </button>
-              </div>
-            )}
-
-            {/* Sleek Ask Input + WAV Mic + Send (centers cleanly when there is no active mission!) */}
+          {/* Sticky Bottom Dock: Appends a New Interactive Lesson Block Below Without Deleting History */}
+          <div className="shrink-0 border-t border-[#E2E8F0] bg-white/95 backdrop-blur-md px-3 sm:px-5 py-2.5 z-20">
             <form
               onSubmit={handleFormSubmit}
-              className={`flex items-center gap-1.5 shrink-0 ${
-                Boolean(challengeText.trim()) && config.scene_type !== 'chalkboard'
-                  ? 'md:w-[360px] lg:w-[420px]'
-                  : 'w-full max-w-2xl mx-auto'
-              }`}
+              className="max-w-4xl mx-auto flex items-center gap-2"
             >
               <input
+                ref={bottomInputRef}
                 type="text"
                 value={inputText}
                 onChange={(e) => handleInputChange(e.target.value)}
-                disabled={isLoadingLlm || isRecordingVoice}
+                disabled={isBusy || isRecordingVoice}
                 placeholder={
                   isRecordingVoice
                     ? 'Ovoz yozilyapti... Yuborish uchun bosing'
-                    : 'Mirvikdan savol so‘rang...'
+                    : isBusy
+                      ? 'Mirvik hozirgi doskani chizyapti...'
+                      : 'Keyingi mavzu yoki yangi misolni yozing (oldingi darslar o‘chmaydi)...'
                 }
-                className="flex-1 min-w-0 h-9 px-3.5 rounded-xl bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13px] text-[#0F172A] placeholder:text-[#64748B] disabled:opacity-50"
+                className="flex-1 min-w-0 h-10 px-4 rounded-xl bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13.5px] text-[#0F172A] placeholder:text-[#64748B] disabled:opacity-60"
               />
 
               <button
                 type="button"
-                disabled={isLoadingLlm}
+                disabled={isBusy}
                 onClick={() => void handleToggleVoiceMic()}
-                className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 shrink-0 border transition-all cursor-pointer ${
+                className={`h-10 px-3.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 shrink-0 border transition-all cursor-pointer ${
                   isRecordingVoice
                     ? 'bg-[#F43F5E] border-[#E11D48] text-white animate-pulse'
                     : 'bg-[#F8FAFC] border-[#CBD5E1] text-[#334155] hover:bg-[#EFF6FF] hover:border-[#3B82F6] hover:text-[#1D4ED8]'
@@ -1357,47 +886,22 @@ export const App: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={(!inputText.trim() && !isRecordingVoice) || isLoadingLlm}
-                className="w-9 h-9 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[2px] border-[#1E40AF] active:border-b-0 active:translate-y-[1px] disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                disabled={(!inputText.trim() && !isRecordingVoice) || isBusy}
+                className="h-10 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] border-b-[2px] border-[#1E40AF] active:border-b-0 active:translate-y-[1px] disabled:opacity-40 text-white font-extrabold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
                 aria-label="Yuborish"
               >
-                <Send className="w-3.5 h-3.5" />
+                {isBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <>
+                    <Send className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Boshlash</span>
+                  </>
+                )}
               </button>
             </form>
           </div>
-        </main>
-      )}
-
-      {isDevQueryEnabled && (
-        <DevInspectorModal
-          open={devOpen}
-          config={config}
-          telemetry={devTelemetry}
-          mood={activeMoodRef.current}
-          onClose={() => setDevOpen(false)}
-          onApplyFormula={handleDevFormula}
-          onModeChange={handleDevMode}
-          onSceneChange={(sc) => {
-            stopChoreography();
-            setConfig((prev) => ({
-              ...prev,
-              scene_type: sc,
-              mode: sc === 'integral' ? 'integral' : sc === 'derivative' ? 'derivative' : prev.mode,
-            }));
-            if (viewStage === 'intro') {
-              setViewStage('studio');
-              setStudioTransitionNonce((n) => n + 1);
-            }
-          }}
-          onLayersChange={handleDevLayers}
-          onMoodSelect={(m) => {
-            activeMoodRef.current = m;
-            floatingHudRef.current?.setPoseOnly(m);
-            setIntroMood(m);
-            setIntroReactionNonce((n) => n + 1);
-          }}
-          onApplyJson={applyBoardJson}
-        />
+        </>
       )}
     </div>
   );

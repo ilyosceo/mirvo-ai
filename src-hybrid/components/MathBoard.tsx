@@ -1,12 +1,4 @@
-import React, {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Circle,
   Coordinates,
@@ -21,153 +13,104 @@ import {
   useTransformContext,
   vec,
 } from 'mafs';
-import type {
-  BoardConfig,
-  BoardMode,
-  ChalkboardStep,
-  FunctionPlotItem,
-  MirvikMood,
-  RiemannRect,
-  SceneType,
+import {
+  DEFAULT_SESSION_METRICS,
+  type MirvikMood,
+  type RiemannRect,
+  type SessionBoardMetrics,
+  type StreamDrawEvent,
 } from '../types/board';
 import {
   compileMathExpression,
   computeIntegralAndPolygons,
   computeMidpointRiemann,
   findPairIntersections,
-  type CompiledMathModel,
 } from '../utils/mathEngine';
 import { InlineMathText, Latex } from './Latex';
-import { MiniMirvikPointer, type MirvikLookAt } from './MirvikMascot';
+import {
+  FlyingMirvikArtist,
+  type FlyingMirvikArtistHandle,
+  type MirvikLookAt,
+} from './MirvikMascot';
 
-export interface LiveBoardCoordinatesRef {
-  scene_type: SceneType;
-  fn: string;
-  mode: BoardMode;
-  x: number;
-  y: number;
-  derivative: number;
-  a: number;
-  b: number;
-  c: number;
-  integral: number;
-  deg: number;
-  sin: number;
-  cos: number;
-  v1: [number, number];
-  v2: [number, number];
-  sum: [number, number];
-  functions: string[];
-  isNearExtremum: boolean;
-}
-
-export interface InteractivePositionPatch {
-  x?: number;
-  a?: number;
-  b?: number;
-  deg?: number;
-  v2?: [number, number];
-}
-
-export interface MathBoardHandle {
-  setInteractivePosition: (patch: InteractivePositionPatch) => void;
-}
-
-export interface MathBoardProps {
-  config: BoardConfig;
-  model: CompiledMathModel;
-  autoTeachingActive?: boolean;
-  autoTeachingTarget?: 'x' | 'b' | 'a' | 'deg' | 'v2';
-  autoTeachingMood?: MirvikMood;
-  /** Updated synchronously on every drag frame without triggering parent React re-renders */
-  liveBoardRef?: React.MutableRefObject<LiveBoardCoordinatesRef>;
-  /** Updated synchronously on every drag frame for 60 FPS Mirvik gaze tracking */
+export interface GenerativeMathBoardProps {
+  sessionId: string;
+  draws: StreamDrawEvent[];
+  /** True while session is actively streaming from `/api/chat`; false for historical restored blocks */
+  animateNewDraws?: boolean;
+  artistMood?: MirvikMood;
+  initialMetrics?: Partial<SessionBoardMetrics>;
+  /** Updated synchronously at 60 FPS on every drag frame (zero parent React re-renders!) */
+  metricsRef?: React.MutableRefObject<SessionBoardMetrics>;
   lookAtRef?: React.MutableRefObject<MirvikLookAt>;
-  onUserPointerInterrupt?: () => void;
-  onStudentPointDrag?: (val1: number, val2: number, val3: number) => void;
+  onMetricsCommit?: (metrics: SessionBoardMetrics) => void;
+  onStudentPointDrag?: (v1: number, v2: number, v3: number) => void;
+  onAllDrawsRevealed?: () => void;
 }
 
-const X_MIN = -5.2;
-const X_MAX = 5.2;
-const Y_MIN = -3.4;
-const Y_MAX = 3.6;
+interface ViewBounds {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function clampX(x: number): number {
-  return clamp(x, X_MIN + 0.25, X_MAX - 0.25);
+function numParam(v: unknown, fallback: number): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
-function snapNearInt(v: number, tol = 0.06): number {
-  const r = Math.round(v);
-  return Math.abs(v - r) <= tol ? r : Number(v.toFixed(2));
+function snapStep(v: number, step = 0.5, tol = 0.07): number {
+  const snapped = Math.round(v / step) * step;
+  return Math.abs(v - snapped) <= tol ? Number(snapped.toFixed(2)) : Number(v.toFixed(2));
 }
 
-const SPECIAL_ANGLES_DEG = [
+const SPECIAL_ANGLES = [
   -180, -150, -135, -120, -90, -60, -45, -30, 0, 30, 45, 60, 90, 120, 135, 150, 180,
 ];
 
-function snapAngleDeg(rawDeg: number): number {
-  for (const sp of SPECIAL_ANGLES_DEG) {
-    if (Math.abs(rawDeg - sp) <= 2.2) return sp;
+function snapAngle(deg: number): number {
+  for (const sp of SPECIAL_ANGLES) {
+    if (Math.abs(deg - sp) <= 2.5) return sp;
   }
-  return Math.round(rawDeg);
+  return Math.round(deg);
 }
 
-/**
- * Clean spacious Cartesian Grid (no dense sub-grid clutter!) isolated with `React.memo`.
- */
-const MemoizedCartesianGrid = React.memo(() => <Coordinates.Cartesian subdivisions={false} />);
-MemoizedCartesianGrid.displayName = 'MemoizedCartesianGrid';
+const MemoizedGrid = React.memo<{ ySubdivisions: boolean }>(({ ySubdivisions }) => (
+  <Coordinates.Cartesian
+    subdivisions={false}
+    yAxis={ySubdivisions ? undefined : { lines: false, labels: () => '' }}
+  />
+));
+MemoizedGrid.displayName = 'MemoizedGrid';
 
 /**
- * Primary Curve isolated with `React.memo` — NEVER recomputed while dragging points!
+ * Memoized Curve Primitive (`"curve"`) — never recomputes when points are dragged!
  */
-const MemoizedFunctionCurves = React.memo<{
-  expr: string;
-  showDerivative: boolean;
-  plotEvalAt: (x: number) => number;
-  plotDerivAt: (x: number) => number;
+const CurvePrimitive = React.memo<{
+  fnExpr: string;
+  color: string;
+  dashed: boolean;
 }>(
-  ({ showDerivative, plotEvalAt, plotDerivAt }) => (
-    <>
-      {showDerivative && (
-        <Plot.OfX y={plotDerivAt} color="#7C3AED" style="dashed" weight={2.2} opacity={0.75} />
-      )}
-      <Plot.OfX y={plotEvalAt} color="#2563EB" weight={3.8} />
-    </>
-  ),
-  (prev, next) => prev.expr === next.expr && prev.showDerivative === next.showDerivative
+  ({ fnExpr, color, dashed }) => {
+    const compiled = useMemo(() => compileMathExpression(fnExpr), [fnExpr]);
+    return (
+      <Plot.OfX
+        y={compiled.plotEvalAt}
+        color={color}
+        style={dashed ? 'dashed' : 'solid'}
+        weight={3.8}
+      />
+    );
+  },
+  (a, b) => a.fnExpr === b.fnExpr && a.color === b.color && a.dashed === b.dashed
 );
-MemoizedFunctionCurves.displayName = 'MemoizedFunctionCurves';
+CurvePrimitive.displayName = 'CurvePrimitive';
 
-/**
- * Multi-Function Curves isolated with `React.memo` (1 to 3 functions simultaneously)
- */
-const MemoizedMultiPlotList = React.memo<{
-  compiledItems: Array<{ expr: string; color: string; plotEvalAt: (x: number) => number }>;
-}>(
-  ({ compiledItems }) => (
-    <>
-      {compiledItems.map((item, idx) => (
-        <Plot.OfX key={`${idx}-${item.expr}`} y={item.plotEvalAt} color={item.color} weight={3.6} />
-      ))}
-    </>
-  ),
-  (prev, next) =>
-    prev.compiledItems.length === next.compiledItems.length &&
-    prev.compiledItems.every(
-      (it, idx) =>
-        it.expr === next.compiledItems[idx]?.expr && it.color === next.compiledItems[idx]?.color
-    )
-);
-MemoizedMultiPlotList.displayName = 'MemoizedMultiPlotList';
-
-/**
- * Single SVG `<path>` for all Riemann rectangles (1 DOM element, zero orange dots).
- */
 const SinglePathRiemannBars: React.FC<{ rectangles: RiemannRect[] }> = ({ rectangles }) => {
   const { userTransform, viewTransform } = useTransformContext();
   const d = useMemo(() => {
@@ -186,182 +129,394 @@ const SinglePathRiemannBars: React.FC<{ rectangles: RiemannRect[] }> = ({ rectan
   }, [rectangles, userTransform, viewTransform]);
 
   if (!d) return null;
-
   return (
     <path
       d={d}
       fill="#F59E0B"
-      fillOpacity={0.22}
+      fillOpacity={0.2}
       stroke="#D97706"
-      strokeOpacity={0.75}
+      strokeOpacity={0.7}
       strokeWidth={1.2}
     />
   );
 };
 
-const LightweightIntegralArea: React.FC<{
-  segments: Array<Array<[number, number]>>;
-}> = ({ segments }) => {
-  const { userTransform, viewTransform } = useTransformContext();
+/* ============================================================================
+   ISOLATED STATEFUL PRIMITIVE COMPONENTS (100% React-Hook-Safe under streaming!)
+   ============================================================================ */
 
-  if (segments.length === 0) return null;
-  if (segments.length === 1) {
+const MovablePointPrimitive: React.FC<{
+  params: Record<string, unknown>;
+  fallbackCurveFn: string | null;
+  hasTangent: boolean;
+  onUpdate: (patch: Partial<SessionBoardMetrics>, lookAt: MirvikLookAt) => void;
+}> = ({ params, fallbackCurveFn, hasTangent, onUpdate }) => {
+  const constrainMode = String(params.constrain || '').toLowerCase();
+  const isCircle = constrainMode === 'circle';
+  const isXAxis = constrainMode === 'x_axis';
+  const isFree = constrainMode === 'free';
+  const curveExpr =
+    typeof params.fn === 'string' && params.fn.trim()
+      ? params.fn.trim()
+      : !isCircle && !isXAxis && !isFree
+        ? fallbackCurveFn
+        : null;
+
+  const compiled = useMemo(
+    () => (curveExpr ? compileMathExpression(curveExpr) : null),
+    [curveExpr]
+  );
+
+  const radius = clamp(numParam(params.radius, 2.0), 0.8, 3.0);
+  const startDeg = numParam(params.deg, 45);
+  const startX = clamp(numParam(params.x, 1.2), -5.5, 5.5);
+  const startY = compiled
+    ? clamp(compiled.evalAt(startX) || 0, -40, 40)
+    : isXAxis
+      ? 0
+      : numParam(params.y, 1.0);
+
+  const initPt: [number, number] = isCircle
+    ? [
+        radius * Math.cos((startDeg * Math.PI) / 180),
+        radius * Math.sin((startDeg * Math.PI) / 180),
+      ]
+    : [startX, startY];
+
+  const color =
+    typeof params.color === 'string' && params.color.startsWith('#') ? params.color : '#F43F5E';
+  const label = typeof params.label === 'string' && params.label.trim() ? params.label.trim() : 'P';
+
+  const movable = useMovablePoint(initPt, {
+    color,
+    constrain: ([nx, ny]) => {
+      if (isCircle) {
+        if (Math.hypot(nx, ny) < 1e-4) return [radius, 0];
+        const rawDeg = (Math.atan2(ny, nx) * 180) / Math.PI;
+        const snapped = snapAngle(rawDeg);
+        const rad = (snapped * Math.PI) / 180;
+        return [radius * Math.cos(rad), radius * Math.sin(rad)];
+      }
+      if (isXAxis) {
+        return [snapStep(clamp(nx, -6.5, 7.5), 0.5, 0.08), 0];
+      }
+      if (compiled) {
+        const cx = clamp(nx, -5.0, 5.0);
+        const cy = compiled.evalAt(cx);
+        return [cx, Number.isFinite(cy) ? clamp(cy, -40, 40) : 0];
+      }
+      return [snapStep(clamp(nx, -5.5, 5.5), 0.5, 0.08), snapStep(clamp(ny, -3.5, 3.5), 0.5, 0.08)];
+    },
+  });
+
+  const px = movable.x;
+  const py = movable.y;
+  const slope = compiled ? compiled.derivAt(px) : 0;
+
+  useEffect(() => {
+    if (isCircle) {
+      const rawRad = Math.atan2(py, px);
+      const normRad = rawRad < 0 ? rawRad + 2 * Math.PI : rawRad;
+      const deg = Math.round((normRad * 180) / Math.PI) % 360;
+      onUpdate(
+        {
+          x: Number((px / radius).toFixed(3)),
+          y: Number((py / radius).toFixed(3)),
+          angle_deg: deg,
+        },
+        { x: px, y: py }
+      );
+    } else {
+      onUpdate(
+        {
+          x: Number(px.toFixed(3)),
+          y: Number(py.toFixed(3)),
+          number: Number(px.toFixed(3)),
+          slope: Number.isFinite(slope) ? Number(slope.toFixed(3)) : 0,
+        },
+        { x: px, y: py }
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [px, py, slope, isCircle, radius]);
+
+  // Optional Unit-Circle visuals when `constrain === "circle"`
+  if (isCircle) {
     return (
-      <Polygon
-        points={segments[0]}
-        color="#F59E0B"
-        fillOpacity={0.22}
-        strokeOpacity={0.6}
-        weight={1.5}
-      />
+      <>
+        <Circle center={[0, 0]} radius={radius} color="#64748B" fillOpacity={0.04} weight={2.3} />
+        <Line.Segment point1={[0, 0]} point2={[px, 0]} color="#2563EB" weight={4.0} />
+        <Line.Segment point1={[px, 0]} point2={[px, py]} color="#EF4444" weight={4.0} />
+        <Line.Segment point1={[0, 0]} point2={[px, py]} color="#0F172A" weight={2.4} />
+        {Math.abs(px) > 0.3 && (
+          <MafsText x={px * 0.5} y={0} attach="s" attachDistance={15} color="#1D4ED8" size={12}>
+            cos θ
+          </MafsText>
+        )}
+        {Math.abs(py) > 0.3 && (
+          <MafsText x={px} y={py * 0.5} attach="e" attachDistance={16} color="#DC2626" size={12}>
+            sin θ
+          </MafsText>
+        )}
+        {movable.element}
+      </>
     );
   }
 
-  const fullTransform = vec.matrixMult(viewTransform, userTransform);
-  let d = '';
-  for (const seg of segments) {
-    if (seg.length < 3) continue;
-    for (let i = 0; i < seg.length; i++) {
-      const [sx, sy] = vec.transform(seg[i], fullTransform);
-      d += `${i === 0 ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`;
-    }
-    d += 'Z';
-  }
+  const safeSlope = Number.isFinite(slope) ? slope : 0;
+  const nearZeroSlope = Math.abs(safeSlope) < 0.06;
+  const halfSpan = 1.35 / Math.hypot(1, safeSlope);
+
   return (
-    <path
-      d={d}
-      fill="#F59E0B"
-      fillOpacity={0.22}
-      stroke="#F59E0B"
-      strokeOpacity={0.6}
-      strokeWidth={1.5}
-    />
+    <>
+      {hasTangent && compiled && (
+        <Line.Segment
+          point1={[px - halfSpan, py - safeSlope * halfSpan]}
+          point2={[px + halfSpan, py + safeSlope * halfSpan]}
+          color={nearZeroSlope ? '#16A34A' : '#10B981'}
+          weight={nearZeroSlope ? 4.4 : 3.4}
+        />
+      )}
+      {movable.element}
+      <MafsText x={px} y={py} attach="nw" attachDistance={15} color="#BE123C" size={13}>
+        {label}
+      </MafsText>
+    </>
   );
 };
 
-interface SharedSceneProps {
-  stageSize: { w: number; h: number };
-  config: BoardConfig;
-  model: CompiledMathModel;
-  autoTeachingActive: boolean;
-  userPointerDownRef: React.MutableRefObject<boolean>;
-  liveBoardRef?: React.MutableRefObject<LiveBoardCoordinatesRef>;
-  lookAtRef?: React.MutableRefObject<MirvikLookAt>;
-  onStudentPointDrag?: (val1: number, val2: number, val3: number) => void;
-  registerPositionSetter: (fn: (patch: InteractivePositionPatch) => void) => void;
-}
+const AreaPrimitive: React.FC<{
+  params: Record<string, unknown>;
+  fallbackCurveFn: string | null;
+  onUpdate: (patch: Partial<SessionBoardMetrics>, lookAt: MirvikLookAt) => void;
+}> = ({ params, fallbackCurveFn, onUpdate }) => {
+  const fnExpr =
+    typeof params.fn === 'string' && params.fn.trim()
+      ? params.fn.trim()
+      : fallbackCurveFn || 'sin(x)';
+  const compiled = useMemo(() => compileMathExpression(fnExpr), [fnExpr]);
 
-/* ============================================================================
-   SCENE 1: PYTHAGORAS (`a² + b² = c²` Right Triangle — ZERO parabola/tangent!)
-   ============================================================================ */
-const PythagorasScene: React.FC<SharedSceneProps> = ({
-  stageSize,
-  config,
-  autoTeachingActive,
-  userPointerDownRef,
-  liveBoardRef,
-  lookAtRef,
-  onStudentPointDrag,
-  registerPositionSetter,
-}) => {
-  const aPoint = useMovablePoint([clamp(config.pythagoras.a, 1.0, 6.2), 0], {
+  const initA = clamp(numParam(params.a, 0), -5.0, 5.0);
+  const initB = clamp(numParam(params.b, 2.0), -5.0, 5.0);
+  const showRiemann = Boolean(params.riemann);
+
+  const bMovable = useMovablePoint([initB, 0], {
+    color: '#F59E0B',
+    constrain: ([nx]) => [snapStep(clamp(nx, -5.0, 5.0), 0.5, 0.06), 0],
+  });
+
+  const boundB = bMovable.x;
+  const { integral, polygonSegments } = useMemo(
+    () => computeIntegralAndPolygons(compiled.evalAt, initA, boundB, 96),
+    [compiled.evalAt, initA, boundB]
+  );
+
+  const riemann = useMemo(
+    () =>
+      showRiemann
+        ? computeMidpointRiemann(compiled.evalAt, initA, boundB, 16)
+        : { sum: 0, n: 16, rectangles: [] },
+    [compiled.evalAt, initA, boundB, showRiemann]
+  );
+
+  useEffect(() => {
+    onUpdate(
+      {
+        x: Number(boundB.toFixed(3)),
+        area: Number(integral.toFixed(3)),
+      },
+      { x: boundB, y: (compiled.evalAt(boundB) || 0) * 0.5 }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boundB, integral]);
+
+  const yb = compiled.evalAt(boundB);
+
+  return (
+    <>
+      {polygonSegments.map((seg, i) => (
+        <Polygon
+          key={i}
+          points={seg}
+          color="#F59E0B"
+          fillOpacity={0.22}
+          strokeOpacity={0.6}
+          weight={1.5}
+        />
+      ))}
+      {showRiemann && <SinglePathRiemannBars rectangles={riemann.rectangles} />}
+      {Number.isFinite(yb) && (
+        <Line.Segment
+          point1={[boundB, 0]}
+          point2={[boundB, clamp(yb, -40, 40)]}
+          color="#D97706"
+          style="dashed"
+          weight={2.2}
+        />
+      )}
+      {bMovable.element}
+      <MafsText x={boundB} y={0} attach="s" attachDistance={18} color="#B45309" size={13}>
+        {`b = ${boundB.toFixed(2)}`}
+      </MafsText>
+    </>
+  );
+};
+
+const NumberLinePrimitive: React.FC<{
+  params: Record<string, unknown>;
+  onUpdate: (patch: Partial<SessionBoardMetrics>, lookAt: MirvikLookAt) => void;
+}> = ({ params, onUpdate }) => {
+  const minVal = Math.floor(clamp(numParam(params.min, -7), -15, 0));
+  const maxVal = Math.ceil(clamp(numParam(params.max, 9), 2, 20));
+  const startVal = clamp(numParam(params.start, 0), minVal, maxVal);
+  const rawJumps = Array.isArray(params.jumps) ? params.jumps : [];
+  const jumps = rawJumps.map((j) => Number(j)).filter((n) => Number.isFinite(n) && Math.abs(n) > 0);
+  const initHandle = clamp(numParam(params.handle_x, startVal), minVal, maxVal);
+
+  const handle = useMovablePoint([initHandle, 0], {
     color: '#2563EB',
-    constrain: ([nx]) => [snapNearInt(clamp(nx, 1.0, 6.2)), 0],
-  });
-
-  const bPoint = useMovablePoint([0, clamp(config.pythagoras.b, 1.0, 5.0)], {
-    color: '#7C3AED',
-    constrain: ([, ny]) => [0, snapNearInt(clamp(ny, 1.0, 5.0))],
+    constrain: ([nx]) => [snapStep(clamp(nx, minVal, maxVal), 0.5, 0.12), 0],
   });
 
   useEffect(() => {
-    aPoint.setPoint([clamp(config.pythagoras.a, 1.0, 6.2), 0]);
-    bPoint.setPoint([0, clamp(config.pythagoras.b, 1.0, 5.0)]);
+    onUpdate(
+      {
+        number: Number(handle.x.toFixed(2)),
+        x: Number(handle.x.toFixed(2)),
+      },
+      { x: handle.x * 0.5, y: 0 }
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.pythagoras.a, config.pythagoras.b]);
+  }, [handle.x]);
 
-  useEffect(() => {
-    registerPositionSetter((patch) => {
-      if (typeof patch.a === 'number' && Number.isFinite(patch.a)) {
-        aPoint.setPoint([clamp(patch.a, 1.0, 6.2), 0]);
-      }
-      if (typeof patch.b === 'number' && Number.isFinite(patch.b)) {
-        bPoint.setPoint([0, clamp(patch.b, 1.0, 5.0)]);
-      }
+  // Precompute stacked jump vectors above the number line so positive and negative steps are crystal clear!
+  const jumpSegments = useMemo(() => {
+    const list: Array<{
+      from: number;
+      to: number;
+      delta: number;
+      yLevel: number;
+      color: string;
+    }> = [];
+    let cur = startVal;
+    jumps.slice(0, 5).forEach((delta, idx) => {
+      const next = clamp(cur + delta, minVal - 1, maxVal + 1);
+      list.push({
+        from: cur,
+        to: next,
+        delta,
+        yLevel: 0.65 + idx * 0.58,
+        color: delta >= 0 ? '#2563EB' : '#EF4444',
+      });
+      cur = next;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPositionSetter]);
+    return list;
+  }, [jumps, maxVal, minVal, startVal]);
 
-  const legA = Number(aPoint.x.toFixed(2));
-  const legB = Number(bPoint.y.toFixed(2));
-  const cSq = legA * legA + legB * legB;
-  const hypC = Math.sqrt(cSq);
-  const isCleanTriple =
-    Math.abs(legA - Math.round(legA)) < 0.03 &&
-    Math.abs(legB - Math.round(legB)) < 0.03 &&
-    Math.abs(hypC - Math.round(hypC)) < 0.03;
+  const ticks: number[] = [];
+  const step = maxVal - minVal > 18 ? 2 : 1;
+  for (let t = minVal; t <= maxVal; t += step) {
+    ticks.push(t);
+  }
 
-  const prevAbRef = useRef<{ a: number; b: number }>({ a: legA, b: legB });
+  return (
+    <>
+      {/* Bold Number Line Axis */}
+      <Line.Segment point1={[minVal - 0.5, 0]} point2={[maxVal + 0.5, 0]} color="#0F172A" weight={3} />
+
+      {ticks.map((t) => (
+        <React.Fragment key={t}>
+          <Line.Segment point1={[t, -0.14]} point2={[t, 0.14]} color="#334155" weight={2} />
+          <MafsText x={t} y={-0.18} attach="s" attachDistance={12} color="#334155" size={12}>
+            {String(t)}
+          </MafsText>
+        </React.Fragment>
+      ))}
+
+      {/* Stacked Jump Arrows (`+5` right in blue, `-3` left in coral!) */}
+      {jumpSegments.map((seg, idx) => (
+        <React.Fragment key={idx}>
+          <Line.Segment
+            point1={[seg.from, 0]}
+            point2={[seg.from, seg.yLevel]}
+            color={seg.color}
+            style="dashed"
+            weight={1.5}
+          />
+          <Vector
+            tail={[seg.from, seg.yLevel]}
+            tip={[seg.to, seg.yLevel]}
+            color={seg.color}
+            weight={3.6}
+          />
+          <Line.Segment
+            point1={[seg.to, seg.yLevel]}
+            point2={[seg.to, 0]}
+            color={seg.color}
+            style="dashed"
+            weight={1.5}
+          />
+          <MafsText
+            x={(seg.from + seg.to) * 0.5}
+            y={seg.yLevel}
+            attach="n"
+            attachDistance={13}
+            color={seg.color}
+            size={13}
+          >
+            {seg.delta >= 0 ? `+${seg.delta}` : `${seg.delta}`}
+          </MafsText>
+        </React.Fragment>
+      ))}
+
+      {/* Student Movable Marker `M` */}
+      {handle.element}
+      <MafsText x={handle.x} y={0} attach="s" attachDistance={28} color="#1D4ED8" size={13}>
+        {`M = ${handle.x}`}
+      </MafsText>
+    </>
+  );
+};
+
+const TrianglePrimitive: React.FC<{
+  params: Record<string, unknown>;
+  onUpdate: (patch: Partial<SessionBoardMetrics>, lookAt: MirvikLookAt) => void;
+}> = ({ params, onUpdate }) => {
+  const initA = clamp(numParam(params.a, 3), 1, 6.2);
+  const initB = clamp(numParam(params.b, 4), 1, 5.0);
+  const showRightAngle = params.show_right_angle !== false;
+
+  const aPt = useMovablePoint([initA, 0], {
+    color: '#2563EB',
+    constrain: ([nx]) => [snapStep(clamp(nx, 1, 6.2), 0.5, 0.08), 0],
+  });
+
+  const bPt = useMovablePoint([0, initB], {
+    color: '#7C3AED',
+    constrain: ([, ny]) => [0, snapStep(clamp(ny, 1, 5.0), 0.5, 0.08)],
+  });
+
+  const legA = Number(aPt.x.toFixed(2));
+  const legB = Number(bPt.y.toFixed(2));
+  const hypC = Math.hypot(legA, legB);
+
   useEffect(() => {
-    if (
-      Math.abs(legA - prevAbRef.current.a) > 1e-3 ||
-      Math.abs(legB - prevAbRef.current.b) > 1e-3
-    ) {
-      const movedVal = Math.abs(legA - prevAbRef.current.a) >= Math.abs(legB - prevAbRef.current.b)
-        ? legA
-        : legB;
-      prevAbRef.current = { a: legA, b: legB };
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(movedVal, legA === movedVal ? legB : legA, hypC);
-      }
-    }
-  }, [legA, legB, hypC, autoTeachingActive, onStudentPointDrag, userPointerDownRef]);
-
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: 'pythagoras',
-      a: legA,
-      b: legB,
-      c: Number(hypC.toFixed(3)),
-      isNearExtremum: isCleanTriple,
-    };
-  }
-
-  if (lookAtRef) {
-    lookAtRef.current = { x: (legA - 2.5) * 0.8, y: (legB - 2.0) * 0.8 };
-  }
+    onUpdate(
+      {
+        leg_a: legA,
+        leg_b: legB,
+        hypotenuse: Number(hypC.toFixed(3)),
+      },
+      { x: legA * 0.4, y: legB * 0.4 }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [legA, legB, hypC]);
 
   const sq = Math.min(0.36, legA * 0.25, legB * 0.25);
 
   return (
     <>
-      <div className="pointer-events-none absolute top-3.5 left-3.5 z-10 max-w-[calc(100%-120px)] sm:max-w-[56%]">
-        <div
-          className={`px-3.5 py-2 rounded-2xl border shadow-xs text-xs sm:text-[13px] font-extrabold transition-colors ${
-            isCleanTriple
-              ? 'bg-[#DCFCE7]/95 border-[#22C55E] text-[#15803D]'
-              : 'bg-white/95 border-[#E2E8F0] text-[#0F172A]'
-          }`}
-        >
-          <span>
-            {`${legA.toFixed(1)}² + ${legB.toFixed(1)}² = ${cSq.toFixed(2)}`}
-          </span>
-          <span className="mx-2 text-[#94A3B8]">·</span>
-          <span className="text-[#059669]">{`c = √${cSq.toFixed(2)} = ${hypC.toFixed(2)}`}</span>
-        </div>
-      </div>
-
-      <Mafs
-        width={stageSize.w}
-        height={stageSize.h}
-        viewBox={{ x: [-1.1, 7.1], y: [-1.0, 5.7], padding: 0.22 }}
-        pan={false}
-        zoom={false}
-      >
-        <MemoizedCartesianGrid />
-
-        {/* Right-angle marker at (0, 0) */}
+      {showRightAngle && (
         <Polygon
           points={[
             [0, 0],
@@ -373,1008 +528,564 @@ const PythagorasScene: React.FC<SharedSceneProps> = ({
           fillOpacity={0.18}
           weight={1.6}
         />
+      )}
+      <Polygon
+        points={[
+          [0, 0],
+          [legA, 0],
+          [0, legB],
+        ]}
+        color="#2563EB"
+        fillOpacity={0.12}
+        strokeOpacity={0}
+      />
+      <Line.Segment point1={[0, 0]} point2={[legA, 0]} color="#2563EB" weight={4.0} />
+      <Line.Segment point1={[0, 0]} point2={[0, legB]} color="#7C3AED" weight={4.0} />
+      <Line.Segment point1={[legA, 0]} point2={[0, legB]} color="#10B981" weight={4.2} />
 
-        {/* Filled Right Triangle */}
-        <Polygon
-          points={[
-            [0, 0],
-            [legA, 0],
-            [0, legB],
-          ]}
-          color="#2563EB"
-          fillOpacity={0.12}
-          strokeOpacity={0}
-        />
-
-        {/* Legs a, b and Hypotenuse c */}
-        <Line.Segment point1={[0, 0]} point2={[legA, 0]} color="#2563EB" weight={4.2} />
-        <Line.Segment point1={[0, 0]} point2={[0, legB]} color="#7C3AED" weight={4.2} />
-        <Line.Segment point1={[legA, 0]} point2={[0, legB]} color="#10B981" weight={4.4} />
-
-        {/* Live Length Labels */}
-        <MafsText x={legA * 0.5} y={0} attach="s" attachDistance={20} color="#1D4ED8" size={14}>
-          {`a = ${legA.toFixed(1)}`}
-        </MafsText>
-        <MafsText x={0} y={legB * 0.5} attach="w" attachDistance={18} color="#6D28D9" size={14}>
-          {`b = ${legB.toFixed(1)}`}
-        </MafsText>
-        <MafsText
-          x={legA * 0.5}
-          y={legB * 0.5}
-          attach="ne"
-          attachDistance={18}
-          color="#047857"
-          size={14}
-        >
-          {`c = ${hypC.toFixed(2)}`}
-        </MafsText>
-
-        {aPoint.element}
-        {bPoint.element}
-      </Mafs>
-    </>
-  );
-};
-
-/* ============================================================================
-   SCENE 2: UNIT CIRCLE (`sin(θ)` Red Vertical + `cos(θ)` Blue Horizontal)
-   ============================================================================ */
-const UnitCircleScene: React.FC<SharedSceneProps> = ({
-  stageSize,
-  config,
-  autoTeachingActive,
-  userPointerDownRef,
-  liveBoardRef,
-  lookAtRef,
-  onStudentPointDrag,
-  registerPositionSetter,
-}) => {
-  const initRad = (config.theta_deg * Math.PI) / 180;
-  const thetaPoint = useMovablePoint([Math.cos(initRad), Math.sin(initRad)], {
-    color: '#0F172A',
-    constrain: ([nx, ny]) => {
-      if (Math.hypot(nx, ny) < 1e-4) return [1, 0];
-      const rawDeg = (Math.atan2(ny, nx) * 180) / Math.PI;
-      const snappedDeg = snapAngleDeg(rawDeg);
-      const rad = (snappedDeg * Math.PI) / 180;
-      return [Math.cos(rad), Math.sin(rad)];
-    },
-  });
-
-  useEffect(() => {
-    const r = (config.theta_deg * Math.PI) / 180;
-    thetaPoint.setPoint([Math.cos(r), Math.sin(r)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.theta_deg]);
-
-  useEffect(() => {
-    registerPositionSetter((patch) => {
-      if (typeof patch.deg === 'number' && Number.isFinite(patch.deg)) {
-        const r = (patch.deg * Math.PI) / 180;
-        thetaPoint.setPoint([Math.cos(r), Math.sin(r)]);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPositionSetter]);
-
-  const cosVal = thetaPoint.x;
-  const sinVal = thetaPoint.y;
-  const rawAngleRad = Math.atan2(sinVal, cosVal);
-  const normAngleRad = rawAngleRad < 0 ? rawAngleRad + 2 * Math.PI : rawAngleRad;
-  const displayDeg = Math.round((normAngleRad * 180) / Math.PI) % 360;
-
-  const prevDegRef = useRef<number>(displayDeg);
-  useEffect(() => {
-    if (Math.abs(displayDeg - prevDegRef.current) >= 1) {
-      prevDegRef.current = displayDeg;
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(displayDeg, sinVal, cosVal);
-      }
-    }
-  }, [displayDeg, sinVal, cosVal, autoTeachingActive, onStudentPointDrag, userPointerDownRef]);
-
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: 'unit_circle',
-      deg: displayDeg,
-      sin: Number(sinVal.toFixed(3)),
-      cos: Number(cosVal.toFixed(3)),
-      isNearExtremum: false,
-    };
-  }
-
-  if (lookAtRef) {
-    lookAtRef.current = { x: cosVal * 2.2, y: sinVal * 2.2 };
-  }
-
-  const sectorPoints = useMemo(() => {
-    const pts: Array<[number, number]> = [[0, 0]];
-    const r = 0.26;
-    const steps = 24;
-    for (let i = 0; i <= steps; i++) {
-      const a = (normAngleRad * i) / steps;
-      pts.push([r * Math.cos(a), r * Math.sin(a)]);
-    }
-    return pts;
-  }, [normAngleRad]);
-
-  return (
-    <>
-      <div className="pointer-events-none absolute top-3.5 left-3.5 z-10 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-120px)] sm:max-w-[58%]">
-        <span className="px-3 py-1.5 rounded-2xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs sm:text-[13px] font-extrabold text-[#0F172A]">
-          {`θ = ${displayDeg}° (${normAngleRad.toFixed(2)} rad)`}
-        </span>
-        <span className="px-3 py-1.5 rounded-2xl bg-[#EFF6FF]/95 border border-[#BFDBFE] shadow-xs text-xs sm:text-[13px] font-extrabold text-[#1D4ED8]">
-          {`cos(θ) = ${cosVal.toFixed(2)}`}
-        </span>
-        <span className="px-3 py-1.5 rounded-2xl bg-[#FEF2F2]/95 border border-[#FECACA] shadow-xs text-xs sm:text-[13px] font-extrabold text-[#DC2626]">
-          {`sin(θ) = ${sinVal.toFixed(2)}`}
-        </span>
-      </div>
-
-      <Mafs
-        width={stageSize.w}
-        height={stageSize.h}
-        viewBox={{ x: [-1.85, 1.85], y: [-1.42, 1.42], padding: 0.18 }}
-        pan={false}
-        zoom={false}
+      <MafsText x={legA * 0.5} y={0} attach="s" attachDistance={18} color="#1D4ED8" size={13}>
+        {`a = ${legA.toFixed(1)}`}
+      </MafsText>
+      <MafsText x={0} y={legB * 0.5} attach="w" attachDistance={18} color="#6D28D9" size={13}>
+        {`b = ${legB.toFixed(1)}`}
+      </MafsText>
+      <MafsText
+        x={legA * 0.5}
+        y={legB * 0.5}
+        attach="ne"
+        attachDistance={16}
+        color="#047857"
+        size={13}
       >
-        <MemoizedCartesianGrid />
+        {`c = ${hypC.toFixed(2)}`}
+      </MafsText>
 
-        {/* Unit Circle r = 1 */}
-        <Circle
-          center={[0, 0]}
-          radius={1}
-          color="#64748B"
-          fillOpacity={0.04}
-          weight={2.4}
-        />
-
-        {/* Angle Sector θ */}
-        {displayDeg > 2 && (
-          <Polygon
-            points={sectorPoints}
-            color="#F59E0B"
-            fillOpacity={0.22}
-            strokeOpacity={0.65}
-            weight={1.5}
-          />
-        )}
-
-        {/* Blue Horizontal cos(θ) */}
-        <Line.Segment point1={[0, 0]} point2={[cosVal, 0]} color="#2563EB" weight={4.4} />
-
-        {/* Red Vertical sin(θ) */}
-        <Line.Segment point1={[cosVal, 0]} point2={[cosVal, sinVal]} color="#EF4444" weight={4.4} />
-
-        {/* Radius r = 1 */}
-        <Line.Segment point1={[0, 0]} point2={[cosVal, sinVal]} color="#0F172A" weight={2.6} />
-
-        {/* Labels */}
-        {Math.abs(cosVal) > 0.18 && (
-          <MafsText
-            x={cosVal * 0.5}
-            y={0}
-            attach={sinVal >= 0 ? 's' : 'n'}
-            attachDistance={16}
-            color="#1D4ED8"
-            size={13}
-          >
-            cos θ
-          </MafsText>
-        )}
-        {Math.abs(sinVal) > 0.18 && (
-          <MafsText
-            x={cosVal}
-            y={sinVal * 0.5}
-            attach={cosVal >= 0 ? 'e' : 'w'}
-            attachDistance={18}
-            color="#DC2626"
-            size={13}
-          >
-            sin θ
-          </MafsText>
-        )}
-
-        {thetaPoint.element}
-      </Mafs>
+      {aPt.element}
+      {bPt.element}
     </>
   );
 };
 
-/* ============================================================================
-   SCENE 3: VECTORS (`v₁`, `v₂`, and Resultant `v₁ + v₂` Parallelogram)
-   ============================================================================ */
-const VectorsScene: React.FC<SharedSceneProps> = ({
-  stageSize,
-  config,
-  autoTeachingActive,
-  userPointerDownRef,
-  liveBoardRef,
-  lookAtRef,
-  onStudentPointDrag,
-  registerPositionSetter,
-}) => {
-  const v1Point = useMovablePoint(config.vectors.v1, {
-    color: '#2563EB',
-    constrain: ([nx, ny]) => [snapNearInt(clamp(nx, -4.5, 4.5)), snapNearInt(clamp(ny, -3.2, 3.2))],
-  });
-
-  const v2Point = useMovablePoint(config.vectors.v2, {
-    color: '#EA580C',
-    constrain: ([nx, ny]) => [snapNearInt(clamp(nx, -4.5, 4.5)), snapNearInt(clamp(ny, -3.2, 3.2))],
-  });
-
-  useEffect(() => {
-    v1Point.setPoint(config.vectors.v1);
-    v2Point.setPoint(config.vectors.v2);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    config.vectors.v1[0],
-    config.vectors.v1[1],
-    config.vectors.v2[0],
-    config.vectors.v2[1],
-  ]);
-
-  useEffect(() => {
-    registerPositionSetter((patch) => {
-      if (patch.v2 && patch.v2.length >= 2) {
-        v2Point.setPoint([clamp(patch.v2[0], -4.5, 4.5), clamp(patch.v2[1], -3.2, 3.2)]);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPositionSetter]);
-
-  const v1: [number, number] = [Number(v1Point.x.toFixed(2)), Number(v1Point.y.toFixed(2))];
-  const v2: [number, number] = [Number(v2Point.x.toFixed(2)), Number(v2Point.y.toFixed(2))];
-  const sum: [number, number] = [
-    Number((v1[0] + v2[0]).toFixed(2)),
-    Number((v1[1] + v2[1]).toFixed(2)),
+const VectorPrimitive: React.FC<{
+  id: string;
+  params: Record<string, unknown>;
+  onTipChange: (id: string, tip: [number, number]) => void;
+}> = ({ id, params, onTipChange }) => {
+  const rawTail = Array.isArray(params.tail) ? params.tail : [0, 0];
+  const rawTip = Array.isArray(params.tip) ? params.tip : [2, 1.5];
+  const tail: [number, number] = [numParam(rawTail[0], 0), numParam(rawTail[1], 0)];
+  const initTip: [number, number] = [
+    clamp(numParam(rawTip[0], 2), -5, 5),
+    clamp(numParam(rawTip[1], 1.5), -3.5, 3.5),
   ];
+  const color =
+    typeof params.color === 'string' && params.color.startsWith('#') ? params.color : '#2563EB';
+  const label = typeof params.label === 'string' ? params.label : '';
+  const isMovable = params.movable !== false;
 
-  const len1 = Math.hypot(v1[0], v1[1]);
-  const len2 = Math.hypot(v2[0], v2[1]);
-  const lenSum = Math.hypot(sum[0], sum[1]);
+  const tipPoint = useMovablePoint(initTip, {
+    color,
+    constrain: ([nx, ny]) => [
+      snapStep(clamp(nx, -5, 5), 0.5, 0.08),
+      snapStep(clamp(ny, -3.5, 3.5), 0.5, 0.08),
+    ],
+  });
 
-  const prevSumRef = useRef<number>(sum[0] + sum[1]);
+  const activeTip: [number, number] = isMovable ? [tipPoint.x, tipPoint.y] : initTip;
+
   useEffect(() => {
-    const cur = sum[0] + sum[1];
-    if (Math.abs(cur - prevSumRef.current) > 1e-2) {
-      prevSumRef.current = cur;
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(sum[0], sum[1], lenSum);
-      }
-    }
-  }, [sum, lenSum, autoTeachingActive, onStudentPointDrag, userPointerDownRef]);
-
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: 'vectors',
-      v1,
-      v2,
-      sum,
-      isNearExtremum: false,
-    };
-  }
-
-  if (lookAtRef) {
-    lookAtRef.current = { x: clamp(sum[0], -4, 4), y: clamp(sum[1], -3, 3) };
-  }
+    onTipChange(id, [
+      Number((activeTip[0] - tail[0]).toFixed(2)),
+      Number((activeTip[1] - tail[1]).toFixed(2)),
+    ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTip[0], activeTip[1], id]);
 
   return (
     <>
-      <div className="pointer-events-none absolute top-3.5 left-3.5 z-10 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-120px)] sm:max-w-[60%]">
-        <span className="px-2.5 py-1.5 rounded-xl bg-[#EFF6FF]/95 border border-[#BFDBFE] shadow-xs text-[11.5px] sm:text-xs font-extrabold text-[#1D4ED8]">
-          {`v₁(${v1[0].toFixed(1)}, ${v1[1].toFixed(1)}) · |v₁|=${len1.toFixed(2)}`}
-        </span>
-        <span className="px-2.5 py-1.5 rounded-xl bg-[#FFF7ED]/95 border border-[#FED7AA] shadow-xs text-[11.5px] sm:text-xs font-extrabold text-[#C2410C]">
-          {`v₂(${v2[0].toFixed(1)}, ${v2[1].toFixed(1)}) · |v₂|=${len2.toFixed(2)}`}
-        </span>
-        <span className="px-2.5 py-1.5 rounded-xl bg-[#ECFDF5]/95 border border-[#A7F3D0] shadow-xs text-[11.5px] sm:text-xs font-extrabold text-[#047857]">
-          {`v₁+v₂(${sum[0].toFixed(1)}, ${sum[1].toFixed(1)}) · |v₁+v₂|=${lenSum.toFixed(2)}`}
-        </span>
-      </div>
-
-      <Mafs
-        width={stageSize.w}
-        height={stageSize.h}
-        viewBox={{ x: [-5.4, 5.4], y: [-3.8, 4.0], padding: 0.22 }}
-        pan={false}
-        zoom={false}
-      >
-        <MemoizedCartesianGrid />
-
-        {/* Green Dashed Parallelogram */}
-        <Line.Segment point1={v1} point2={sum} color="#10B981" style="dashed" weight={2.0} />
-        <Line.Segment point1={v2} point2={sum} color="#10B981" style="dashed" weight={2.0} />
-
-        {/* Resultant Sum Vector v1 + v2 */}
-        <Vector tail={[0, 0]} tip={sum} color="#10B981" weight={4.0} />
-        <Point x={sum[0]} y={sum[1]} color="#10B981" />
-        <MafsText x={sum[0]} y={sum[1]} attach="ne" attachDistance={15} color="#047857" size={13}>
-          v₁ + v₂
+      <Vector tail={tail} tip={activeTip} color={color} weight={3.6} />
+      {label && (
+        <MafsText
+          x={activeTip[0]}
+          y={activeTip[1]}
+          attach="ne"
+          attachDistance={14}
+          color={color}
+          size={13}
+        >
+          {label}
         </MafsText>
-
-        {/* Movable Vectors v1 and v2 */}
-        <Vector tail={[0, 0]} tip={v1} color="#2563EB" weight={3.4} />
-        <Vector tail={[0, 0]} tip={v2} color="#EA580C" weight={3.4} />
-
-        <MafsText x={v1[0]} y={v1[1]} attach="nw" attachDistance={14} color="#1D4ED8" size={13}>
-          v₁
-        </MafsText>
-        <MafsText x={v2[0]} y={v2[1]} attach="se" attachDistance={14} color="#C2410C" size={13}>
-          v₂
-        </MafsText>
-
-        {v1Point.element}
-        {v2Point.element}
-      </Mafs>
+      )}
+      {isMovable && tipPoint.element}
     </>
   );
 };
 
 /* ============================================================================
-   SCENE 4: MULTI-FUNCTIONS (`1..3` Curves + Intersections, ZERO Tangent/Qiyalik!)
+   MAIN PROGRESSIVE COMPOSABLE BOARD (`MathBoard`)
    ============================================================================ */
-const DEFAULT_FN_COLORS = ['#2563EB', '#EA580C', '#7C3AED'] as const;
-
-const MultiFunctionsScene: React.FC<SharedSceneProps> = ({
-  stageSize,
-  config,
-  autoTeachingActive,
-  userPointerDownRef,
-  liveBoardRef,
+export const MathBoard: React.FC<GenerativeMathBoardProps> = ({
+  draws,
+  animateNewDraws = false,
+  artistMood = 'teacher',
+  initialMetrics,
+  metricsRef,
   lookAtRef,
+  onMetricsCommit,
   onStudentPointDrag,
-  registerPositionSetter,
+  onAllDrawsRevealed,
 }) => {
-  const sourceItems: FunctionPlotItem[] =
-    config.functions && config.functions.length > 0
-      ? config.functions.slice(0, 3)
-      : [{ fn: config.fn || 'sin(x)', color: DEFAULT_FN_COLORS[0] }];
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const artistRef = useRef<FlyingMirvikArtistHandle | null>(null);
+  const userPointerDownRef = useRef<boolean>(false);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 900, h: 430 });
 
-  const compiledItems = useMemo(
-    () =>
-      sourceItems.map((item, idx) => {
-        const compiled = compileMathExpression(item.fn);
-        return {
-          expr: compiled.normalizedExpr,
-          latex: compiled.fnLatex,
-          color: item.color || DEFAULT_FN_COLORS[idx % DEFAULT_FN_COLORS.length],
-          evalAt: compiled.evalAt,
-          plotEvalAt: compiled.plotEvalAt,
-        };
-      }),
-    [sourceItems]
+  // Progressive reveal set: historical sessions show all `draws` immediately; live streaming sessions reveal step-by-step as Mirvik flies & draws!
+  const [revealedIds, setRevealedIds] = useState<string[]>(() =>
+    animateNewDraws ? [] : draws.map((d) => d.id)
+  );
+  const queuedIdsRef = useRef<Set<string>>(
+    new Set(animateNewDraws ? [] : draws.map((d) => d.id))
+  );
+  const drawQueueRef = useRef<StreamDrawEvent[]>([]);
+  const isAnimatingQueueRef = useRef<boolean>(false);
+
+  const localMetricsRef = useRef<SessionBoardMetrics>({
+    ...DEFAULT_SESSION_METRICS,
+    ...initialMetrics,
+  });
+  const [liveBadgeState, setLiveBadgeState] = useState<SessionBoardMetrics>(() => ({
+    ...DEFAULT_SESSION_METRICS,
+    ...initialMetrics,
+  }));
+  const vecMapRef = useRef<Record<string, [number, number]>>({});
+  const [resultantSum, setResultantSum] = useState<[number, number] | null>(null);
+
+  // Sync ref external handle immediately
+  if (metricsRef) {
+    metricsRef.current = localMetricsRef.current;
+  }
+
+  // Determine smart ViewBox based on drawn primitives
+  const viewBounds: ViewBounds = useMemo(() => {
+    const hasTriangle = draws.some((d) => d.primitive === 'triangle');
+    const nlDraw = draws.find((d) => d.primitive === 'number_line');
+    const has2dShapes = draws.some((d) =>
+      ['curve', 'triangle', 'area', 'tangent'].includes(d.primitive)
+    );
+
+    if (hasTriangle) {
+      return { xMin: -1.2, xMax: 7.2, yMin: -1.1, yMax: 5.7 };
+    }
+    if (nlDraw && !has2dShapes) {
+      const minV = clamp(numParam(nlDraw.params.min, -7), -15, -2);
+      const maxV = clamp(numParam(nlDraw.params.max, 9), 4, 20);
+      return { xMin: minV - 1, xMax: maxV + 1, yMin: -1.3, yMax: 2.9 };
+    }
+    return { xMin: -5.4, xMax: 5.4, yMin: -3.5, yMax: 3.7 };
+  }, [draws]);
+
+  const worldToPixel = useCallback(
+    (wx: number, wy: number): [number, number] => {
+      const { xMin, xMax, yMin, yMax } = viewBounds;
+      const px = ((wx - xMin) / (xMax - xMin)) * stageSize.w;
+      const py = ((yMax - wy) / (yMax - yMin)) * stageSize.h;
+      return [
+        clamp(px, 32, Math.max(64, stageSize.w - 90)),
+        clamp(py, 54, Math.max(70, stageSize.h - 46)),
+      ];
+    },
+    [stageSize.h, stageSize.w, viewBounds]
   );
 
-  // Automatic pairwise intersections when 2+ functions are plotted
-  const intersections = useMemo(() => {
-    if (compiledItems.length < 2) return [];
-    const found: Array<[number, number]> = [];
-    for (let i = 0; i < compiledItems.length; i++) {
-      for (let j = i + 1; j < compiledItems.length; j++) {
-        const pts = findPairIntersections(
-          compiledItems[i].evalAt,
-          compiledItems[j].evalAt,
-          X_MIN + 0.2,
-          X_MAX - 0.2,
-          Y_MAX - 0.1
-        );
-        for (const p of pts) {
-          if (!found.some(([ex, ey]) => Math.hypot(ex - p[0], ey - p[1]) < 0.1)) {
-            found.push(p);
-          }
+  // Enqueue newly arrived `draws` for live Flying Mirvik drawing animation!
+  useEffect(() => {
+    if (!animateNewDraws) {
+      setRevealedIds(draws.map((d) => d.id));
+      return;
+    }
+
+    let added = false;
+    for (const d of draws) {
+      if (!queuedIdsRef.current.has(d.id)) {
+        queuedIdsRef.current.add(d.id);
+        drawQueueRef.current.push(d);
+        added = true;
+      }
+    }
+
+    if (!added || isAnimatingQueueRef.current) return;
+
+    const runQueue = async () => {
+      isAnimatingQueueRef.current = true;
+      while (drawQueueRef.current.length > 0) {
+        const nextDraw = drawQueueRef.current.shift()!;
+        const [tx, ty] = worldToPixel(nextDraw.focus[0], nextDraw.focus[1]);
+        if (artistRef.current) {
+          await artistRef.current.flyAndDraw(tx, ty, nextDraw.narration);
         }
+        setRevealedIds((prev) => (prev.includes(nextDraw.id) ? prev : [...prev, nextDraw.id]));
       }
-    }
-    return found.slice(0, 8);
-  }, [compiledItems]);
-
-  const primaryEval = compiledItems[0].evalAt;
-  const safePrimaryY = (x: number) => {
-    const y = primaryEval(x);
-    return Number.isFinite(y) ? clamp(y, -45, 45) : 0;
-  };
-
-  // Single-function explorer point P(x, y) (NO tangent, NO Qiyalik!)
-  const showSingleExplorer = compiledItems.length === 1;
-  const explorerPoint = useMovablePoint([config.x, safePrimaryY(config.x)], {
-    color: '#2563EB',
-    constrain: ([nx]) => {
-      const cx = clampX(nx);
-      return [cx, safePrimaryY(cx)];
-    },
-  });
-
-  useEffect(() => {
-    explorerPoint.setPoint([config.x, safePrimaryY(config.x)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.x, compiledItems[0].expr]);
-
-  useEffect(() => {
-    registerPositionSetter((patch) => {
-      if (typeof patch.x === 'number' && Number.isFinite(patch.x)) {
-        const cx = clampX(patch.x);
-        explorerPoint.setPoint([cx, safePrimaryY(cx)]);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPositionSetter, compiledItems[0].expr]);
-
-  const px = Number(explorerPoint.x.toFixed(2));
-  const py = Number(safePrimaryY(px).toFixed(2));
-
-  const prevXRef = useRef<number>(px);
-  useEffect(() => {
-    if (showSingleExplorer && Math.abs(px - prevXRef.current) > 1e-2) {
-      prevXRef.current = px;
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(px, py, 0);
-      }
-    }
-  }, [px, py, showSingleExplorer, autoTeachingActive, onStudentPointDrag, userPointerDownRef]);
-
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: 'functions',
-      fn: compiledItems[0].expr,
-      x: px,
-      y: py,
-      functions: compiledItems.map((c) => c.expr),
-      isNearExtremum: false,
+      artistRef.current?.stepAside(Math.max(40, stageSize.w - 72), 20);
+      isAnimatingQueueRef.current = false;
+      onAllDrawsRevealed?.();
     };
-  }
 
-  if (lookAtRef) {
-    if (showSingleExplorer) {
-      lookAtRef.current = { x: px, y: py };
-    } else if (intersections.length > 0) {
-      lookAtRef.current = { x: intersections[0][0], y: intersections[0][1] };
-    } else {
-      lookAtRef.current = { x: 0, y: 0 };
-    }
-  }
-
-  return (
-    <>
-      <div className="pointer-events-none absolute top-3.5 left-3.5 z-10 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-120px)] sm:max-w-[58%]">
-        {compiledItems.map((item, idx) => (
-          <span
-            key={`${idx}-${item.expr}`}
-            className="px-3 py-1.5 rounded-2xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs font-bold text-[#0F172A] inline-flex items-center gap-1.5"
-          >
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0"
-              style={{ backgroundColor: item.color }}
-            />
-            <Latex math={`y = ${item.latex}`} />
-          </span>
-        ))}
-        {showSingleExplorer && (
-          <span className="px-3 py-1.5 rounded-2xl bg-[#EFF6FF]/95 border border-[#BFDBFE] shadow-xs text-xs font-extrabold text-[#1D4ED8]">
-            {`Nuqta: (${px.toFixed(2)}, ${py.toFixed(2)})`}
-          </span>
-        )}
-        {!showSingleExplorer && intersections.length > 0 && (
-          <span className="px-3 py-1.5 rounded-2xl bg-[#ECFDF5]/95 border border-[#A7F3D0] shadow-xs text-xs font-extrabold text-[#047857]">
-            {`Kesishish: ${intersections.length} ta nuqta`}
-          </span>
-        )}
-      </div>
-
-      <Mafs
-        width={stageSize.w}
-        height={stageSize.h}
-        viewBox={{ x: [X_MIN, X_MAX], y: [Y_MIN, Y_MAX], padding: 0.22 }}
-        pan={false}
-        zoom={false}
-      >
-        <MemoizedCartesianGrid />
-        <MemoizedMultiPlotList compiledItems={compiledItems} />
-
-        {/* Intersection markers when 2+ functions cross */}
-        {intersections.map(([ix, iy], idx) => (
-          <React.Fragment key={`int-${idx}`}>
-            <Point x={ix} y={iy} color="#10B981" />
-            <MafsText x={ix} y={iy} attach="ne" attachDistance={15} color="#047857" size={12}>
-              {`(${ix.toFixed(2)}, ${iy.toFixed(2)})`}
-            </MafsText>
-          </React.Fragment>
-        ))}
-
-        {/* Clean coordinate explorer on 1-function plots (ZERO tangent, ZERO Qiyalik!) */}
-        {showSingleExplorer && explorerPoint.element}
-      </Mafs>
-    </>
-  );
-};
-
-/* ============================================================================
-   SCENE 5 & 6: CALCULUS (`derivative` OR `integral` — Isolated Clean Scenes)
-   ============================================================================ */
-const CalculusScene: React.FC<SharedSceneProps & { calculusType: 'derivative' | 'integral' }> = ({
-  calculusType,
-  stageSize,
-  config,
-  model,
-  autoTeachingActive,
-  userPointerDownRef,
-  liveBoardRef,
-  lookAtRef,
-  onStudentPointDrag,
-  registerPositionSetter,
-}) => {
-  const isIntegral = calculusType === 'integral';
-  const showDerivativeCurve = !isIntegral && config.layers.derivative;
-  const showRiemannBars = isIntegral && config.layers.riemann;
-
-  const safeCurveY = (x: number): number => {
-    const v = model.evalAt(x);
-    return Number.isFinite(v) ? clamp(v, -45, 45) : 0;
-  };
-
-  const pMovable = useMovablePoint([config.x, safeCurveY(config.x)], {
-    color: '#F43F5E',
-    constrain: ([nx]) => {
-      const cx = clampX(nx);
-      const cy = model.evalAt(cx);
-      if (Number.isFinite(cy) && Math.abs(cy) <= 45) {
-        return [cx, cy];
-      }
-      const nudged = cx >= 0 ? cx + 0.08 : cx - 0.08;
-      const ny = model.evalAt(nudged);
-      return Number.isFinite(ny) ? [nudged, clamp(ny, -45, 45)] : [cx, 0];
-    },
-  });
-
-  const aMovable = useMovablePoint([config.bounds[0], 0], {
-    color: '#F59E0B',
-    constrain: ([nx]) => [clampX(nx), 0],
-  });
-
-  const bMovable = useMovablePoint([config.bounds[1], 0], {
-    color: '#F59E0B',
-    constrain: ([nx]) => [clampX(nx), 0],
-  });
+    void runQueue();
+  }, [animateNewDraws, draws, onAllDrawsRevealed, stageSize.w, worldToPixel]);
 
   useEffect(() => {
-    pMovable.setPoint([config.x, safeCurveY(config.x)]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.x, config.fn, model]);
-
-  useEffect(() => {
-    aMovable.setPoint([config.bounds[0], 0]);
-    bMovable.setPoint([config.bounds[1], 0]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.bounds[0], config.bounds[1], config.fn]);
-
-  useEffect(() => {
-    registerPositionSetter((patch) => {
-      if (typeof patch.x === 'number' && Number.isFinite(patch.x)) {
-        const cx = clampX(patch.x);
-        pMovable.setPoint([cx, safeCurveY(cx)]);
-      }
-      if (typeof patch.a === 'number' && Number.isFinite(patch.a)) {
-        aMovable.setPoint([clampX(patch.a), 0]);
-      }
-      if (typeof patch.b === 'number' && Number.isFinite(patch.b)) {
-        bMovable.setPoint([clampX(patch.b), 0]);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registerPositionSetter, model]);
-
-  const lastDragXRef = useRef<number>(config.x);
-  useEffect(() => {
-    const nx = Number(pMovable.x.toFixed(3));
-    if (!isIntegral && Math.abs(nx - lastDragXRef.current) > 1e-3) {
-      lastDragXRef.current = nx;
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(nx, safeCurveY(nx), model.derivAt(nx));
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pMovable.x, isIntegral, autoTeachingActive, model]);
-
-  const isSinIntegral = model.normalizedExpr === 'sin(x)';
-  const lastDragBRef = useRef<number>(config.bounds[1]);
-  useEffect(() => {
-    const nb = Number(bMovable.x.toFixed(3));
-    if (isIntegral && Math.abs(nb - lastDragBRef.current) > 1e-3) {
-      lastDragBRef.current = nb;
-      if (userPointerDownRef.current && !autoTeachingActive) {
-        onStudentPointDrag?.(nb, 0, isSinIntegral ? 1 : 0);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bMovable.x, isIntegral, isSinIntegral, autoTeachingActive]);
-
-  const px = pMovable.x;
-  const rawPy = model.evalAt(px);
-  const hasValidPoint = Number.isFinite(rawPy);
-  const py = hasValidPoint ? rawPy : 0;
-  const slope = !isIntegral ? model.derivAt(px) : 0;
-  const hasValidTangent = !isIntegral && hasValidPoint && Number.isFinite(slope);
-  const isNearExtremum = !isIntegral && Number.isFinite(slope) && Math.abs(slope) < 0.05;
-
-  const boundA = aMovable.x;
-  const boundB = bMovable.x;
-
-  const { integral, polygonSegments } = useMemo(
-    () =>
-      isIntegral
-        ? computeIntegralAndPolygons(model.evalAt, boundA, boundB, 96)
-        : { integral: 0, polygonSegments: [] },
-    [boundA, boundB, isIntegral, model.evalAt]
-  );
-
-  const riemannData = useMemo(
-    () =>
-      showRiemannBars
-        ? computeMidpointRiemann(model.evalAt, boundA, boundB, config.layers.riemannN)
-        : { sum: 0, n: config.layers.riemannN, rectangles: [] },
-    [boundA, boundB, showRiemannBars, config.layers.riemannN, model.evalAt]
-  );
-
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: calculusType,
-      fn: model.normalizedExpr,
-      mode: isIntegral ? 'integral' : 'derivative',
-      x: Number(px.toFixed(3)),
-      y: Number(py.toFixed(3)),
-      derivative: Number.isFinite(slope) ? Number(slope.toFixed(3)) : 0,
-      a: Number(boundA.toFixed(3)),
-      b: Number(boundB.toFixed(3)),
-      integral: Number(integral.toFixed(3)),
-      isNearExtremum,
-    };
-  }
-
-  if (lookAtRef) {
-    lookAtRef.current = isIntegral
-      ? { x: boundB, y: safeCurveY(boundB) * 0.5 }
-      : { x: px, y: py };
-  }
-
-  const safeSlope = Number.isFinite(slope) ? slope : 0;
-  const tangentHalfSpan = 1.35 / Math.hypot(1, safeSlope);
-  const tanX1 = px - tangentHalfSpan;
-  const tanY1 = py - safeSlope * tangentHalfSpan;
-  const tanX2 = px + tangentHalfSpan;
-  const tanY2 = py + safeSlope * tangentHalfSpan;
-
-  return (
-    <>
-      <div className="pointer-events-none absolute top-3.5 left-3.5 z-10 flex flex-wrap items-center gap-2 max-w-[calc(100%-120px)] sm:max-w-[55%]">
-        <span className="px-3 py-1.5 rounded-2xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs font-bold text-[#0F172A]">
-          <Latex math={`f(x) = ${model.fnLatex}`} />
-        </span>
-
-        {!isIntegral ? (
-          <span
-            className={`px-3.5 py-1.5 rounded-2xl border shadow-xs text-xs sm:text-[13px] font-extrabold transition-colors ${
-              isNearExtremum
-                ? 'bg-[#DCFCE7] border-[#22C55E] text-[#15803D]'
-                : 'bg-white/95 border-[#E2E8F0] text-[#1E293B]'
-            }`}
-          >
-            {isNearExtremum
-              ? '✓ Cho‘qqi topildi! (Qiyalik = 0)'
-              : `Qiyalik: ${safeSlope >= 0 ? '+' : ''}${safeSlope.toFixed(2)}`}
-          </span>
-        ) : (
-          <span className="px-3.5 py-1.5 rounded-2xl bg-[#FFFBEB]/95 border border-[#FDE68A] shadow-xs text-xs sm:text-[13px] font-extrabold text-[#B45309]">
-            {`Bo‘yalgan yuza [${boundA.toFixed(2)}, ${boundB.toFixed(2)}]: ${integral.toFixed(2)}`}
-          </span>
-        )}
-      </div>
-
-      <Mafs
-        width={stageSize.w}
-        height={stageSize.h}
-        viewBox={{ x: [X_MIN, X_MAX], y: [Y_MIN, Y_MAX], padding: 0.22 }}
-        pan={false}
-        zoom={false}
-      >
-        <MemoizedCartesianGrid />
-
-        {isIntegral && <LightweightIntegralArea segments={polygonSegments} />}
-        {showRiemannBars && <SinglePathRiemannBars rectangles={riemannData.rectangles} />}
-
-        {isIntegral && Number.isFinite(model.evalAt(boundA)) && (
-          <Line.Segment
-            point1={[boundA, 0]}
-            point2={[boundA, safeCurveY(boundA)]}
-            color="#D97706"
-            style="dashed"
-            weight={2.0}
-          />
-        )}
-        {isIntegral && Number.isFinite(model.evalAt(boundB)) && (
-          <Line.Segment
-            point1={[boundB, 0]}
-            point2={[boundB, safeCurveY(boundB)]}
-            color="#D97706"
-            style="dashed"
-            weight={2.2}
-          />
-        )}
-
-        <MemoizedFunctionCurves
-          expr={model.normalizedExpr}
-          showDerivative={showDerivativeCurve}
-          plotEvalAt={model.plotEvalAt}
-          plotDerivAt={model.plotDerivAt}
-        />
-
-        {hasValidTangent && (
-          <Line.Segment
-            point1={[tanX1, tanY1]}
-            point2={[tanX2, tanY2]}
-            color={isNearExtremum ? '#16A34A' : '#10B981'}
-            weight={isNearExtremum ? 4.4 : 3.4}
-          />
-        )}
-
-        {isIntegral ? (
-          <>
-            {aMovable.element}
-            {bMovable.element}
-            <MafsText x={boundA} y={0} attach="s" attachDistance={18} color="#B45309" size={13}>
-              {`a = ${boundA.toFixed(2)}`}
-            </MafsText>
-            <MafsText x={boundB} y={0} attach="s" attachDistance={18} color="#B45309" size={13}>
-              {`b = ${boundB.toFixed(2)}`}
-            </MafsText>
-          </>
-        ) : (
-          <>
-            {pMovable.element}
-            <MafsText x={px} y={py} attach="nw" attachDistance={15} color="#BE123C" size={14}>
-              P
-            </MafsText>
-          </>
-        )}
-      </Mafs>
-    </>
-  );
-};
-
-/* ============================================================================
-   SCENE 7: CHALKBOARD (Step-by-Step KaTeX Board for Algebra/Combinatorics/Theory)
-   ============================================================================ */
-function stripOuterDollar(raw: string): string {
-  const s = raw.trim();
-  if (s.startsWith('$$') && s.endsWith('$$') && s.length > 4) return s.slice(2, -2).trim();
-  if (s.startsWith('$') && s.endsWith('$') && s.length > 2) return s.slice(1, -1).trim();
-  return s;
-}
-
-const ChalkboardScene: React.FC<{
-  steps: ChalkboardStep[];
-  liveBoardRef?: React.MutableRefObject<LiveBoardCoordinatesRef>;
-  lookAtRef?: React.MutableRefObject<MirvikLookAt>;
-}> = ({ steps, liveBoardRef, lookAtRef }) => {
-  if (liveBoardRef) {
-    liveBoardRef.current = {
-      ...liveBoardRef.current,
-      scene_type: 'chalkboard',
-      isNearExtremum: false,
-    };
-  }
-  if (lookAtRef) {
-    lookAtRef.current = { x: 0, y: 0 };
-  }
-
-  const displaySteps: ChalkboardStep[] =
-    steps && steps.length > 0
-      ? steps
-      : [
-          {
-            title: ' Bosqichma-bosqich yechim',
-            formula: 'ax^2 + bx + c = 0 \\implies D = b^2 - 4ac',
-            note: 'Mirvik savolingiz bo‘yicha formulalarni shu doskaga tartib bilan yozib beradi.',
-          },
-        ];
-
-  return (
-    <div
-      style={{ touchAction: 'pan-y' }}
-      className="w-full h-full overflow-y-auto bg-[radial-gradient(#E2E8F0_1px,transparent_1px)] [background-size:20px_20px] bg-[#FDFEFE] px-4 sm:px-8 pt-24 sm:pt-20 pb-6 flex flex-col items-center"
-    >
-      <div className="w-full max-w-3xl my-auto flex flex-col gap-3.5">
-        {displaySteps.map((step, idx) => (
-          <div
-            key={idx}
-            className="rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_6px_22px_rgba(15,23,42,0.04)] px-4 sm:px-6 py-4 flex flex-col gap-2.5"
-          >
-            <div className="flex items-center gap-2.5">
-              <span className="w-6 h-6 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-extrabold flex items-center justify-center shrink-0">
-                {idx + 1}
-              </span>
-              <h3 className="text-sm sm:text-[15px] font-extrabold text-[#0F172A]">
-                <InlineMathText text={step.title} mathTone="cyan" />
-              </h3>
-            </div>
-
-            {step.formula && (
-              <div className="w-full overflow-x-auto py-2 px-3 rounded-xl bg-[#F8FAFC] border border-[#F1F5F9] text-center">
-                <Latex
-                  math={stripOuterDollar(step.formula)}
-                  displayMode
-                  tone="bright"
-                  className="text-base sm:text-lg"
-                />
-              </div>
-            )}
-
-            {step.note && (
-              <p className="text-xs sm:text-[13.5px] text-[#475569] leading-relaxed">
-                <InlineMathText text={step.note} mathTone="green" />
-              </p>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-/* ============================================================================
-   MULTI-SCENE MAFS ROUTER (`MathBoard`)
-   ============================================================================ */
-export const MathBoard = forwardRef<MathBoardHandle, MathBoardProps>(
-  (
-    {
-      config,
-      model,
-      autoTeachingActive = false,
-      autoTeachingMood = 'teacher',
-      liveBoardRef,
-      lookAtRef,
-      onUserPointerInterrupt,
-      onStudentPointDrag,
-    },
-    ref
-  ) => {
-    const stageRef = useRef<HTMLDivElement | null>(null);
-    const pointerAnchorRef = useRef<HTMLDivElement | null>(null);
-    const userPointerDownRef = useRef<boolean>(false);
-    const positionSetterRef = useRef<((patch: InteractivePositionPatch) => void) | null>(null);
-    const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 960, h: 580 });
-
-    const registerPositionSetter = useMemo(
-      () => (fn: (patch: InteractivePositionPatch) => void) => {
-        positionSetterRef.current = fn;
-      },
-      []
-    );
-
-    useImperativeHandle(
-      ref,
-      () => ({
-        setInteractivePosition: (patch) => {
-          positionSetterRef.current?.(patch);
-        },
-      }),
-      []
-    );
-
-    useEffect(() => {
-      const clearDrag = () => {
+    const handlePointerUp = () => {
+      if (userPointerDownRef.current) {
         userPointerDownRef.current = false;
-      };
-      window.addEventListener('pointerup', clearDrag, { passive: true });
-      window.addEventListener('pointercancel', clearDrag, { passive: true });
-      return () => {
-        window.removeEventListener('pointerup', clearDrag);
-        window.removeEventListener('pointercancel', clearDrag);
-      };
-    }, []);
-
-    useEffect(() => {
-      const el = stageRef.current;
-      if (!el) return;
-      const measure = () => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 60 && rect.height > 60) {
-          const nw = Math.round(rect.width);
-          const nh = Math.round(rect.height);
-          setStageSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
-        }
-      };
-      measure();
-      const ro = new ResizeObserver(measure);
-      ro.observe(el);
-      return () => ro.disconnect();
-    }, []);
-
-    // Track active `.mafs-movable-point` DOM element during autonomous teaching choreography
-    useLayoutEffect(() => {
-      if (!autoTeachingActive || config.scene_type === 'chalkboard') return;
-      let rafId = 0;
-      const syncPointer = () => {
-        const stageEl = stageRef.current;
-        const anchorEl = pointerAnchorRef.current;
-        if (stageEl && anchorEl) {
-          const stageRect = stageEl.getBoundingClientRect();
-          const handles = stageEl.querySelectorAll('.mafs-movable-point');
-          const targetEl = handles.length > 0 ? handles[handles.length - 1] : undefined;
-          if (targetEl && stageRect.width > 40) {
-            const r = targetEl.getBoundingClientRect();
-            const leftPx = clamp(r.left + r.width * 0.5 - stageRect.left, 18, stageSize.w - 80);
-            const topPx = clamp(r.top + r.height * 0.5 - stageRect.top, 48, stageSize.h - 48);
-            anchorEl.style.transform = `translate3d(${leftPx.toFixed(1)}px, ${topPx.toFixed(1)}px, 0)`;
-          }
-        }
-        rafId = requestAnimationFrame(syncPointer);
-      };
-      rafId = requestAnimationFrame(syncPointer);
-      return () => cancelAnimationFrame(rafId);
-    }, [autoTeachingActive, config.scene_type, stageSize.h, stageSize.w]);
-
-    const sharedProps: SharedSceneProps = {
-      stageSize,
-      config,
-      model,
-      autoTeachingActive,
-      userPointerDownRef,
-      liveBoardRef,
-      lookAtRef,
-      onStudentPointDrag,
-      registerPositionSetter,
+        onMetricsCommit?.({ ...localMetricsRef.current });
+      }
     };
+    window.addEventListener('pointerup', handlePointerUp, { passive: true });
+    window.addEventListener('pointercancel', handlePointerUp, { passive: true });
+    return () => {
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [onMetricsCommit]);
 
-    const sceneType: SceneType = config.scene_type || 'functions';
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 60 && rect.height > 60) {
+        const nw = Math.round(rect.width);
+        const nh = Math.round(rect.height);
+        setStageSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-    return (
+  const handleMetricPatch = useCallback(
+    (patch: Partial<SessionBoardMetrics>, lookAt: MirvikLookAt) => {
+      const merged: SessionBoardMetrics = {
+        ...localMetricsRef.current,
+        ...patch,
+      };
+      localMetricsRef.current = merged;
+      if (metricsRef) {
+        metricsRef.current = merged;
+      }
+      if (lookAtRef) {
+        lookAtRef.current = lookAt;
+      }
+      setLiveBadgeState(merged);
+      if (userPointerDownRef.current) {
+        onStudentPointDrag?.(merged.x, merged.y, merged.slope);
+      }
+    },
+    [lookAtRef, metricsRef, onStudentPointDrag]
+  );
+
+  const handleVectorTipChange = useCallback(
+    (id: string, delta: [number, number]) => {
+      vecMapRef.current[id] = delta;
+      const entries = Object.values(vecMapRef.current);
+      const sx = Number(entries.reduce((acc, v) => acc + v[0], 0).toFixed(2));
+      const sy = Number(entries.reduce((acc, v) => acc + v[1], 0).toFixed(2));
+      if (entries.length >= 2) {
+        setResultantSum([sx, sy]);
+      }
+      handleMetricPatch({ vec_sum_x: sx, vec_sum_y: sy }, { x: sx * 0.6, y: sy * 0.6 });
+    },
+    [handleMetricPatch]
+  );
+
+  const visibleDraws = useMemo(
+    () => draws.filter((d) => revealedIds.includes(d.id)),
+    [draws, revealedIds]
+  );
+
+  const curveDraws = useMemo(
+    () => visibleDraws.filter((d) => d.primitive === 'curve'),
+    [visibleDraws]
+  );
+  const noteCards = useMemo(
+    () => visibleDraws.filter((d) => d.primitive === 'note_card'),
+    [visibleDraws]
+  );
+  const hasTangent = useMemo(
+    () => visibleDraws.some((d) => d.primitive === 'tangent'),
+    [visibleDraws]
+  );
+  const hasArea = useMemo(() => visibleDraws.some((d) => d.primitive === 'area'), [visibleDraws]);
+  const hasNumberLine = useMemo(
+    () => visibleDraws.some((d) => d.primitive === 'number_line'),
+    [visibleDraws]
+  );
+  const hasTriangle = useMemo(
+    () => visibleDraws.some((d) => d.primitive === 'triangle'),
+    [visibleDraws]
+  );
+  const hasCirclePoint = useMemo(
+    () =>
+      visibleDraws.some(
+        (d) =>
+          d.primitive === 'movable_point' &&
+          String(d.params.constrain || '').toLowerCase() === 'circle'
+      ),
+    [visibleDraws]
+  );
+
+  const primaryCurveFn = useMemo(() => {
+    const first = curveDraws[0];
+    return first && typeof first.params.fn === 'string' ? first.params.fn : null;
+  }, [curveDraws]);
+
+  // Automatic curve intersections if 2+ curves are drawn
+  const curveIntersections = useMemo(() => {
+    if (curveDraws.length < 2) return [];
+    const models = curveDraws.map((c) => compileMathExpression(String(c.params.fn || '0')));
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < models.length; i++) {
+      for (let j = i + 1; j < models.length; j++) {
+        const found = findPairIntersections(models[i].evalAt, models[j].evalAt, -5, 5, 3.5);
+        pts.push(...found);
+      }
+    }
+    return pts.slice(0, 6);
+  }, [curveDraws]);
+
+  const isPureNumberLine =
+    hasNumberLine &&
+    curveDraws.length === 0 &&
+    !hasTriangle &&
+    !visibleDraws.some((d) => d.primitive === 'vector');
+
+  return (
+    <div className="flex flex-col gap-2.5 w-full">
+      {/* Interactive Mafs Canvas */}
       <div
         ref={stageRef}
         onPointerDownCapture={() => {
           userPointerDownRef.current = true;
-          onUserPointerInterrupt?.();
         }}
-        style={{ touchAction: sceneType === 'chalkboard' ? 'pan-y' : 'none' }}
-        className="relative w-full h-full rounded-[24px] overflow-hidden border border-[#E2E8F0] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.05)]"
+        style={{ touchAction: 'none' }}
+        className={`relative w-full ${
+          isPureNumberLine ? 'h-[260px] sm:h-[290px]' : 'h-[360px] sm:h-[430px]'
+        } rounded-[22px] overflow-hidden border border-[#E2E8F0] bg-white shadow-[0_6px_24px_rgba(15,23,42,0.04)]`}
       >
-        {/* Autonomous Mini Mirvik Pointer */}
-        {sceneType !== 'chalkboard' && (
-          <div
-            ref={pointerAnchorRef}
-            style={{ top: 0, left: 0, willChange: 'transform' }}
-            className="pointer-events-none absolute z-20"
-          >
-            <MiniMirvikPointer mood={autoTeachingMood} visible={autoTeachingActive} />
-          </div>
-        )}
+        {/* Top-Left Live Interactive Telemetry Pill */}
+        <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5 max-w-[85%]">
+          {curveDraws.map((c, idx) => {
+            const expr = String(c.params.fn || 'x');
+            const col =
+              typeof c.params.color === 'string' && c.params.color.startsWith('#')
+                ? c.params.color
+                : idx === 0
+                  ? '#2563EB'
+                  : '#EA580C';
+            const compiled = compileMathExpression(expr);
+            return (
+              <span
+                key={c.id}
+                className="px-2.5 py-1 rounded-xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs font-bold text-[#0F172A] inline-flex items-center gap-1.5"
+              >
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: col }} />
+                <Latex math={`y = ${compiled.fnLatex}`} />
+              </span>
+            );
+          })}
 
-        {sceneType === 'pythagoras' ? (
-          <PythagorasScene {...sharedProps} />
-        ) : sceneType === 'unit_circle' ? (
-          <UnitCircleScene {...sharedProps} />
-        ) : sceneType === 'vectors' ? (
-          <VectorsScene {...sharedProps} />
-        ) : sceneType === 'derivative' ? (
-          <CalculusScene {...sharedProps} calculusType="derivative" />
-        ) : sceneType === 'integral' ? (
-          <CalculusScene {...sharedProps} calculusType="integral" />
-        ) : sceneType === 'chalkboard' ? (
-          <ChalkboardScene
-            steps={config.steps}
-            liveBoardRef={liveBoardRef}
-            lookAtRef={lookAtRef}
-          />
-        ) : (
-          <MultiFunctionsScene {...sharedProps} />
-        )}
+          {hasTriangle && (
+            <span className="px-3 py-1 rounded-xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs font-extrabold text-[#0F172A]">
+              {`${liveBadgeState.leg_a.toFixed(1)}² + ${liveBadgeState.leg_b.toFixed(1)}² = ${(
+                liveBadgeState.leg_a ** 2 +
+                liveBadgeState.leg_b ** 2
+              ).toFixed(2)} · c = ${liveBadgeState.hypotenuse.toFixed(2)}`}
+            </span>
+          )}
+
+          {hasCirclePoint && (
+            <span className="px-3 py-1 rounded-xl bg-white/95 border border-[#E2E8F0] shadow-xs text-xs font-extrabold text-[#0F172A]">
+              {`θ = ${liveBadgeState.angle_deg}° · cos = ${liveBadgeState.x.toFixed(2)} · sin = ${liveBadgeState.y.toFixed(2)}`}
+            </span>
+          )}
+
+          {hasTangent && (
+            <span className="px-3 py-1 rounded-xl bg-[#ECFDF5]/95 border border-[#A7F3D0] shadow-xs text-xs font-extrabold text-[#047857]">
+              {`Nuqta x=${liveBadgeState.x.toFixed(2)} · Qiyalik: ${
+                liveBadgeState.slope >= 0 ? '+' : ''
+              }${liveBadgeState.slope.toFixed(2)}`}
+            </span>
+          )}
+
+          {hasArea && (
+            <span className="px-3 py-1 rounded-xl bg-[#FFFBEB]/95 border border-[#FDE68A] shadow-xs text-xs font-extrabold text-[#B45309]">
+              {`Bo‘yalgan yuza: ${liveBadgeState.area.toFixed(2)}`}
+            </span>
+          )}
+
+          {hasNumberLine && (
+            <span className="px-3 py-1 rounded-xl bg-[#EFF6FF]/95 border border-[#BFDBFE] shadow-xs text-xs font-extrabold text-[#1D4ED8]">
+              {`Tanlangan son: M = ${liveBadgeState.number}`}
+            </span>
+          )}
+
+          {!hasTangent && !hasArea && !hasCirclePoint && curveDraws.length > 0 && (
+            <span className="px-3 py-1 rounded-xl bg-[#EFF6FF]/95 border border-[#BFDBFE] shadow-xs text-xs font-extrabold text-[#1D4ED8]">
+              {`Nuqta: (${liveBadgeState.x.toFixed(2)}, ${liveBadgeState.y.toFixed(2)})`}
+            </span>
+          )}
+
+          {resultantSum && (
+            <span className="px-3 py-1 rounded-xl bg-[#ECFDF5]/95 border border-[#A7F3D0] shadow-xs text-xs font-extrabold text-[#047857]">
+              {`v₁ + v₂ = (${resultantSum[0]}, ${resultantSum[1]})`}
+            </span>
+          )}
+        </div>
+
+        {/* Live GSAP Flying Artist Mirvik */}
+        <FlyingMirvikArtist ref={artistRef} mood={artistMood} />
+
+        <Mafs
+          width={stageSize.w}
+          height={stageSize.h}
+          viewBox={{
+            x: [viewBounds.xMin, viewBounds.xMax],
+            y: [viewBounds.yMin, viewBounds.yMax],
+            padding: 0.2,
+          }}
+          pan={false}
+          zoom={false}
+        >
+          <MemoizedGrid ySubdivisions={!isPureNumberLine} />
+
+          {/* 1. Curves */}
+          {curveDraws.map((d, idx) => (
+            <CurvePrimitive
+              key={d.id}
+              fnExpr={String(d.params.fn || 'sin(x)')}
+              color={
+                typeof d.params.color === 'string' && d.params.color.startsWith('#')
+                  ? d.params.color
+                  : idx === 0
+                    ? '#2563EB'
+                    : '#EA580C'
+              }
+              dashed={String(d.params.style || '') === 'dashed'}
+            />
+          ))}
+
+          {/* Curve intersections */}
+          {curveIntersections.map(([ix, iy], idx) => (
+            <React.Fragment key={`ix-${idx}`}>
+              <Point x={ix} y={iy} color="#10B981" />
+              <MafsText x={ix} y={iy} attach="ne" attachDistance={14} color="#047857" size={11}>
+                {`(${ix.toFixed(2)}, ${iy.toFixed(2)})`}
+              </MafsText>
+            </React.Fragment>
+          ))}
+
+          {/* 2. Areas */}
+          {visibleDraws
+            .filter((d) => d.primitive === 'area')
+            .map((d) => (
+              <AreaPrimitive
+                key={d.id}
+                params={d.params}
+                fallbackCurveFn={primaryCurveFn}
+                onUpdate={handleMetricPatch}
+              />
+            ))}
+
+          {/* 3. Number Lines */}
+          {visibleDraws
+            .filter((d) => d.primitive === 'number_line')
+            .map((d) => (
+              <NumberLinePrimitive key={d.id} params={d.params} onUpdate={handleMetricPatch} />
+            ))}
+
+          {/* 4. Triangles */}
+          {visibleDraws
+            .filter((d) => d.primitive === 'triangle')
+            .map((d) => (
+              <TrianglePrimitive key={d.id} params={d.params} onUpdate={handleMetricPatch} />
+            ))}
+
+          {/* 5. Vectors + Resultant Sum */}
+          {visibleDraws
+            .filter((d) => d.primitive === 'vector')
+            .map((d) => (
+              <VectorPrimitive
+                key={d.id}
+                id={d.id}
+                params={d.params}
+                onTipChange={handleVectorTipChange}
+              />
+            ))}
+          {resultantSum && (
+            <>
+              <Vector tail={[0, 0]} tip={resultantSum} color="#10B981" weight={4.0} />
+              <Point x={resultantSum[0]} y={resultantSum[1]} color="#10B981" />
+            </>
+          )}
+
+          {/* 6. Movable Points (+ linked Tangent if present) */}
+          {visibleDraws
+            .filter((d) => d.primitive === 'movable_point')
+            .map((d) => (
+              <MovablePointPrimitive
+                key={d.id}
+                params={d.params}
+                fallbackCurveFn={primaryCurveFn}
+                hasTangent={hasTangent}
+                onUpdate={handleMetricPatch}
+              />
+            ))}
+        </Mafs>
       </div>
-    );
-  }
-);
-MathBoard.displayName = 'MathBoard';
+
+      {/* Drawn Note Cards (`"note_card"` primitives revealed progressively below the canvas) */}
+      {noteCards.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+          {noteCards.map((card, idx) => {
+            const title = String(card.params.title || `${idx + 1}-qoida`);
+            const formula =
+              typeof card.params.formula === 'string' ? card.params.formula.trim() : '';
+            const text =
+              typeof card.params.text === 'string' && card.params.text.trim()
+                ? card.params.text.trim()
+                : card.narration;
+
+            return (
+              <div
+                key={card.id}
+                className="rounded-2xl bg-white border border-[#E2E8F0] shadow-xs px-4 py-3 flex flex-col gap-1.5 animate-[fadeIn_280ms_ease-out]"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] text-[11px] font-extrabold flex items-center justify-center shrink-0">
+                    {idx + 1}
+                  </span>
+                  <span className="text-xs sm:text-[13px] font-extrabold text-[#0F172A]">
+                    <InlineMathText text={title} mathTone="cyan" />
+                  </span>
+                </div>
+                {formula && (
+                  <div className="py-1.5 px-3 rounded-xl bg-[#F8FAFC] border border-[#F1F5F9] overflow-x-auto text-center">
+                    <Latex math={formula} displayMode tone="bright" className="text-sm sm:text-base" />
+                  </div>
+                )}
+                {text && (
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    <InlineMathText text={text} mathTone="green" />
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
