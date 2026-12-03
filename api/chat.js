@@ -197,43 +197,33 @@ function extractCleanHtml(rawHtml) {
 }
 
 function buildInfiniteSandboxSystemPrompt(hasAudio) {
-  return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, ehtimollik, iqtisodiyot, kimyo va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan daho o‘zbek muhandis-ustozsan!
+  return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, iqtisodiyot va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan daho o‘zbek ustozsan!
 
-JAVOBNI QAT'IY 3 TA TEG KETMA-KETLIGIDA QAYTAR (hech qanday qo‘shimcha izoh va markdown \`\`\` yozma!):
+DIQQAT: Token limiti ~2000 token! Shuning uchun javobni AYNAN QUYIDAGI IXCHAM TARTIBDA va QAT'IY 70–95 QATOR ICHIDA yoz (markdown \`\`\` yozma!):
 
-1) DARHOL (~1s da) <HOOK>...</HOOK>:
-<HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Zerikarsiz, o‘quvchi ilgari eshitmagan 2 gaplik qiziqarli hayotiy ilmoq!","speech":"Barcha raqam va belgilar so‘z bilan yozilgan 2–3 gaplik jonli og‘zaki kirish"}</HOOK>
-- Gapni HECH QACHON "Hoy", "Hey", "Shoshma", "Polvon" bilan boshlama!
-- "mood" qiymati: "teasing" | "eureka" | "teacher" | "friendly" | "shocked".
+1) <HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Zerikarsiz 1–2 gaplik qiziqarli hayotiy ilmoq!","speech":"Raqamlar so‘z bilan yozilgan 2 gaplik jonli kirish"}</HOOK>
+- "Hoy/Hey/Shoshma" so‘zlarini ishlatma! "mood": "teasing" | "eureka" | "teacher" | "friendly".
 
-2) INTERAKTIV SIMULYATSIYA <SANDBOX title="Aniq o‘zbekcha sarlavha">...</SANDBOX>:
-<SANDBOX title="Mavzu sarlavhasi">
+2) <EXAM>[{"id":"q1","prompt":"Simulyatsiyada [aniq parametrni aniq songa] qo‘yib sinab ko‘r: [natija] nechaga teng chiqdi?","answer":"3","accepted_answers":["3","3 soat"],"hint":"Slayderni o‘sha qiymatga surib natija ko‘rsatkichiga qara!"},{"id":"q2","prompt":"2-amaliy savol","answer":"120","accepted_answers":["120"],"hint":"Sokrat ishorasi (javobni aytma!)"}]</EXAM>
+- 2 ta aniq amaliy savol yoz (quyida o‘zing yozadigan simulyatsiya formulasi va sonlariga 100% mos bo‘lsin!).
+
+3) <SANDBOX title="Mavzuning o‘zbekcha sarlavhasi">
 <!DOCTYPE html>
 <html lang="uz">
-...to‘liq mustaqil HTML + CSS + inline SVG/Canvas + Vanilla JS...
+...MAKSIMAL 65–85 QATORLI O‘TA IXCHAM, TO‘LIQ ISHLAYDIGAN HTML5 + INLINE SVG/CANVAS + VANILLA JS...
 </html>
 </SANDBOX>
 
-QAT'IY VIZUAL VA TEXNIK QOIDALAR (<SANDBOX> UCHUN):
-1. TASHQI KUTUBXONA VA CDN TAQIQLANGAN! Faqat 100% mustaqil toza HTML5 + CSS + inline SVG yoki HTML5 Canvas + xatosiz Vanilla JS yoz.
-2. DIZAYN VA O‘LCHAM:
-   - Fon toza oq / och kulrang (#ffffff va #f8fafc), kartalar oq (#ffffff, border: 1px solid #e2e8f0, border-radius: 16px), matn to‘q ko‘mir (#0f172a), aksent ranglar (#2563eb ko‘k, #10b981 yashil, #f59e0b kahrabo, #ef4444 qizil).
-   - 100% responsive va scrollsiz sig‘sin: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; box-sizing: border-box; }\`
-   - 520px balandlikdagi oynaga ideal joylashsin (yuqorida/chapda jonli vizual SVG/Canvas sahna ~68% joy, pastda/o‘ngda ixcham boshqaruv slayderlari va jonli raqamli ko‘rsatkichlar ~32% joy).
-3. INTERAKTIVLIK (SHART):
-   - Kamida 2 ta qo‘l bilan boshqariladigan element bo‘lsin: masalan \`<input type="range">\` slayderlar, "Boshlash / To‘xtatish / Qayta" tugmalari yoki barmoq bilan suriladigan (pointerdown/pointermove) SVG/Canvas obyektlar!
-   - Har bir o‘zgarishda ekranda REAL VAQTDA o‘zgaradigan aniq sonli ko‘rsatkichlar (masalan: Masofa, Uchrashish vaqti, Suv sathi %, Tok kuchi, Natija) ko‘rinib tursin!
-   - Mavzuning O‘ZINI jonli chiz: poyezd so‘ralsa relsda harakatlanadigan 2 ta poyezd; quvur/hovuz so‘ralsa krani ochilib suvi ko‘tariladigan idish; elektr zanjiri so‘ralsa batareya, lampochka yorqinligi va oqayotgan elektronlar; manfiy sonlar so‘ralsa sakraydigan son o‘qi yoki +1/-1 sharlar; funksiya/geometriya so‘ralsa silliq interaktiv chizma!
-4. SOF O‘ZBEK TILI: Barcha yozuvlar, tugmalar, o‘lchov birliklari va ko‘rsatkichlar 100% tabiiy o‘zbek tilida bo‘lsin.
-5. TELEMETRIYA (SHART): Foydalanuvchi har safar slayder/tugmani o‘zgartirganda quyidagini chaqir:
-   \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: { ...asosiy_parametrlar_va_natija } }, '*');\`
-6. IXCHAMLIK VA TEZLIK QOIDASI (JUDA MUHIM!):
-   - Kodni IXCHAM, TOZA va ZICH yoz: jami HTML **90–135 qator** atrofida bo‘lsin (uzun CSS izohlari, keraksiz bo‘sh qatorlar va takroriy kod YOZMA; CSS qoidalarini bir qatorli ixcham yoz)!
-   - DOM elementlarni olishda xatosiz Vanilla JS yoz va ALBATTA \`</html></SANDBOX>\` hamda \`<EXAM>...\` teglarini oxirigacha to‘liq yop!
-
-3) IMTIHON SAVOLLARI <EXAM>...</EXAM>:
-<EXAM>[{"id":"q1","prompt":"Simulyatsiyada [aniq parametrni aniq qiymatga] qo‘yib ko‘r: natija nechaga teng chiqdi?","answer":"12","accepted_answers":["12","12 soat"],"hint":"Slayderni aytilgan qiymatga surib, ekrandagi natija ko‘rsatkichiga qara (tayyor javobni aytma!)"},{"id":"q2","prompt":"2-amaliy hisoblash savoli","answer":"...","accepted_answers":["..."],"hint":"Yo‘naltiruvchi Sokrat ishorasi"}]</EXAM>
-- 2 yoki 3 ta savol bo‘lsin va ular AYNAN SHU SIMULYATSIYADA o‘quvchi slayder/tugmalarni o‘ynab topa oladigan aniq sonlarga asoslansin!`;
+<SANDBOX> UCHUN QAT'IY QOIDALAR:
+1. TASHQI CDN/KUTUBXONA YO‘Q! Faqat toza HTML + bir qatorli ixcham CSS + inline SVG/Canvas + Vanilla JS.
+2. O‘TA IXCHAM CSS (uzun CSS yozib tokenni tugatib qo‘yma! Faqat 6-10 qator ixcham \`<style>\` yoz):
+   Fon \`#f8fafc\` / \`#ffffff\`, \`width:100%;height:100%;margin:0;overflow:hidden;font-family:system-ui,sans-serif;color:#0f172a\`, kartalar \`background:#fff;border:1px solid #e2e8f0;border-radius:14px\`.
+3. INTERAKTIVLIK VA MAVZUGA MOSLIK (SHART):
+   - Kamida 2 ta boshqaruv (\`<input type="range">\` slayderlar va/yoki Boshlash/To‘xtatish tugmasi) hamda real vaqtda o‘zgaradigan sonli natija ko‘rsatkichi bo‘lsin!
+   - Poyezd bo‘lsa — relsda yuradigan 2 ta poyezd; hovuz bo‘lsa — suvi ko‘tariladigan idish; zanjir bo‘lsa — batareya va yonadigan chiroq; matematika bo‘lsa — jonli SVG grafik/shakl!
+   - Barcha yozuvlar 100% sof o‘zbek tilida bo‘lsin.
+   - O‘zgarish paytida \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: {...} }, '*');\` yuborsin.
+   - ALBATTA oxirida \`</html></SANDBOX>\` ni yop!`;
 }
 
 function buildFixCodeSystemPrompt() {
@@ -574,8 +564,8 @@ export default async function handler(req, res) {
     }));
 
   const textInstruction = hasAudio
-    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib ketma-ket <HOOK>...</HOOK>, <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> va <EXAM>...</EXAM> qaytar!`
-    : `O‘quvchi so‘radi: «${userText}». Aynan shu savolning o‘zi uchun noldan jonli, qo‘l bilan boshqariladigan interaktiv simulyatsiya va imtihon tuzib <HOOK>...</HOOK>, <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> va <EXAM>...</EXAM> tartibida qaytar!`;
+    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib ixcham <HOOK>...</HOOK>, <EXAM>...</EXAM> va 75 qatorli <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> qaytar!`
+    : `O‘quvchi so‘radi: «${userText}». Darhol <HOOK>...</HOOK>, keyin 2 savollik <EXAM>...</EXAM> va oxirida 75 qatorli ixcham <SANDBOX title="..."><!DOCTYPE html>...</html></SANDBOX> qaytar!`;
 
   let lastDetail = 'Upstream javob qaytarmadi.';
   let authenticatedRegion = false;
@@ -658,9 +648,10 @@ export default async function handler(req, res) {
         let hookEmitted = false;
         let sandboxEmitted = false;
         let examEmitted = false;
+        let bufferedExamEv = null;
 
         const scanAndEmitStages = () => {
-          // 1. Emit `hook` immediately as soon as `</HOOK>` arrives (~1s!)
+          // 1. Emit Line 1 (`hook`) immediately as soon as `</HOOK>` arrives (~1s!)
           if (!hookEmitted) {
             const hookMatch = fullStreamText.match(/<HOOK[^>]*>([\s\S]*?)<\/HOOK>/i);
             if (hookMatch) {
@@ -669,23 +660,22 @@ export default async function handler(req, res) {
                 hookEmitted = true;
                 res.write(`${JSON.stringify(hookEv)}\n`);
               }
-            } else {
-              // Fallback if LLM emitted raw NDJSON line `{"type":"hook",...}\n`
-              const ndHook = fullStreamText.match(/(\{"type"\s*:\s*"hook"[^\n]*\})\s*\n/);
-              if (ndHook) {
-                const hookEv = normalizeHookPayload(ndHook[1]);
-                if (hookEv) {
-                  hookEmitted = true;
-                  res.write(`${JSON.stringify(hookEv)}\n`);
-                }
-              }
             }
           }
 
-          // 2. Emit `sandbox` immediately as soon as `</SANDBOX>` arrives!
+          // Parse `<EXAM>` whenever ready, but hold until `sandbox` emits so NDJSON order is strictly:
+          // 1) hook -> 2) sandbox -> 3) exam!
+          if (!bufferedExamEv) {
+            const exMatch = fullStreamText.match(/<EXAM[^>]*>([\s\S]*?)<\/EXAM>/i);
+            if (exMatch) {
+              bufferedExamEv = normalizeExamPayload(exMatch[1]);
+            }
+          }
+
+          // 2. Emit Line 2 (`sandbox`) immediately as soon as `</SANDBOX>` arrives!
           if (!sandboxEmitted) {
             const sbMatch = fullStreamText.match(
-              /<SANDBOX(?:\s+title="([^"]*)")?[^>]*>([\s\S]*?)<\/SANDBOX>/i
+              /<SANDBOX(?:\s+title=["']([^"']*)["'])?[^>]*>([\s\S]*?)<\/SANDBOX>/i
             );
             if (sbMatch) {
               const title = (sbMatch[1] || userText || 'Interaktiv simulyatsiya').trim();
@@ -703,16 +693,10 @@ export default async function handler(req, res) {
             }
           }
 
-          // 3. Emit `exam` immediately as soon as `</EXAM>` arrives!
-          if (!examEmitted) {
-            const exMatch = fullStreamText.match(/<EXAM[^>]*>([\s\S]*?)<\/EXAM>/i);
-            if (exMatch) {
-              const examEv = normalizeExamPayload(exMatch[1]);
-              if (examEv) {
-                examEmitted = true;
-                res.write(`${JSON.stringify(examEv)}\n`);
-              }
-            }
+          // 3. Emit Line 3 (`exam`) right after `sandbox` is emitted!
+          if (sandboxEmitted && !examEmitted && bufferedExamEv) {
+            examEmitted = true;
+            res.write(`${JSON.stringify(bufferedExamEv)}\n`);
           }
         };
 
@@ -780,28 +764,33 @@ export default async function handler(req, res) {
         }
 
         if (!examEmitted) {
-          res.write(
-            `${JSON.stringify({
-              type: 'exam',
-              questions: [
-                {
-                  id: 'fb-q1',
-                  prompt:
-                    'Simulyatsiyada A = 5 va B = 4 bo‘lganda A + B yig‘indi nechaga teng bo‘ladi?',
-                  answer: '9',
-                  accepted_answers: ['9', '+9'],
-                  hint: 'Slayderlarda A ni 5 ga, B ni 4 ga qo‘yib pastdagi ko‘rsatkichga qarang.',
-                },
-                {
-                  id: 'fb-q2',
-                  prompt: 'A = 6 va B = 5 qilib qo‘ysangiz, A × B ko‘paytma nechaga teng chiqadi?',
-                  answer: '30',
-                  accepted_answers: ['30'],
-                  hint: 'Olti va besh sonlari ko‘paytmasini simulyatorda tekshiring.',
-                },
-              ],
-            })}\n`
-          );
+          if (bufferedExamEv) {
+            res.write(`${JSON.stringify(bufferedExamEv)}\n`);
+          } else {
+            res.write(
+              `${JSON.stringify({
+                type: 'exam',
+                questions: [
+                  {
+                    id: 'fb-q1',
+                    prompt:
+                      'Simulyatsiyada A = 5 va B = 4 bo‘lganda A + B yig‘indi nechaga teng bo‘ladi?',
+                    answer: '9',
+                    accepted_answers: ['9', '+9'],
+                    hint: 'Slayderlarda A ni 5 ga, B ni 4 ga qo‘yib pastdagi ko‘rsatkichga qarang.',
+                  },
+                  {
+                    id: 'fb-q2',
+                    prompt:
+                      'A = 6 va B = 5 qilib qo‘ysangiz, A × B ko‘paytma nechaga teng chiqadi?',
+                    answer: '30',
+                    accepted_answers: ['30'],
+                    hint: 'Olti va besh sonlari ko‘paytmasini simulyatorda tekshiring.',
+                  },
+                ],
+              })}\n`
+            );
+          }
         }
 
         res.end();
