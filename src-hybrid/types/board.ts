@@ -1,3 +1,12 @@
+export type SceneType =
+  | 'pythagoras'
+  | 'unit_circle'
+  | 'vectors'
+  | 'functions'
+  | 'derivative'
+  | 'integral'
+  | 'chalkboard';
+
 export type BoardMode = 'hybrid' | 'derivative' | 'integral' | 'json';
 
 export type MirvikMood =
@@ -26,6 +35,28 @@ export const MIRVIK_TEN_MOODS: ReadonlyArray<Exclude<MirvikMood, 'calm'>> = [
   'teacher',
 ];
 
+export interface FunctionPlotItem {
+  fn: string;
+  color?: string;
+  label?: string;
+}
+
+export interface ChalkboardStep {
+  title: string;
+  formula?: string;
+  note?: string;
+}
+
+export interface PythagorasState {
+  a: number;
+  b: number;
+}
+
+export interface VectorsState {
+  v1: [number, number];
+  v2: [number, number];
+}
+
 export interface BoardLayersConfig {
   derivative: boolean;
   tangent: boolean;
@@ -35,15 +66,21 @@ export interface BoardLayersConfig {
 }
 
 /**
- * Universal 15-Line JSON Engine Schema
+ * Multi-Scene STEM Board Configuration (Supports all 7 interactive scenes)
  */
 export interface BoardConfig {
   engine: 'mafs_calculus';
+  scene_type: SceneType;
   fn: string;
   mode: BoardMode;
   x: number;
   bounds: [number, number];
   layers: BoardLayersConfig;
+  pythagoras: PythagorasState;
+  theta_deg: number;
+  vectors: VectorsState;
+  functions: FunctionPlotItem[];
+  steps: ChalkboardStep[];
 }
 
 export interface RiemannRect {
@@ -75,17 +112,26 @@ export interface BoardTelemetry {
 }
 
 /**
- * Live state snapshot stored in a `useRef` (zero App re-renders on drag) and sent to LLM on turn submit
+ * Scene-aware live state snapshot stored in `useRef` (zero App re-renders on drag)
  */
 export interface StudentBoardSnapshot {
-  fn: string;
+  scene_type: SceneType;
+  fn?: string;
   mode?: BoardMode;
-  x: number;
-  y: number;
-  derivative: number;
+  x?: number;
+  y?: number;
+  derivative?: number;
   a?: number;
   b?: number;
-  integral: number;
+  c?: number;
+  integral?: number;
+  deg?: number;
+  sin?: number;
+  cos?: number;
+  v1?: [number, number];
+  v2?: [number, number];
+  sum?: [number, number];
+  functions?: string[];
   isNearExtremum?: boolean;
   attempts: number;
   patience: number;
@@ -99,11 +145,17 @@ export interface ChatMessage {
 
 export interface MirvikBoardUpdatePayload {
   should_update: boolean;
+  scene_type: SceneType;
   fn: string;
   mode: 'derivative' | 'integral' | 'hybrid';
   x: number;
   bounds: [number, number];
   layers: BoardLayersConfig;
+  pythagoras: PythagorasState;
+  theta_deg: number;
+  vectors: VectorsState;
+  functions: FunctionPlotItem[];
+  steps: ChalkboardStep[];
   challenge: string;
 }
 
@@ -115,6 +167,8 @@ export interface BoardChoreoAction {
   move_x?: number;
   move_b?: number;
   move_a?: number;
+  move_deg?: number;
+  move_v2?: [number, number];
   mood?: MirvikMood;
 }
 
@@ -146,29 +200,32 @@ export const FORMULA_PRESETS: FormulaPresetItem[] = [
 export const INTRO_GREETING_TITLE = 'Bugun qaysi mavzuni yorib tashlaymiz?';
 
 export const INTRO_TOPIC_CHIPS = [
+  'Pifagor teoremasi',
+  'Trigonometriya (sin va cos)',
+  'Vektorlar qo‘shish',
   'Hosila nima?',
-  'Integral siri',
-  'Parabola uchi',
-  'x^3 - 3x grafigi',
+  'Kvadrat tenglama diskriminanti',
 ] as const;
 
-export const INITIAL_LESSON_CHALLENGE =
-  "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor!";
-
-export const INITIAL_MIRVIK_GREETING =
-  "Salom polvon! Doskadagi ko‘k $\\sin(x)$ to‘lqinini ko‘ryapsanmi? Pushti P nuqtani barmog‘ing bilan eng baland cho‘qqiga surib ko‘r — yoki pastdan istalgan savolingni so‘ra!";
+export const INITIAL_LESSON_CHALLENGE = '';
 
 export const DEFAULT_BOARD_CONFIG: BoardConfig = {
   engine: 'mafs_calculus',
+  scene_type: 'functions',
   fn: 'sin(x)',
   mode: 'derivative',
   x: 0.8,
   bounds: [0, 3.14],
   layers: {
     derivative: false,
-    tangent: true,
+    tangent: false,
     integral: false,
     riemann: false,
-    riemannN: 20,
+    riemannN: 16,
   },
+  pythagoras: { a: 3, b: 4 },
+  theta_deg: 45,
+  vectors: { v1: [2.5, 1.0], v2: [1.0, 2.2] },
+  functions: [{ fn: 'sin(x)', color: '#2563EB' }],
+  steps: [],
 };

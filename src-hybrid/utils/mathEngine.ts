@@ -5,6 +5,7 @@ import {
   type BoardMode,
   type BoardTelemetry,
   type RiemannRect,
+  type SceneType,
 } from '../types/board';
 
 export interface CompiledMathModel {
@@ -486,6 +487,7 @@ export function formatBoardConfigJson(config: BoardConfig): string {
   const round2 = (n: number) => Number(n.toFixed(2));
   const clean = {
     engine: 'mafs_calculus' as const,
+    scene_type: config.scene_type,
     fn: config.fn,
     mode: config.mode,
     x: round2(config.x),
@@ -497,12 +499,115 @@ export function formatBoardConfigJson(config: BoardConfig): string {
       riemann: Boolean(config.layers.riemann),
       riemannN: Math.max(4, Math.min(60, Math.round(config.layers.riemannN))),
     },
+    pythagoras: {
+      a: round2(config.pythagoras.a),
+      b: round2(config.pythagoras.b),
+    },
+    theta_deg: round2(config.theta_deg),
+    vectors: {
+      v1: [round2(config.vectors.v1[0]), round2(config.vectors.v1[1])],
+      v2: [round2(config.vectors.v2[0]), round2(config.vectors.v2[1])],
+    },
+    functions: config.functions,
+    steps: config.steps,
   };
   return JSON.stringify(clean, null, 2).replace(
     /"bounds": \[\s*([^\n]+?),\s*([^\n]+?)\s*\]/,
     '"bounds": [$1, $2]'
   );
 }
+
+/**
+ * Finds visible intersection points between two compiled functions in `[xMin, xMax]`
+ * using sign-change bracketing + 16-step bisection (zero allocations per frame when memoized).
+ */
+export function findPairIntersections(
+  evalA: (x: number) => number,
+  evalB: (x: number) => number,
+  xMin = -5,
+  xMax = 5,
+  yLimit = 3.5
+): Array<[number, number]> {
+  const steps = 220;
+  const dx = (xMax - xMin) / steps;
+  const points: Array<[number, number]> = [];
+
+  const pushUnique = (rx: number, ry: number) => {
+    if (!Number.isFinite(rx) || !Number.isFinite(ry) || Math.abs(ry) > yLimit) return;
+    for (const [ex] of points) {
+      if (Math.abs(ex - rx) < 0.09) return;
+    }
+    points.push([Number(rx.toFixed(3)), Number(ry.toFixed(3))]);
+  };
+
+  for (let i = 0; i < steps && points.length < 8; i++) {
+    const x0 = xMin + i * dx;
+    const x1 = x0 + dx;
+    const ya0 = evalA(x0);
+    const yb0 = evalB(x0);
+    const ya1 = evalA(x1);
+    const yb1 = evalB(x1);
+    if (
+      !Number.isFinite(ya0) ||
+      !Number.isFinite(yb0) ||
+      !Number.isFinite(ya1) ||
+      !Number.isFinite(yb1)
+    ) {
+      continue;
+    }
+
+    const d0 = ya0 - yb0;
+    const d1 = ya1 - yb1;
+
+    if (Math.abs(d0) < 1e-4) {
+      pushUnique(x0, 0.5 * (ya0 + yb0));
+      continue;
+    }
+
+    // Skip asymptote jumps
+    if (Math.abs(d1 - d0) > 12) continue;
+
+    if (d0 * d1 <= 0) {
+      let lo = x0;
+      let hi = x1;
+      let dLo = d0;
+      for (let iter = 0; iter < 16; iter++) {
+        const mid = 0.5 * (lo + hi);
+        const ym = evalA(mid) - evalB(mid);
+        if (!Number.isFinite(ym)) break;
+        if (Math.abs(ym) < 1e-6) {
+          lo = mid;
+          hi = mid;
+          break;
+        }
+        if (dLo * ym <= 0) {
+          hi = mid;
+        } else {
+          lo = mid;
+          dLo = ym;
+        }
+      }
+      const rx = 0.5 * (lo + hi);
+      const rya = evalA(rx);
+      const ryb = evalB(rx);
+      if (Number.isFinite(rya) && Number.isFinite(ryb) && Math.abs(rya - ryb) < 0.05) {
+        pushUnique(rx, 0.5 * (rya + ryb));
+      }
+    }
+  }
+
+  return points;
+}
+
+const VALID_SCENES: SceneType[] = [
+  'pythagoras',
+  'unit_circle',
+  'vectors',
+  'functions',
+  'derivative',
+  'integral',
+  'chalkboard',
+];
 
 export function parseAndValidateBoardJson(rawJson: string): {
   ok: boolean;
@@ -524,11 +629,7 @@ export function parseAndValidateBoardJson(rawJson: string): {
     };
   }
 
-  const rawFn = typeof parsed.fn === 'string' ? parsed.fn.trim() : '';
-  if (!rawFn) {
-    return { ok: false, errorUz: '"fn" maydoniga matematik formula yozilishi shart (masalan: "sin(x)").' };
-  }
-
+  const rawFn = typeof parsed.fn === 'string' && parsed.fn.trim() ? parsed.fn.trim() : 'sin(x)';
   const compiled = compileMathExpression(rawFn);
   if (!compiled.ok) {
     return { ok: false, errorUz: compiled.errorUz || 'Formula xato yozilgan.' };
@@ -536,6 +637,15 @@ export function parseAndValidateBoardJson(rawJson: string): {
 
   const rawMode = String(parsed.mode || DEFAULT_BOARD_CONFIG.mode) as BoardMode;
   const mode: BoardMode = VALID_MODES.includes(rawMode) ? rawMode : 'hybrid';
+
+  const rawScene = String(parsed.scene_type || '') as SceneType;
+  const scene_type: SceneType = VALID_SCENES.includes(rawScene)
+    ? rawScene
+    : mode === 'integral'
+      ? 'integral'
+      : mode === 'derivative'
+        ? 'derivative'
+        : DEFAULT_BOARD_CONFIG.scene_type;
 
   const rawX = Number(parsed.x);
   const x = Number.isFinite(rawX) ? Math.max(-12, Math.min(12, rawX)) : DEFAULT_BOARD_CONFIG.x;
@@ -561,7 +671,9 @@ export function parseAndValidateBoardJson(rawJson: string): {
   return {
     ok: true,
     config: {
+      ...DEFAULT_BOARD_CONFIG,
       engine: 'mafs_calculus',
+      scene_type,
       fn: compiled.normalizedExpr,
       mode,
       x,

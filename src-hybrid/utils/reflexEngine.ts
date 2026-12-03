@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { BoardMode, MirvikMood } from '../types/board';
+import type { BoardMode, MirvikMood, SceneType } from '../types/board';
 
 export type ReflexClipId =
   | 'warm_1'
@@ -204,6 +204,7 @@ export const mirvikReflexEngine = new MirvikWebAudioReflexEngine();
 
 export interface UseMirvikReflexParams {
   enabled: boolean;
+  sceneType: SceneType;
   mode: BoardMode;
   currentMood: MirvikMood;
   isMainSpeaking: boolean;
@@ -216,16 +217,17 @@ export interface UseMirvikReflexParams {
 
 const WARM_VARIANTS = [
   { clip: 'warm_1' as const, mood: 'eureka' as MirvikMood, hint: 'Aha, issiq! Juda yaqin!' },
-  { clip: 'warm_2' as const, mood: 'friendly' as MirvikMood, hint: 'Ana, cho‘qqiga yaqin qoldi!' },
+  { clip: 'warm_2' as const, mood: 'friendly' as MirvikMood, hint: 'Ana, juda yaqin qoldi!' },
 ];
 
 const OVERSHOOT_VARIANTS = [
-  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood, hint: 'Cho‘qqidan o‘tib ketding!' },
+  { clip: 'overshoot_1' as const, mood: 'teasing' as MirvikMood, hint: 'O‘tib ketding-ku!' },
   { clip: 'overshoot_2' as const, mood: 'shocked' as MirvikMood, hint: 'Voy, sal ortga qayt!' },
 ];
 
 export function useMirvikReflex({
   enabled,
+  sceneType,
   mode,
   currentMood,
   isMainSpeaking,
@@ -248,6 +250,7 @@ export function useMirvikReflex({
 
   const stateRef = useRef({
     enabled,
+    sceneType,
     mode,
     currentMood,
     isMainSpeaking,
@@ -259,6 +262,7 @@ export function useMirvikReflex({
   });
   stateRef.current = {
     enabled,
+    sceneType,
     mode,
     currentMood,
     isMainSpeaking,
@@ -292,7 +296,7 @@ export function useMirvikReflex({
     };
   }, [clearBullseyeTimer]);
 
-  // 12-Second Inactivity (`sleepy` + `idle.mp3`) watcher in Studio mode
+  // 12-Second Inactivity (`sleepy` + `idle.mp3`) watcher in interactive Studio scenes
   const resetIdleWatcher = useCallback(() => {
     if (idleTimerRef.current !== null) {
       window.clearTimeout(idleTimerRef.current);
@@ -306,6 +310,7 @@ export function useMirvikReflex({
 
     if (
       !st.enabled ||
+      st.sceneType === 'chalkboard' ||
       st.isMainSpeaking ||
       st.isLoadingLlm ||
       st.isRecordingVoice ||
@@ -318,6 +323,7 @@ export function useMirvikReflex({
       const cur = stateRef.current;
       if (
         !cur.enabled ||
+        cur.sceneType === 'chalkboard' ||
         cur.isMainSpeaking ||
         cur.isLoadingLlm ||
         cur.isRecordingVoice ||
@@ -325,7 +331,7 @@ export function useMirvikReflex({
       ) {
         return;
       }
-      cur.onReflexMood('sleepy', 'Hey, uxlab qoldingmi?');
+      cur.onReflexMood('sleepy', 'Uxlab qoldingmi?');
       mirvikReflexEngine.playClip('idle', {
         isMuted: cur.isMuted,
         isMainSpeaking: cur.isMainSpeaking,
@@ -335,7 +341,7 @@ export function useMirvikReflex({
 
   useEffect(() => {
     resetIdleWatcher();
-    if (!enabled) {
+    if (!enabled || sceneType === 'chalkboard') {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current);
         idleTimerRef.current = null;
@@ -365,6 +371,7 @@ export function useMirvikReflex({
     };
   }, [
     enabled,
+    sceneType,
     isAutoTeaching,
     isLoadingLlm,
     isMainSpeaking,
@@ -374,8 +381,6 @@ export function useMirvikReflex({
 
   /**
    * 0ms visual thinking reflex when the student sends a question / check turn.
-   * NOTE: Does NOT spam "Shoshma-chi, hozir!" (`hmm_2`) on every submit — switches straight to
-   * the `thinking` pose visually so Mirvik's main answer speaks cleanly without repetitive openers!
    */
   const triggerThinkingReflex = useCallback(() => {
     clearBullseyeTimer();
@@ -389,12 +394,11 @@ export function useMirvikReflex({
   }, [clearBullseyeTimer]);
 
   /**
-   * 0ms reflex rules evaluated while the student drags point P on the Mafs board
+   * 0ms scene-aware reflex rules evaluated while dragging handles on the Mafs board
    */
   const handleStudentPointDrag = useCallback(
     (x: number, _fx: number, dfx: number) => {
       const st = stateRef.current;
-      // If Mirvik is speaking main Modal audio, ONLY 60 FPS pupil tracking runs (zero reflex audio/mood overlap!)
       if (!st.enabled || st.isAutoTeaching || st.isLoadingLlm || st.isMainSpeaking) {
         prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir: 0 };
         return;
@@ -405,9 +409,10 @@ export function useMirvikReflex({
       const now = performance.now();
       const prev = prevDragRef.current;
       const dx = x - prev.x;
+      const shakeThreshold = st.sceneType === 'unit_circle' ? 2.5 : 0.025;
 
       // 1. Rapid Shake Detection (4+ direction reversals within 800 ms)
-      if (Math.abs(dx) >= 0.025) {
+      if (Math.abs(dx) >= shakeThreshold) {
         const dir = dx > 0 ? 1 : -1;
         if (prev.dir !== 0 && dir !== prev.dir) {
           reversalTimesRef.current.push(now);
@@ -418,7 +423,7 @@ export function useMirvikReflex({
             reversalTimesRef.current = [];
             clearBullseyeTimer();
             prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir };
-            st.onReflexMood('angry', 'Hoy, doskani sindirasan!');
+            st.onReflexMood('angry', 'Doskani sindirasan-ku!');
             mirvikReflexEngine.playClip('shake', {
               isMuted: st.isMuted,
               isMainSpeaking: st.isMainSpeaking,
@@ -429,78 +434,105 @@ export function useMirvikReflex({
         prev.dir = dir;
       }
 
-      // 2. Far-Edge Deadpan (`|x| > 4.48`)
-      if (Math.abs(x) > 4.48 && Math.abs(prev.x) <= 4.42) {
-        clearBullseyeTimer();
-        prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir: prev.dir };
-        st.onReflexMood('deadpan', 'Bu yoqda nima qilyapsan?');
-        mirvikReflexEngine.playClip('deadpan', {
-          isMuted: st.isMuted,
-          isMainSpeaking: st.isMainSpeaking,
-        });
-        return;
-      }
-
-      // 3. Calculus Extremum Reflexes (`warm`, `overshoot`, `bullseye`) when tangent/derivative is relevant
-      if (st.mode !== 'integral' && Number.isFinite(dfx)) {
-        const absDfx = Math.abs(dfx);
-
-        // Re-arm hysteresis thresholds when moved away from peak
-        if (absDfx > 0.28) {
-          warmArmedRef.current = true;
+      // 2. Scene-specific reflexes
+      if (st.sceneType === 'derivative') {
+        // Far-Edge Deadpan (`|x| > 4.48`)
+        if (Math.abs(x) > 4.48 && Math.abs(prev.x) <= 4.42) {
+          clearBullseyeTimer();
+          prevDragRef.current = { x, dfx: Number.isFinite(dfx) ? dfx : null, dir: prev.dir };
+          st.onReflexMood('deadpan', 'Bu yoqda nima qilyapsan?');
+          mirvikReflexEngine.playClip('deadpan', {
+            isMuted: st.isMuted,
+            isMainSpeaking: st.isMainSpeaking,
+          });
+          return;
         }
-        if (absDfx > 0.24) {
+
+        if (Number.isFinite(dfx)) {
+          const absDfx = Math.abs(dfx);
+          if (absDfx > 0.28) {
+            warmArmedRef.current = true;
+          }
+          if (absDfx > 0.24) {
+            bullseyeLatchedRef.current = false;
+          }
+
+          if (absDfx < 0.04) {
+            if (!bullseyeLatchedRef.current && bullseyeTimerRef.current === null) {
+              bullseyeTimerRef.current = window.setTimeout(() => {
+                bullseyeTimerRef.current = null;
+                const live = stateRef.current;
+                if (live.isMainSpeaking || live.isLoadingLlm || live.isAutoTeaching) return;
+                bullseyeLatchedRef.current = true;
+                warmArmedRef.current = false;
+                live.onReflexMood('celebrate', 'Ana xolos, xuddi shu joy!');
+                mirvikReflexEngine.playClip('bullseye', {
+                  bypassCooldown: true,
+                  isMuted: live.isMuted,
+                  isMainSpeaking: live.isMainSpeaking,
+                });
+              }, BULLSEYE_HOLD_MS);
+            }
+          } else {
+            clearBullseyeTimer();
+          }
+
+          if (
+            prev.dfx !== null &&
+            prev.dfx * dfx < 0 &&
+            Math.abs(dx) < 1.1 &&
+            Math.abs(dfx - prev.dfx) < 3.5 &&
+            absDfx >= 0.045
+          ) {
+            clearBullseyeTimer();
+            const chosen = mirvikReflexEngine.pickNonRepeating('overshoot', OVERSHOOT_VARIANTS);
+            st.onReflexMood(chosen.mood, chosen.hint);
+            mirvikReflexEngine.playClip(chosen.clip, {
+              isMuted: st.isMuted,
+              isMainSpeaking: st.isMainSpeaking,
+            });
+          } else if (absDfx >= 0.04 && absDfx < 0.2 && warmArmedRef.current) {
+            warmArmedRef.current = false;
+            const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
+            st.onReflexMood(chosen.mood, chosen.hint);
+            mirvikReflexEngine.playClip(chosen.clip, {
+              isMuted: st.isMuted,
+              isMainSpeaking: st.isMainSpeaking,
+            });
+          }
+        }
+      } else if (st.sceneType === 'pythagoras') {
+        // `dfx` carries hypotenuse `c`; celebrate clean integer Pythagorean triples (e.g. 3-4-5 -> c = 5.00)
+        const c = dfx;
+        if (Number.isFinite(c)) {
+          const intErr = Math.abs(c - Math.round(c));
+          const legIntErr = Math.max(Math.abs(x - Math.round(x)), Math.abs(_fx - Math.round(_fx)));
+          if (intErr > 0.14) {
+            bullseyeLatchedRef.current = false;
+          }
+          if (intErr < 0.03 && legIntErr < 0.04 && !bullseyeLatchedRef.current) {
+            bullseyeLatchedRef.current = true;
+            st.onReflexMood('eureka', `Pifagor uchligi: c = ${Math.round(c)}!`);
+            mirvikReflexEngine.playClip('bullseye', {
+              bypassCooldown: true,
+              isMuted: st.isMuted,
+              isMainSpeaking: st.isMainSpeaking,
+            });
+          }
+        }
+      } else if (st.sceneType === 'unit_circle') {
+        // `x` carries `deg` in [-180, 180]
+        const mod90 = Math.abs(((x % 90) + 90) % 90);
+        const distCardinal = Math.min(mod90, 90 - mod90);
+        if (distCardinal > 12) {
           bullseyeLatchedRef.current = false;
         }
-
-        // Bullseye: held inside |f'(x)| < 0.04 for 500 ms
-        if (absDfx < 0.04) {
-          if (!bullseyeLatchedRef.current && bullseyeTimerRef.current === null) {
-            bullseyeTimerRef.current = window.setTimeout(() => {
-              bullseyeTimerRef.current = null;
-              const live = stateRef.current;
-              if (live.isMainSpeaking || live.isLoadingLlm || live.isAutoTeaching) return;
-              bullseyeLatchedRef.current = true;
-              warmArmedRef.current = false;
-              live.onReflexMood('celebrate', 'Ana xolos, xuddi shu joy!');
-              mirvikReflexEngine.playClip('bullseye', {
-                bypassCooldown: true,
-                isMuted: live.isMuted,
-                isMainSpeaking: live.isMainSpeaking,
-              });
-            }, BULLSEYE_HOLD_MS);
-          }
-        } else {
-          clearBullseyeTimer();
+        if (distCardinal < 1.2 && !bullseyeLatchedRef.current) {
+          bullseyeLatchedRef.current = true;
+          st.onReflexMood('eureka');
         }
-
-        // Overshoot: f'(x) sign flips sharply across 0 (+ <-> -) while moving past extremum
-        if (
-          prev.dfx !== null &&
-          prev.dfx * dfx < 0 &&
-          Math.abs(dx) < 1.1 &&
-          Math.abs(dfx - prev.dfx) < 3.5 &&
-          absDfx >= 0.045
-        ) {
-          clearBullseyeTimer();
-          const chosen = mirvikReflexEngine.pickNonRepeating('overshoot', OVERSHOOT_VARIANTS);
-          st.onReflexMood(chosen.mood, chosen.hint);
-          mirvikReflexEngine.playClip(chosen.clip, {
-            isMuted: st.isMuted,
-            isMainSpeaking: st.isMainSpeaking,
-          });
-        } else if (absDfx >= 0.04 && absDfx < 0.2 && warmArmedRef.current) {
-          // Warm zone entry: |f'(x)| enters < 0.20
-          warmArmedRef.current = false;
-          const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
-          st.onReflexMood(chosen.mood, chosen.hint);
-          mirvikReflexEngine.playClip(chosen.clip, {
-            isMuted: st.isMuted,
-            isMainSpeaking: st.isMainSpeaking,
-          });
-        }
-      } else if (st.mode === 'integral') {
-        // Integral mode drag reflexes on bound `b` (passed as `x`, `integral` passed as `_fx`)
+      } else if (st.sceneType === 'integral' && dfx === 1) {
+        // `dfx === 1` signals sin(x) wave integral
         const distPi = Math.abs(x - 3.14);
         if (distPi > 0.45) {
           warmArmedRef.current = true;
@@ -519,13 +551,6 @@ export function useMirvikReflex({
         } else if (distPi >= 0.08 && distPi < 0.32 && warmArmedRef.current) {
           warmArmedRef.current = false;
           const chosen = mirvikReflexEngine.pickNonRepeating('warm', WARM_VARIANTS);
-          st.onReflexMood(chosen.mood, chosen.hint);
-          mirvikReflexEngine.playClip(chosen.clip, {
-            isMuted: st.isMuted,
-            isMainSpeaking: st.isMainSpeaking,
-          });
-        } else if (prev.x < 3.14 && x > 3.28) {
-          const chosen = mirvikReflexEngine.pickNonRepeating('overshoot', OVERSHOOT_VARIANTS);
           st.onReflexMood(chosen.mood, chosen.hint);
           mirvikReflexEngine.playClip(chosen.clip, {
             isMuted: st.isMuted,

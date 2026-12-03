@@ -32,6 +32,36 @@ const DASHSCOPE_REGIONAL_URLS = [
   'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
 ];
 
+const VALID_SCENE_TYPES = [
+  'pythagoras',
+  'unit_circle',
+  'vectors',
+  'functions',
+  'derivative',
+  'integral',
+  'chalkboard',
+];
+
+const VALID_MOODS = [
+  'friendly',
+  'angry',
+  'teasing',
+  'thinking',
+  'celebrate',
+  'deadpan',
+  'shocked',
+  'eureka',
+  'sleepy',
+  'teacher',
+  'calm',
+];
+
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
 function integerToUzbekWords(num) {
   const n = Math.abs(Math.trunc(num));
   if (n === 0) return 'nol';
@@ -56,10 +86,16 @@ function integerToUzbekWords(num) {
 function cleanSpeechForModalTts(rawSpeech) {
   return String(rawSpeech || '')
     .replace(/\$[^$]+\$/g, ' ')
+    .replace(/([abcxy])\s*(?:²|\^2)/gi, '$1 kvadrat')
+    .replace(/°/g, ' gradus ')
+    .replace(/√/g, ' ildiz ostida ')
+    .replace(/θ/g, ' teta ')
     .replace(/f'\(x\)/gi, 'ef shtrix iks')
     .replace(/f\(x\)/gi, 'ef iks')
     .replace(/\bsin\s*\(\s*x\s*\)/gi, 'sinus iks')
     .replace(/\bcos\s*\(\s*x\s*\)/gi, 'kosinus iks')
+    .replace(/\bsin\s*\(\s*(?:θ|teta)\s*\)/gi, 'sinus teta')
+    .replace(/\bcos\s*\(\s*(?:θ|teta)\s*\)/gi, 'kosinus teta')
     .replace(/-?\d+(?:[.,]\d+)?/g, (match) => {
       const normalized = match.replace(',', '.');
       const isNeg = normalized.startsWith('-');
@@ -73,14 +109,13 @@ function cleanSpeechForModalTts(rawSpeech) {
       }
       return isNeg ? `minus ${out}` : out;
     })
-    .replace(/[=^*/+<>[\]{}\\_|~`«»"]/g, ' ')
+    .replace(/[=^*/+<>[\]{}\\_|~`«»"²³₁₂]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 function stripRepetitiveOpeners(raw) {
   let out = String(raw || '').trim();
-  // Strip repetitive filler starters ("Hoy,", "Hey,", "Shoshma,", "E,", "Polvon,", "Dangasaxon,")
   for (let i = 0; i < 3; i++) {
     const cleaned = out.replace(
       /^(?:hoy|hey|shoshma(?:-chi)?|ey|e|polvon(?:im)?|dangasaxon)[,!.\s—–-]+/i,
@@ -105,10 +140,8 @@ function sanitizeJargon(text) {
 }
 
 function repairLooseLlmJson(str) {
-  // 1) Remove trailing commas before } or ]
   let out = str.replace(/,\s*([}\]])/g, '$1');
 
-  // 2) Repair unescaped inner double-quotes inside JSON string values
   let rebuilt = '';
   let inString = false;
   let escaped = false;
@@ -153,10 +186,9 @@ function repairLooseLlmJson(str) {
     rebuilt += ch;
   }
 
-  // 3) Repair unescaped LaTeX backslashes inside JSON strings
   return rebuilt
     .replace(
-      /(?<!\\)\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx)/g,
+      /(?<!\\)\\(frac|tan|theta|times|to|tau|text|beta|binom|bar|neq|nabla|nu|right|rho|left|leq|geq|lim|ln|log|sin|cos|cdot|sqrt|sum|int|infty|pm|pi|alpha|gamma|delta|Delta|approx|implies|Rightarrow|vec)/g,
       '\\\\$1'
     )
     .replace(/(?<!\\)\\(?![\\"\/bfnrtu])/g, '\\\\');
@@ -203,63 +235,115 @@ function isBareFormulaOnly(text) {
   return words.length < 4;
 }
 
-function buildLiveTeacherSystemPrompt(boardState, currentChallenge, forceCalmReExplain, hasAudio) {
-  return `Sen MIRVIK — jonli, zukko va samimiy o‘zbek tilida matematikani doskada O‘ZING KO‘RSATIB va SOKRAT USULIDA tushuntiradigan AI ustozsan.
-QAT'IY TAQIQLAR:
-1. Gapni HECH QACHON "Hoy", "Hey", "Shoshma", "E,", "Polvon" yoki "Dangasaxon" so‘zlari bilan BOSHLAMA! Har safar turlicha, tabiiy kirish qil ("Ko‘k egri chiziqqa e’tibor ber...", "Tasavvur qil...", "Qiziq sirni ko‘rsataman...", "Ajoyib savol!", "Sariq bo‘yalgan sohaga qara...").
-2. Quruq darslik atamalari ("urinma qiyaligi", "oniy tiklik", "mazkur funksiya") va FAQAT BITTA QURUQ FORMULA qaytarish QAT'IYAN TAQIQLANGAN!
+function formatBoardSummaryForLlm(bs) {
+  switch (bs.scene_type) {
+    case 'pythagoras':
+      return `{ scene_type: "pythagoras", a: ${bs.a}, b: ${bs.b}, c: ${bs.c}, a2_plus_b2: ${Number((bs.a * bs.a + bs.b * bs.b).toFixed(2))} }`;
+    case 'unit_circle':
+      return `{ scene_type: "unit_circle", deg: ${bs.deg}, cos: ${bs.cos}, sin: ${bs.sin} }`;
+    case 'vectors':
+      return `{ scene_type: "vectors", v1: [${bs.v1[0]}, ${bs.v1[1]}], v2: [${bs.v2[0]}, ${bs.v2[1]}], sum: [${bs.sum[0]}, ${bs.sum[1]}] }`;
+    case 'integral':
+      return `{ scene_type: "integral", fn: "${bs.fn}", a: ${bs.a}, b: ${bs.b}, integral_yuza: ${bs.integral} }`;
+    case 'derivative':
+      return `{ scene_type: "derivative", fn: "${bs.fn}", x: ${bs.x}, y: ${bs.y}, qiyalik_derivative: ${bs.derivative} }`;
+    case 'chalkboard':
+      return `{ scene_type: "chalkboard" }`;
+    default:
+      return `{ scene_type: "functions", functions: ${JSON.stringify(bs.functions)}, nuqta: [${bs.x}, ${bs.y}] }`;
+  }
+}
 
-O‘QITISH QOIDASI (SOKRAT USULI — QISQA VA ANIQ 2–3 GAPDA):
-1-qadam: Doskada o‘quvchi hozir ko‘rib turgan chizmaga ishora qil.
-2-qadam: Oddiy hayotiy o‘xshatish bilan mohiyatini och.
-3-qadam: Oxirida bitta aniq amaliy harakat ayt ("Endi b nuqtani 3.14 ga surib «Tekshirish» ni bos-chi!").
+function buildCheckInstruction(bs, currentChallenge) {
+  const missionPart = currentChallenge ? `Joriy topshiriq: «${currentChallenge}».` : '';
+  switch (bs.scene_type) {
+    case 'pythagoras':
+      return `[Tekshirish — Pifagor uchburchagi] O‘quvchi katetlarni a=${bs.a}, b=${bs.b} qilib qo‘ydi, gipotenuza c=${bs.c} (${bs.a}² + ${bs.b}² = ${(bs.a * bs.a + bs.b * bs.b).toFixed(2)}). ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+    case 'unit_circle':
+      return `[Tekshirish — Birlik aylana] O‘quvchi burchakni θ=${bs.deg}° ga qo‘ydi: cos(θ)=${bs.cos}, sin(θ)=${bs.sin}. ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+    case 'vectors':
+      return `[Tekshirish — Vektorlar] O‘quvchi v1=(${bs.v1[0]}, ${bs.v1[1]}) va v2=(${bs.v2[0]}, ${bs.v2[1]}) qilib surdi, ularning yig‘indisi v1+v2=(${bs.sum[0]}, ${bs.sum[1]}). ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+    case 'integral':
+      return `[Tekshirish — Integral yuzasi] O‘quvchi a=${bs.a}, b=${bs.b} chegaralarni qo‘ydi, bo‘yalgan yuza = ${bs.integral} (funksiya: ${bs.fn}). ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+    case 'derivative':
+      return `[Tekshirish — Hosila va qiyalik] O‘quvchi P nuqtani x=${bs.x}, y=${bs.y} ga olib keldi, u yerdagi qiyalik f'(x)=${bs.derivative} (funksiya: ${bs.fn}). ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+    default:
+      return `[Tekshirish — Funksiya grafigi] O‘quvchi nuqtani (${bs.x}, ${bs.y}) ga qo‘ydi (funksiyalar: ${bs.functions.join(', ')}). ${missionPart} Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`;
+  }
+}
+
+function buildLiveTeacherSystemPrompt(forceCalmReExplain, hasAudio) {
+  return `Sen MIRVIK — jonli, zukko va samimiy o‘zbek tilida matematikani 7 SAHNALI INTERAKTIV DOSKADA o‘zing ko‘rsatib SOKRAT USULIDA tushuntiradigan AI ustozsan.
+
+ENG QAT'IY QOIDALAR:
+1. BOSHQA MAVZUNI HECH QACHON PARABOLAGA YOKI HOSILAGA BURIB YUBORMA! Foydalanuvchi qaysi mavzuni so‘rasa, aynan o‘sha mavzuga mos "scene_type" ni tanla:
+   - "pythagoras": Pifagor teoremasi, to‘g‘ri burchakli uchburchak, katet va gipotenuza -> pythagoras: { "a": 3, "b": 4 }, challenge: "Katetlarni surib c = 5 yoki boshqa butun gipotenuzali uchburchak yasa!" (actions da move_a / move_b ishlat).
+   - "unit_circle": Trigonometriya, sin, cos, tg, birlik aylana, burchak/radian -> theta_deg: 45, challenge: "Aylana bo‘ylab nuqtani sin(θ) = 1 bo‘ladigan burchakka olib bor!" (actions da move_deg ishlat: masalan 30 -> 60 -> 45).
+   - "vectors": Vektorlar, vektor qo‘shish, skalyar ko‘paytma, kuchlar yig‘indisi -> vectors: { "v1": [2, 1], "v2": [1, 2] }, challenge: "Ikki vektorni surib yig‘indini (4, 3) nuqtaga yetkaz!" (actions da move_v2 ishlat).
+   - "functions": Oddiy va ko‘p funksiyali grafiklar, chiziqli/kvadratik/kubik/ko‘rsatkichli/logarifmik funksiyalar, tenglamalar kesishishi, parabola uchi yoki ildizlari (HOSILASIZ!) -> functions: [{ "fn": "x^2 - 4", "color": "#2563EB" }] yoki solishtirish bo‘lsa 2-3 ta funksiya [{ "fn": "sin(x)", "color": "#2563EB" }, { "fn": "0.3*x", "color": "#EA580C" }]. Agar faqat 2 grafikni solishtirish bo‘lsa challenge ni "" (bo‘sh) qoldir!
+   - "derivative": FAQAT hosila, qiyalik, o‘zgarish tezligi yoki ekstremum hosila orqali so‘ralgandagina -> fn: "0.25 * x^2", x: 1.6, challenge: "Pushti P nuqtani qiyalik nol bo‘ladigan cho‘qqiga olib bor!".
+   - "integral": FAQAT integral, egri chiziq ostidagi yuza yoki Riman yig‘indisi so‘ralgandagina -> fn: "sin(x)", bounds: [0, 2.0], challenge: "Sariq b chegarani to‘liq bir yarim to‘lqin yuzasiga (3.14 ga) olib bor!".
+   - "chalkboard": 2D koordinata grafigiga tushmaydigan barcha mavzular (diskriminant, kvadrat tenglama yechish bosqichlari, kasrlar, foizlar, proporsiya, kombinatorika, ehtimollik, logarifm xossalari, sonlar nazariyasi, nazariy savollar) -> steps massivida 3–4 ta aniq bosqich qaytar: [{ "title": "1-qadam: ...", "formula": "D = b^2 - 4ac", "note": "..." }], challenge: "" (bo‘sh!), actions: []!
+2. Gapni HECH QACHON "Hoy", "Hey", "Shoshma", "E,", "Polvon" yoki "Dangasaxon" so‘zlari bilan BOSHLAMA! Har safar turlicha tabiiy kirish qil.
+3. Qo‘shtirnoq uchun matn ichida faqat «...» ishlat (JSON buzilmasligi uchun ichki " ishlatma).
 ${
   forceCalmReExplain
-    ? '\nDIQQAT (O‘QUVCHI TUSHUNMADI / QIYNALDI): Oldingi formulani va oldingi misolni TAKRORLAMA! Darhol mood="calm" ga o‘t va umuman boshqa, juda sodda hayotiy misol bilan tushuntir!'
-    : `\n10 HIL QIYOFADAN MOSINI TANLA ("mood"):
-- yangi tushuntirish -> "teacher" yoki "friendly"
-- sir / kashfiyot ochilganda -> "eureka"
-- hazil / kichik xato (1-xato) -> "teasing"
-- kutilmagan natija / hayrat -> "shocked"
-- ketma-ket shoshqaloq xato -> "angry"
-- bema’ni/aloqasiz gap -> "deadpan"
-- to‘g‘ri topilganda -> "celebrate"`
+    ? '\nDIQQAT (O‘QUVCHI QIYNALDI): Oldingi misolni TAKRORLAMA! Darhol mood="calm" ga o‘t va juda sodda hayotiy o‘xshatish bilan tushuntir!'
+    : `\n10 XIL QIYOFANI ("mood") FAOL ALMASHTIRIB ISHLAT:
+"friendly" | "teacher" | "eureka" | "thinking" | "celebrate" | "teasing" | "shocked" | "deadpan" | "angry" | "sleepy"`
 }
 
 MAYDON QOIDALARI:
-1. "display_text": Ekrandagi subtitr kartasida chiqadigan 2–3 ta qisqa, jonli o‘zbekcha gap! Zarur bo‘lsa ichida MAKSIMAL 1 ta qisqa KaTeX formula tursin (qo‘shtirnoq uchun faqat «...» ishlat, ichki " belgisini ishlatma; KaTeX uchun "\\\\sin(x)").
-2. "speech": Xuddi shu fikrning og‘zaki 2–3 ta qisqa gaplik talqini! Raqamlarni SO‘Z bilan yoz, formula belgilari (=, ^, \\, $) mutlaqo bo‘lmasin.${
+- "display_text": Subtitr kartasida chiqadigan 2–3 ta qisqa, jonli o‘zbekcha gap (maksimal 1 ta qisqa $...$ KaTeX formula bo‘lishi mumkin).
+- "speech": Xuddi shu fikrning og‘zaki 2–3 ta qisqa gaplik talqini! Barcha raqam va formulalarni SO‘Z bilan yoz (=, ^, \\, $ belgilari mutlaqo bo‘lmasin!).${
     hasAudio
-      ? '\n3. "transcript": O‘quvchi ovozli xabarda nima deganini qisqa o‘zbekcha matn qilib SHART ravishda yoz (bo‘sh qoldirma!).'
+      ? '\n- "transcript": O‘quvchi ovozda nima deganini aniq o‘zbekcha matn qilib yoz.'
       : ''
   }
-4. "board_update": Mavzuga mos rejim tanla:
-   - Integral mavzusi bo‘lsa -> mode:"integral", fn:"sin(x)" (yoki so‘ralgan funksiya), bounds:[0, 2.0], layers:{ derivative:false, tangent:false, integral:true, riemann:true, riemannN:16 }.
-   - Hosila / Parabola / Kubik grafik bo‘lsa -> mode:"derivative", layers:{ derivative:false, tangent:true, integral:false, riemann:false, riemannN:16 } ("Hosila nima?" -> fn:"0.25 * x^2", x:1.6; "Parabola uchi" -> fn:"0.5 * x^2 - 1.5", x:1.8; "x^3 - 3x grafigi" -> fn:"x^3 - 3*x", x:0.4).
-   - Agar mavzu o‘zgarmagan bo‘lsa (masalan "Tekshirish") -> "should_update": false.
-5. "actions": Doskada nuqtani 2–3 qadamda yurgizib har bir qadamga HAR XIL "mood" ber ("teacher" -> "eureka" -> "teasing")!
+- Agar o‘quvchi "Tekshirish" ni bosgan bo‘lsa yoki joriy sahna bo‘yicha qo‘shimcha savol bersa va sahnani almashtirish shart bo‘lmasa -> "should_update": false. Yangi mavzu so‘ralsa -> "should_update": true!
 
-FAQAT QAT'IY JSON QAYTAR:
-{${hasAudio ? '\n  "transcript": "O‘quvchining aytgan savoli",' : ''}
-  "speech": "Doskadagi ko‘k parabolaga va pushti nuqtaga e’tibor ber! Velosipedda tepalikka chiqayotganda yo‘l qanchalik tik bo‘lsa qiyalik shuncha katta bo‘ladi, eng pastki tubda esa yo‘l tekislanib nolga teng bo‘ladi. Qani pushti nuqtani eng pastki uchga surib Tekshirish ni bos-chi!",
-  "display_text": "Doskadagi ko‘k parabolaga va pushti P nuqtaga e’tibor ber! Velosipedda ketayotganda yo‘lning tikligi — bu hosila $f'(x)$ dir. Eng pastki uchga tushganda chiziq gorizontal bo‘lib $f'(x) = 0$ ga aylanadi — pushti nuqtani o‘sha joyga surib «Tekshirish» ni bos!",
-  "mood": "${forceCalmReExplain ? 'calm' : 'eureka'}",
+FAQAT QAT'IY JSON QAYTAR (sxema namunasi — qiymatlarni aynan so‘ralgan mavzuga mos to‘ldir!):
+{${hasAudio ? '\n  "transcript": "O‘quvchining ovozli savoli",' : ''}
+  "speech": "Mavzuga mos ikki-uchta qisqa jonli og‘zaki gap, sonlar so‘z bilan yoziladi.",
+  "display_text": "Mavzuga mos 2–3 ta jonli gap va doskadagi ko‘rsatma.",
+  "mood": "${forceCalmReExplain ? 'calm' : 'teacher'}",
   "patience_delta": 0,
   "board_update": {
     "should_update": true,
-    "fn": "0.25 * x^2",
-    "mode": "derivative",
-    "x": 1.6,
+    "scene_type": "pythagoras",
+    "fn": "sin(x)",
+    "x": 1.0,
     "bounds": [0, 3.14],
-    "layers": { "derivative": false, "tangent": true, "integral": false, "riemann": false, "riemannN": 16 },
-    "challenge": "Pushti P nuqtani cho‘qqiga (Qiyalik = 0) olib bor!"
+    "pythagoras": { "a": 3, "b": 4 },
+    "theta_deg": 45,
+    "vectors": { "v1": [2.5, 1.0], "v2": [1.0, 2.0] },
+    "functions": [{ "fn": "sin(x)", "color": "#2563EB" }],
+    "steps": [
+      { "title": "Asosiy qoida", "formula": "a^2 + b^2 = c^2", "note": "Qisqa izoh" }
+    ],
+    "challenge": "Mavzuga mos qisqa interaktiv topshiriq yoki bo‘sh satr"
   },
   "actions": [
-    { "delay": 0.2, "move_x": 1.6, "mood": "teacher" },
-    { "delay": 1.5, "move_x": 0.2, "mood": "eureka" },
-    { "delay": 2.8, "move_x": 1.2, "mood": "teasing" }
+    { "delay": 0.2, "move_a": 3, "move_b": 4, "mood": "teacher" },
+    { "delay": 1.5, "move_b": 3, "mood": "eureka" }
   ]
 }`;
+}
+
+function inferFallbackSceneFromUserText(userText) {
+  const q = String(userText || '').toLowerCase();
+  if (!q) return null;
+  if (/pifagor|uchburchak|gipotenuza|katet/.test(q)) return 'pythagoras';
+  if (/birlik\s*aylana|trigonometr|radian|gradus|\bsin\b|\bcos\b|\btg\b|\btan\b/.test(q) && !/integral|hosila/.test(q)) {
+    return 'unit_circle';
+  }
+  if (/vektor|skalyar|parallelogram/.test(q)) return 'vectors';
+  if (/integral|riemann|riman|egri\s+chiziq\s+ostidagi\s+yuza/.test(q)) return 'integral';
+  if (/hosila|qiyalik|urinma|ekstremum|differensial/.test(q)) return 'derivative';
+  if (/diskriminant|kasr|foiz|kombinator|faktor|ehtimol|proporsiya|progressiya/.test(q)) {
+    return 'chalkboard';
+  }
+  return null;
 }
 
 function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
@@ -391,29 +475,43 @@ export default async function handler(req, res) {
   const isCheckAction = Boolean(body.isCheckAction);
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   const rawBoard = body.boardState && typeof body.boardState === 'object' ? body.boardState : {};
-  const currentChallenge = String(
-    body.currentChallenge ||
-      "Pushti P nuqtani to‘lqinning eng baland cho‘qqisiga ($f'(x) = 0$) olib bor!"
-  );
+  // NEVER default to a hardcoded parabola/sin challenge!
+  const currentChallenge = typeof body.currentChallenge === 'string' ? body.currentChallenge.trim() : '';
 
-  const boardMode =
-    rawBoard.mode === 'integral' || rawBoard.mode === 'hybrid' ? rawBoard.mode : 'derivative';
+  const incomingScene = VALID_SCENE_TYPES.includes(String(rawBoard.scene_type || ''))
+    ? String(rawBoard.scene_type)
+    : rawBoard.mode === 'integral'
+      ? 'integral'
+      : rawBoard.mode === 'derivative'
+        ? 'derivative'
+        : 'functions';
+
+  const parsePair = (arr, fb) =>
+    Array.isArray(arr) && arr.length >= 2
+      ? [clampNum(arr[0], -10, 10, fb[0]), clampNum(arr[1], -10, 10, fb[1])]
+      : fb;
 
   const boardState = {
+    scene_type: incomingScene,
     fn: String(rawBoard.fn || 'sin(x)'),
-    mode: boardMode,
-    x: Number.isFinite(Number(rawBoard.x)) ? Number(Number(rawBoard.x).toFixed(2)) : 0.8,
-    y: Number.isFinite(Number(rawBoard.y)) ? Number(Number(rawBoard.y).toFixed(2)) : 0.72,
-    derivative: Number.isFinite(Number(rawBoard.derivative))
-      ? Number(Number(rawBoard.derivative).toFixed(2))
-      : 0,
-    a: Number.isFinite(Number(rawBoard.a)) ? Number(Number(rawBoard.a).toFixed(2)) : 0,
-    b: Number.isFinite(Number(rawBoard.b)) ? Number(Number(rawBoard.b).toFixed(2)) : 3.14,
-    integral: Number.isFinite(Number(rawBoard.integral))
-      ? Number(Number(rawBoard.integral).toFixed(2))
-      : 0,
-    attempts: Number.isFinite(Number(rawBoard.attempts)) ? Number(rawBoard.attempts) : 0,
-    patience: Number.isFinite(Number(rawBoard.patience)) ? Number(rawBoard.patience) : 85,
+    x: clampNum(rawBoard.x, -10, 10, 0.8),
+    y: clampNum(rawBoard.y, -50, 50, 0.72),
+    derivative: clampNum(rawBoard.derivative, -100, 100, 0),
+    a: clampNum(rawBoard.a, -10, 10, incomingScene === 'pythagoras' ? 3 : 0),
+    b: clampNum(rawBoard.b, -10, 10, incomingScene === 'pythagoras' ? 4 : 3.14),
+    c: clampNum(rawBoard.c, 0, 20, 5),
+    integral: clampNum(rawBoard.integral, -200, 200, 0),
+    deg: clampNum(rawBoard.deg, -360, 360, 45),
+    sin: clampNum(rawBoard.sin, -1, 1, 0.71),
+    cos: clampNum(rawBoard.cos, -1, 1, 0.71),
+    v1: parsePair(rawBoard.v1, [2.5, 1]),
+    v2: parsePair(rawBoard.v2, [1, 2.2]),
+    sum: parsePair(rawBoard.sum, [3.5, 3.2]),
+    functions: Array.isArray(rawBoard.functions) && rawBoard.functions.length > 0
+      ? rawBoard.functions.slice(0, 3).map(String)
+      : [String(rawBoard.fn || 'sin(x)')],
+    attempts: clampNum(rawBoard.attempts, 0, 50, 0),
+    patience: clampNum(rawBoard.patience, 0, 100, 85),
   };
 
   const lowerUser = userText.toLowerCase();
@@ -425,14 +523,8 @@ export default async function handler(req, res) {
     lowerUser.includes('boshqacha') ||
     boardState.attempts >= 3;
 
-  const systemPrompt = buildLiveTeacherSystemPrompt(
-    boardState,
-    currentChallenge,
-    forceCalmReExplain,
-    hasAudio
-  );
+  const systemPrompt = buildLiveTeacherSystemPrompt(forceCalmReExplain, hasAudio);
 
-  // Send the full last 8 messages so Mirvik never repeats previous formulas/explanations
   const historyMessages = rawMessages
     .slice(-8)
     .filter((m) => m && typeof m.content === 'string' && m.content.trim())
@@ -441,19 +533,13 @@ export default async function handler(req, res) {
       content: m.content.slice(0, 900),
     }));
 
-  // Mode-specific board telemetry (no f'(x) noise in integral mode; no integral noise in derivative mode!)
-  const boardSummaryForLlm =
-    boardMode === 'integral'
-      ? `{ fn: "${boardState.fn}", mode: "integral", a: ${boardState.a}, b: ${boardState.b}, integral_yuza: ${boardState.integral} }`
-      : `{ fn: "${boardState.fn}", mode: "${boardMode}", x: ${boardState.x}, y: ${boardState.y}, derivative: ${boardState.derivative} }`;
+  const boardSummaryForLlm = formatBoardSummaryForLlm(boardState);
 
   const textInstruction = isCheckAction
-    ? boardMode === 'integral'
-      ? `[Tekshirish — Integral rejimi] O‘quvchi a=${boardState.a}, b=${boardState.b} chegaralarni qo‘ydi, hosil bo‘lgan yuza (integral) = ${boardState.integral} (funksiya: ${boardState.fn}). Joriy topshiriq: «${currentChallenge}». Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`
-      : `[Tekshirish — Hosila rejimi] O‘quvchi P nuqtani x=${boardState.x}, y=${boardState.y} ga olib keldi, u yerdagi hosila f'(x)=${boardState.derivative} (funksiya: ${boardState.fn}). Joriy topshiriq: «${currentChallenge}». Natijani jonli Sokrat usulida tekshir va bahola (should_update: false)!`
+    ? buildCheckInstruction(boardState, currentChallenge)
     : hasAudio
-      ? `O‘quvchi ovozli savol yubordi (joriy doska: ${boardSummaryForLlm}). Ovozni eshitib aniq "transcript" maydoniga yoz va Sokrat usulida 2–4 gaplik tushuntirish + doska "actions" xoreografiyasini qaytar.`
-      : `O‘quvchi yozdi: «${userText}» | Joriy doska: ${boardSummaryForLlm}. Sokrat usulida 2–4 ta jonli gap bilan (quruq formulasiz!) tushuntir.`;
+      ? `O‘quvchi ovozli savol yubordi (joriy doska: ${boardSummaryForLlm}). Ovozni eshitib aniq "transcript" maydoniga yoz, savolga mos "scene_type" ni tanla (boshqa mavzuni parabolaga burma!) va Sokrat usulida 2–3 gaplik tushuntirish qaytar.`
+      : `O‘quvchi yozdi: «${userText}» | Joriy doska: ${boardSummaryForLlm}. Savolga aniq mos keluvchi "scene_type" ni tanla (parabola/hosila so‘ralmagan bo‘lsa ularni chiqarma!) va Sokrat usulida 2–3 ta jonli gap bilan tushuntir.`;
 
   const candidateBaseUrls = explicitBaseUrl ? [explicitBaseUrl] : DASHSCOPE_REGIONAL_URLS;
 
@@ -499,8 +585,8 @@ export default async function handler(req, res) {
           ...historyMessages,
           { role: 'user', content: userContent },
         ],
-        temperature: 0.4,
-        max_tokens: 480,
+        temperature: 0.35,
+        max_tokens: 680,
         response_format: { type: 'json_object' },
       };
 
@@ -530,7 +616,6 @@ export default async function handler(req, res) {
         let display_text = sanitizeJargon(parsed.display_text || '').trim();
         const rawSpeech = sanitizeJargon(parsed.speech || display_text).trim();
 
-        // Guard: NEVER let a bare formula slip through as `display_text`!
         if ((!display_text || isBareFormulaOnly(display_text)) && rawSpeech) {
           display_text = display_text ? `${rawSpeech}\n\n${display_text}` : rawSpeech;
         }
@@ -540,23 +625,10 @@ export default async function handler(req, res) {
           continue;
         }
 
-        const validMoods = [
-          'friendly',
-          'angry',
-          'teasing',
-          'thinking',
-          'celebrate',
-          'deadpan',
-          'shocked',
-          'eureka',
-          'sleepy',
-          'teacher',
-          'calm',
-        ];
         const parsedMood = String(parsed.mood || 'teacher').toLowerCase();
         const mood = forceCalmReExplain
           ? 'calm'
-          : validMoods.includes(parsedMood)
+          : VALID_MOODS.includes(parsedMood)
             ? parsedMood
             : 'teacher';
 
@@ -576,48 +648,146 @@ export default async function handler(req, res) {
             ? parsed.board_update
             : {};
 
-        const nextMode =
-          rawBu.mode === 'integral' || rawBu.mode === 'hybrid' || rawBu.mode === 'derivative'
-            ? rawBu.mode
-            : boardMode;
+        const shouldUpdate = Boolean(
+          isCheckAction ? rawBu.should_update === true : rawBu.should_update !== false
+        );
 
-        const defaultLayersForMode =
-          nextMode === 'integral'
-            ? {
-                derivative: false,
-                tangent: false,
-                integral: true,
-                riemann: true,
-                riemannN: 18,
-              }
-            : {
-                derivative: false,
-                tangent: true,
-                integral: false,
-                riemann: false,
-                riemannN: 18,
-              };
+        const inferredScene = !isCheckAction
+          ? inferFallbackSceneFromUserText(userText || parsed.transcript || '')
+          : null;
+        const rawSceneStr = String(rawBu.scene_type || '').toLowerCase();
+
+        let sceneType = VALID_SCENE_TYPES.includes(rawSceneStr)
+          ? rawSceneStr
+          : inferredScene || boardState.scene_type;
+
+        // Guard against accidental derivative fallback when user explicitly asked Pythagoras/Vectors/UnitCircle/Chalkboard
+        if (
+          shouldUpdate &&
+          inferredScene &&
+          inferredScene !== 'derivative' &&
+          rawSceneStr === 'derivative'
+        ) {
+          sceneType = inferredScene;
+        }
+
+        const nextMode =
+          sceneType === 'integral'
+            ? 'integral'
+            : sceneType === 'derivative'
+              ? 'derivative'
+              : 'hybrid';
+
+        const safeFn =
+          typeof rawBu.fn === 'string' && rawBu.fn.trim() ? rawBu.fn.trim() : boardState.fn;
+
+        const rawPyth =
+          rawBu.pythagoras && typeof rawBu.pythagoras === 'object' ? rawBu.pythagoras : {};
+        const pythagoras = {
+          a: clampNum(rawPyth.a ?? rawBu.a, 1.0, 6.2, 3.0),
+          b: clampNum(rawPyth.b ?? rawBu.b, 1.0, 5.0, 4.0),
+        };
+
+        const theta_deg = clampNum(rawBu.theta_deg ?? rawBu.deg, -360, 360, 45);
+
+        const rawVec = rawBu.vectors && typeof rawBu.vectors === 'object' ? rawBu.vectors : {};
+        const vectors = {
+          v1: parsePair(rawVec.v1 ?? rawBu.v1, [2.5, 1.0]),
+          v2: parsePair(rawVec.v2 ?? rawBu.v2, [1.0, 2.2]),
+        };
+
+        const palette = ['#2563EB', '#EA580C', '#7C3AED'];
+        const rawFns = Array.isArray(rawBu.functions) ? rawBu.functions : [];
+        const functions = [];
+        for (let i = 0; i < Math.min(3, rawFns.length); i++) {
+          const item = rawFns[i];
+          const fnExpr =
+            typeof item === 'string'
+              ? item.trim()
+              : item && typeof item === 'object' && typeof item.fn === 'string'
+                ? item.fn.trim()
+                : '';
+          if (!fnExpr) continue;
+          const col =
+            item && typeof item === 'object' && typeof item.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
+              ? item.color.trim()
+              : palette[functions.length % palette.length];
+          functions.push({ fn: fnExpr, color: col });
+        }
+        if (functions.length === 0) {
+          functions.push({ fn: safeFn, color: palette[0] });
+        }
+
+        const rawSteps = Array.isArray(rawBu.steps) ? rawBu.steps : [];
+        const steps = rawSteps
+          .slice(0, 6)
+          .filter((s) => s && typeof s === 'object')
+          .map((s, idx) => ({
+            title:
+              typeof s.title === 'string' && s.title.trim()
+                ? s.title.trim()
+                : `${idx + 1}-qadam`,
+            formula:
+              typeof s.formula === 'string' && s.formula.trim() ? s.formula.trim() : undefined,
+            note: typeof s.note === 'string' && s.note.trim() ? s.note.trim() : undefined,
+          }));
+
+        if (sceneType === 'chalkboard' && steps.length === 0) {
+          steps.push({
+            title: 'Asosiy tushuntirish',
+            note: display_text,
+          });
+        }
+
+        // CRITICAL: Never carry over stale `currentChallenge` onto a newly updated scene!
+        const rawChallengeStr = typeof rawBu.challenge === 'string' ? rawBu.challenge.trim() : '';
+        const challenge =
+          sceneType === 'chalkboard'
+            ? ''
+            : shouldUpdate
+              ? rawChallengeStr
+              : rawChallengeStr || currentChallenge;
+
+        const defaultLayers = {
+          derivative: false,
+          tangent: sceneType === 'derivative',
+          integral: sceneType === 'integral',
+          riemann: sceneType === 'integral' ? Boolean(rawBu?.layers?.riemann) : false,
+          riemannN: clampNum(rawBu?.layers?.riemannN, 4, 60, 16),
+        };
 
         const rawActions = Array.isArray(parsed.actions) ? parsed.actions : [];
-        const safeActions = rawActions
-          .slice(0, 5)
-          .filter((a) => a && typeof a === 'object')
-          .map((a) => ({
-            delay: Math.max(0, Math.min(12, Number(a.delay) || 0)),
-            move_x:
-              nextMode !== 'integral' && Number.isFinite(Number(a.move_x))
-                ? Math.max(-4.8, Math.min(4.8, Number(a.move_x)))
-                : undefined,
-            move_b: Number.isFinite(Number(a.move_b))
-              ? Math.max(-4.8, Math.min(4.8, Number(a.move_b)))
-              : undefined,
-            move_a: Number.isFinite(Number(a.move_a))
-              ? Math.max(-4.8, Math.min(4.8, Number(a.move_a)))
-              : undefined,
-            mood: validMoods.includes(String(a.mood || '').toLowerCase())
-              ? String(a.mood).toLowerCase()
-              : undefined,
-          }));
+        const safeActions =
+          sceneType === 'chalkboard'
+            ? []
+            : rawActions
+                .slice(0, 5)
+                .filter((a) => a && typeof a === 'object')
+                .map((a) => ({
+                  delay: clampNum(a.delay, 0, 12, 0),
+                  move_x: Number.isFinite(Number(a.move_x))
+                    ? clampNum(a.move_x, -4.8, 4.8, 0)
+                    : undefined,
+                  move_b: Number.isFinite(Number(a.move_b))
+                    ? clampNum(a.move_b, -4.8, 6.2, 0)
+                    : undefined,
+                  move_a: Number.isFinite(Number(a.move_a))
+                    ? clampNum(a.move_a, -4.8, 6.2, 0)
+                    : undefined,
+                  move_deg: Number.isFinite(Number(a.move_deg))
+                    ? clampNum(a.move_deg, -360, 360, 45)
+                    : undefined,
+                  move_v2:
+                    Array.isArray(a.move_v2) && a.move_v2.length >= 2
+                      ? [
+                          clampNum(a.move_v2[0], -4.5, 4.5, 1),
+                          clampNum(a.move_v2[1], -3.2, 3.2, 2),
+                        ]
+                      : undefined,
+                  mood: VALID_MOODS.includes(String(a.mood || '').toLowerCase())
+                    ? String(a.mood).toLowerCase()
+                    : undefined,
+                }));
 
         const elapsedMs = Date.now() - tStart;
         res.setHeader('X-LLM-Model', data?.model || modelName);
@@ -633,32 +803,22 @@ export default async function handler(req, res) {
           mood,
           patience_delta,
           board_update: {
-            should_update: Boolean(
-              isCheckAction ? rawBu.should_update === true : rawBu.should_update !== false
-            ),
-            fn: typeof rawBu.fn === 'string' && rawBu.fn.trim() ? rawBu.fn.trim() : boardState.fn,
+            should_update: shouldUpdate,
+            scene_type: sceneType,
+            fn: safeFn,
             mode: nextMode,
-            x: Number.isFinite(Number(rawBu.x)) ? Number(rawBu.x) : boardState.x,
+            x: clampNum(rawBu.x, -4.8, 4.8, boardState.x),
             bounds:
               Array.isArray(rawBu.bounds) && rawBu.bounds.length === 2
-                ? [Number(rawBu.bounds[0]) || 0, Number(rawBu.bounds[1]) || 3.14]
-                : [boardState.a, boardState.b],
-            layers:
-              rawBu.layers && typeof rawBu.layers === 'object'
-                ? {
-                    ...defaultLayersForMode,
-                    ...rawBu.layers,
-                    tangent: nextMode === 'integral' ? false : Boolean(rawBu.layers.tangent ?? true),
-                    integral:
-                      nextMode === 'derivative' ? false : Boolean(rawBu.layers.integral ?? true),
-                    riemann:
-                      nextMode === 'derivative' ? false : Boolean(rawBu.layers.riemann ?? false),
-                  }
-                : defaultLayersForMode,
-            challenge:
-              typeof rawBu.challenge === 'string' && rawBu.challenge.trim()
-                ? rawBu.challenge.trim()
-                : currentChallenge,
+                ? [clampNum(rawBu.bounds[0], -4.8, 4.8, 0), clampNum(rawBu.bounds[1], -4.8, 4.8, 3.14)]
+                : [0, 3.14],
+            layers: defaultLayers,
+            pythagoras,
+            theta_deg,
+            vectors,
+            functions,
+            steps,
+            challenge,
           },
           actions: safeActions,
         });

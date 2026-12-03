@@ -273,18 +273,29 @@ export const App: React.FC = () => {
 
   // Autonomous teaching choreography state
   const [isAutoTeaching, setIsAutoTeaching] = useState<boolean>(false);
-  const [autoTeachingTarget, setAutoTeachingTarget] = useState<'x' | 'b' | 'a'>('x');
+  const [autoTeachingTarget, setAutoTeachingTarget] = useState<
+    'x' | 'b' | 'a' | 'deg' | 'v2'
+  >('x');
   const [autoTeachingMood, setAutoTeachingMood] = useState<MirvikMood>('teacher');
 
   const liveBoardRef = useRef<LiveBoardCoordinatesRef>({
+    scene_type: DEFAULT_BOARD_CONFIG.scene_type,
     fn: DEFAULT_BOARD_CONFIG.fn,
     mode: DEFAULT_BOARD_CONFIG.mode,
     x: DEFAULT_BOARD_CONFIG.x,
     y: 0.72,
     derivative: 0.7,
-    a: DEFAULT_BOARD_CONFIG.bounds[0],
-    b: DEFAULT_BOARD_CONFIG.bounds[1],
+    a: DEFAULT_BOARD_CONFIG.pythagoras.a,
+    b: DEFAULT_BOARD_CONFIG.pythagoras.b,
+    c: 5.0,
     integral: 2.0,
+    deg: DEFAULT_BOARD_CONFIG.theta_deg,
+    sin: 0.707,
+    cos: 0.707,
+    v1: DEFAULT_BOARD_CONFIG.vectors.v1,
+    v2: DEFAULT_BOARD_CONFIG.vectors.v2,
+    sum: [3.5, 3.2],
+    functions: ['sin(x)'],
     isNearExtremum: false,
   });
   const lookAtRef = useRef<MirvikLookAt>({ x: DEFAULT_BOARD_CONFIG.x, y: 0.72 });
@@ -340,6 +351,7 @@ export const App: React.FC = () => {
     resetReflexZonesForNewBoard,
   } = useMirvikReflex({
     enabled: viewStage === 'studio',
+    sceneType: config.scene_type,
     mode: config.mode,
     currentMood: activeMoodRef.current,
     isMainSpeaking: isSpeaking,
@@ -408,24 +420,36 @@ export const App: React.FC = () => {
   const runBoardChoreography = useCallback(
     (
       actions: BoardChoreoAction[],
-      startX: number,
-      startBounds: [number, number],
+      sceneType: BoardConfig['scene_type'],
+      startState: {
+        x: number;
+        a: number;
+        b: number;
+        deg: number;
+        v2: [number, number];
+      },
       baseMood: MirvikMood
     ) => {
       stopChoreography();
+      if (sceneType === 'chalkboard') return;
 
       const validSteps = actions.filter(
         (a) =>
           typeof a.move_x === 'number' ||
           typeof a.move_b === 'number' ||
-          typeof a.move_a === 'number'
+          typeof a.move_a === 'number' ||
+          typeof a.move_deg === 'number' ||
+          Array.isArray(a.move_v2)
       );
       if (validSteps.length === 0) return;
 
       const proxy = {
-        x: startX,
-        a: startBounds[0],
-        b: startBounds[1],
+        x: startState.x,
+        a: startState.a,
+        b: startState.b,
+        deg: startState.deg,
+        v2x: startState.v2[0],
+        v2y: startState.v2[1],
       };
 
       setIsAutoTeaching(true);
@@ -449,12 +473,16 @@ export const App: React.FC = () => {
               ? Math.min(cursorSec + 1.8, rawDelay)
               : cursorSec + Math.max(0.18, Math.min(1.2, rawDelay));
 
-        const targetHandle: 'x' | 'b' | 'a' =
-          typeof step.move_b === 'number'
-            ? 'b'
-            : typeof step.move_a === 'number'
-              ? 'a'
-              : 'x';
+        const targetHandle: 'x' | 'b' | 'a' | 'deg' | 'v2' =
+          typeof step.move_deg === 'number'
+            ? 'deg'
+            : Array.isArray(step.move_v2)
+              ? 'v2'
+              : typeof step.move_b === 'number'
+                ? 'b'
+                : typeof step.move_a === 'number'
+                  ? 'a'
+                  : 'x';
 
         tl.call(
           () => {
@@ -476,14 +504,21 @@ export const App: React.FC = () => {
             x: typeof step.move_x === 'number' ? step.move_x : proxy.x,
             a: typeof step.move_a === 'number' ? step.move_a : proxy.a,
             b: typeof step.move_b === 'number' ? step.move_b : proxy.b,
+            deg: typeof step.move_deg === 'number' ? step.move_deg : proxy.deg,
+            v2x: Array.isArray(step.move_v2) ? step.move_v2[0] : proxy.v2x,
+            v2y: Array.isArray(step.move_v2) ? step.move_v2[1] : proxy.v2y,
             duration,
             ease: 'sine.inOut',
             onUpdate: () => {
-              mathBoardRef.current?.setInteractivePosition({
-                x: proxy.x,
-                a: proxy.a,
-                b: proxy.b,
-              });
+              if (sceneType === 'unit_circle') {
+                mathBoardRef.current?.setInteractivePosition({ deg: proxy.deg });
+              } else if (sceneType === 'vectors') {
+                mathBoardRef.current?.setInteractivePosition({ v2: [proxy.v2x, proxy.v2y] });
+              } else if (sceneType === 'pythagoras' || sceneType === 'integral') {
+                mathBoardRef.current?.setInteractivePosition({ a: proxy.a, b: proxy.b });
+              } else {
+                mathBoardRef.current?.setInteractivePosition({ x: proxy.x });
+              }
             },
           },
           startAt
@@ -587,19 +622,74 @@ export const App: React.FC = () => {
       const priorHistory = historyRef.current.slice(-8);
       setIsLoadingLlm(true);
 
-      const snapshot: StudentBoardSnapshot = {
-        fn: live.fn,
-        mode: live.mode,
-        x: live.x,
-        y: live.y,
-        derivative: live.derivative,
-        a: live.a,
-        b: live.b,
-        integral: live.integral,
-        isNearExtremum: live.isNearExtremum,
-        attempts: nextAttempts,
-        patience: patienceRef.current,
-      };
+      let snapshot: StudentBoardSnapshot;
+      if (live.scene_type === 'pythagoras') {
+        snapshot = {
+          scene_type: 'pythagoras',
+          a: live.a,
+          b: live.b,
+          c: live.c,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else if (live.scene_type === 'unit_circle') {
+        snapshot = {
+          scene_type: 'unit_circle',
+          deg: live.deg,
+          sin: live.sin,
+          cos: live.cos,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else if (live.scene_type === 'vectors') {
+        snapshot = {
+          scene_type: 'vectors',
+          v1: live.v1,
+          v2: live.v2,
+          sum: live.sum,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else if (live.scene_type === 'functions') {
+        snapshot = {
+          scene_type: 'functions',
+          fn: live.fn,
+          x: live.x,
+          y: live.y,
+          functions: live.functions,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else if (live.scene_type === 'integral') {
+        snapshot = {
+          scene_type: 'integral',
+          fn: live.fn,
+          mode: 'integral',
+          a: live.a,
+          b: live.b,
+          integral: live.integral,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else if (live.scene_type === 'chalkboard') {
+        snapshot = {
+          scene_type: 'chalkboard',
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      } else {
+        snapshot = {
+          scene_type: 'derivative',
+          fn: live.fn,
+          mode: 'derivative',
+          x: live.x,
+          y: live.y,
+          derivative: live.derivative,
+          isNearExtremum: live.isNearExtremum,
+          attempts: nextAttempts,
+          patience: patienceRef.current,
+        };
+      }
 
       try {
         const result = await requestMirvikLlmTurn({
@@ -632,22 +722,45 @@ export const App: React.FC = () => {
           attemptsRef.current = nextAttempts;
         }
 
-        const nextX = result.board_update.should_update ? result.board_update.x : live.x;
-        const nextBounds: [number, number] = result.board_update.should_update
-          ? result.board_update.bounds
-          : [live.a, live.b];
+        const targetScene = result.board_update.should_update
+          ? result.board_update.scene_type
+          : config.scene_type;
 
-        // 1. Update board immediately
+        const nextX = result.board_update.should_update ? result.board_update.x : live.x;
+        const nextA = result.board_update.should_update
+          ? targetScene === 'pythagoras'
+            ? result.board_update.pythagoras.a
+            : result.board_update.bounds[0]
+          : live.a;
+        const nextB = result.board_update.should_update
+          ? targetScene === 'pythagoras'
+            ? result.board_update.pythagoras.b
+            : result.board_update.bounds[1]
+          : live.b;
+        const nextDeg = result.board_update.should_update
+          ? result.board_update.theta_deg
+          : live.deg;
+        const nextV2: [number, number] = result.board_update.should_update
+          ? result.board_update.vectors.v2
+          : live.v2;
+
+        // 1. Update board immediately — clearing any stale parabola/challenge on topic switch!
         if (result.board_update.should_update) {
           const nextCompiled = compileMathExpression(result.board_update.fn);
           resetReflexZonesForNewBoard(nextX, nextCompiled.derivAt(nextX));
           setConfig({
             engine: 'mafs_calculus',
+            scene_type: result.board_update.scene_type,
             fn: result.board_update.fn,
             mode: result.board_update.mode,
             x: result.board_update.x,
             bounds: result.board_update.bounds,
             layers: result.board_update.layers,
+            pythagoras: result.board_update.pythagoras,
+            theta_deg: result.board_update.theta_deg,
+            vectors: result.board_update.vectors,
+            functions: result.board_update.functions,
+            steps: result.board_update.steps,
           });
           setChallengeText(result.board_update.challenge);
         } else if (
@@ -671,12 +784,16 @@ export const App: React.FC = () => {
           activeMoodRef.current = result.mood;
           setIntroMood(result.mood);
           setIsLoadingLlm(false);
-          // Defer 1 tick if transitioning from intro so `floatingHudRef` is mounted
           requestAnimationFrame(() => {
             floatingHudRef.current?.setSubtitleAndPose(result.mood, result.display_text);
           });
           if (result.actions.length > 0) {
-            runBoardChoreography(result.actions, nextX, nextBounds, result.mood);
+            runBoardChoreography(
+              result.actions,
+              targetScene,
+              { x: nextX, a: nextA, b: nextB, deg: nextDeg, v2: nextV2 },
+              result.mood
+            );
           }
         };
 
@@ -727,6 +844,7 @@ export const App: React.FC = () => {
     [
       challengeText,
       clearPendingRevealTimer,
+      config.scene_type,
       isLoadingLlm,
       resetReflexZonesForNewBoard,
       runBoardChoreography,
@@ -817,7 +935,12 @@ export const App: React.FC = () => {
       resetReflexZonesForNewBoard(targetX, compiled.derivAt(targetX));
       setConfig((prev) => ({
         ...prev,
+        scene_type:
+          prev.scene_type === 'integral' || prev.scene_type === 'derivative'
+            ? prev.scene_type
+            : 'functions',
         fn: compiled.normalizedExpr,
+        functions: [{ fn: compiled.normalizedExpr, color: '#2563EB' }],
         x: presetPatch ? presetPatch.x : liveBoardRef.current.x,
         bounds: presetPatch
           ? presetPatch.bounds
@@ -844,13 +967,15 @@ export const App: React.FC = () => {
         if (nextMode === 'hybrid') {
           return {
             ...synced,
+            scene_type: 'functions',
             mode: 'hybrid',
-            layers: { ...synced.layers, derivative: true, tangent: true, integral: true },
+            layers: { ...synced.layers, derivative: false, tangent: false, integral: false },
           };
         }
         if (nextMode === 'derivative') {
           return {
             ...synced,
+            scene_type: 'derivative',
             mode: 'derivative',
             layers: {
               ...synced.layers,
@@ -864,6 +989,7 @@ export const App: React.FC = () => {
         if (nextMode === 'integral') {
           return {
             ...synced,
+            scene_type: 'integral',
             mode: 'integral',
             layers: {
               ...synced.layers,
@@ -1010,7 +1136,7 @@ export const App: React.FC = () => {
                   placeholder={
                     isRecordingVoice
                       ? 'Ovoz yozilyapti... Yuborish uchun mikrofonni bosing'
-                      : 'Masalan: Hosila nima? yoki x^2 - 2x grafigi...'
+                      : 'Masalan: Pifagor teoremasi, sin va cos, vektorlar, hosila yoki diskriminant...'
                   }
                   className="flex-1 min-w-0 h-11 px-3 bg-transparent text-sm sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                 />
@@ -1159,36 +1285,41 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* COMPACT UNIFIED BOTTOM DOCK (~10% Height: Task + Tekshirish + Ask/Mic) */}
+          {/* COMPACT UNIFIED BOTTOM DOCK (~10% Height: Conditional Mission/Tekshirish + Ask/Mic) */}
           <div className="shrink-0 rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_6px_24px_rgba(15,23,42,0.05)] px-3 py-2 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2">
-            {/* Left: Current Mission + Tactile Green "Tekshirish" */}
-            <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
-              <div className="flex items-center gap-2 min-w-0 overflow-visible">
-                <span className="w-7 h-7 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] flex items-center justify-center shrink-0">
-                  <Target className="w-4 h-4 text-[#F43F5E]" />
-                </span>
-                <InlineMathText
-                  text={challengeText}
-                  mathTone="green"
-                  className="text-xs sm:text-[13px] font-semibold text-[#1E293B] truncate sm:whitespace-normal overflow-visible"
-                />
+            {Boolean(challengeText.trim()) && config.scene_type !== 'chalkboard' && (
+              <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0 overflow-visible">
+                  <span className="w-7 h-7 rounded-xl bg-[#FFF1F2] border border-[#FECDD3] flex items-center justify-center shrink-0">
+                    <Target className="w-4 h-4 text-[#F43F5E]" />
+                  </span>
+                  <InlineMathText
+                    text={challengeText}
+                    mathTone="green"
+                    className="text-xs sm:text-[13px] font-semibold text-[#1E293B] truncate sm:whitespace-normal overflow-visible"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isLoadingLlm}
+                  onClick={handleCheckChallenge}
+                  className="h-9 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] disabled:opacity-50 text-white font-extrabold text-xs tracking-wide inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Tekshirish</span>
+                </button>
               </div>
+            )}
 
-              <button
-                type="button"
-                disabled={isLoadingLlm}
-                onClick={handleCheckChallenge}
-                className="h-9 px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] border-b-[3px] border-[#15803D] active:border-b-0 active:translate-y-[2px] disabled:opacity-50 text-white font-extrabold text-xs tracking-wide inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Tekshirish</span>
-              </button>
-            </div>
-
-            {/* Right: Sleek Ask Input + WAV Mic + Send */}
+            {/* Sleek Ask Input + WAV Mic + Send (centers cleanly when there is no active mission!) */}
             <form
               onSubmit={handleFormSubmit}
-              className="flex items-center gap-1.5 md:w-[360px] lg:w-[420px] shrink-0"
+              className={`flex items-center gap-1.5 shrink-0 ${
+                Boolean(challengeText.trim()) && config.scene_type !== 'chalkboard'
+                  ? 'md:w-[360px] lg:w-[420px]'
+                  : 'w-full max-w-2xl mx-auto'
+              }`}
             >
               <input
                 type="text"
@@ -1246,6 +1377,18 @@ export const App: React.FC = () => {
           onClose={() => setDevOpen(false)}
           onApplyFormula={handleDevFormula}
           onModeChange={handleDevMode}
+          onSceneChange={(sc) => {
+            stopChoreography();
+            setConfig((prev) => ({
+              ...prev,
+              scene_type: sc,
+              mode: sc === 'integral' ? 'integral' : sc === 'derivative' ? 'derivative' : prev.mode,
+            }));
+            if (viewStage === 'intro') {
+              setViewStage('studio');
+              setStudioTransitionNonce((n) => n + 1);
+            }
+          }}
           onLayersChange={handleDevLayers}
           onMoodSelect={(m) => {
             activeMoodRef.current = m;

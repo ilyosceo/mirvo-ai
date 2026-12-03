@@ -17,6 +17,7 @@ import {
   type BoardTelemetry,
   type FormulaPresetItem,
   type MirvikMood,
+  type SceneType,
 } from '../types/board';
 import { compileMathExpression } from '../utils/mathEngine';
 import { FormulaPanel } from './FormulaPanel';
@@ -30,10 +31,21 @@ export interface DevInspectorModalProps {
   onClose: () => void;
   onApplyFormula: (nextFn: string, presetPatch?: { x: number; bounds: [number, number] }) => string | null;
   onModeChange: (mode: BoardMode) => void;
+  onSceneChange?: (scene: SceneType) => void;
   onLayersChange: (patch: Partial<BoardLayersConfig>) => void;
   onMoodSelect: (mood: MirvikMood) => void;
   onApplyJson: (rawJson: string) => { ok: boolean; errorUz?: string };
 }
+
+const SCENE_BUTTONS: Array<{ id: SceneType; label: string }> = [
+  { id: 'pythagoras', label: 'Pifagor' },
+  { id: 'unit_circle', label: 'Birlik aylana' },
+  { id: 'vectors', label: 'Vektorlar' },
+  { id: 'functions', label: 'Funksiyalar' },
+  { id: 'derivative', label: 'Hosila' },
+  { id: 'integral', label: 'Integral' },
+  { id: 'chalkboard', label: 'Doska (KaTeX)' },
+];
 
 const MODE_TABS: Array<{ id: BoardMode; label: string; icon: React.ReactNode }> = [
   { id: 'hybrid', label: 'Hammasi (Gibrid)', icon: <Layers className="w-3.5 h-3.5" /> },
@@ -62,6 +74,7 @@ export const DevInspectorModal: React.FC<DevInspectorModalProps> = ({
   onClose,
   onApplyFormula,
   onModeChange,
+  onSceneChange,
   onLayersChange,
   onMoodSelect,
   onApplyJson,
@@ -239,6 +252,26 @@ export const DevInspectorModal: React.FC<DevInspectorModalProps> = ({
                   className="w-20 accent-[#D97706] cursor-pointer"
                 />
               </label>
+            </div>
+          </section>
+
+          <section className="bg-white border border-[#E2E8F0] rounded-2xl p-3.5 flex items-center justify-between gap-2 flex-wrap shadow-xs">
+            <span className="text-xs font-bold text-[#334155]">7-Sahna (scene_type):</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SCENE_BUTTONS.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => onSceneChange?.(sc.id)}
+                  className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                    config.scene_type === sc.id
+                      ? 'bg-[#2563EB] border-[#2563EB] text-white'
+                      : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#334155]'
+                  }`}
+                >
+                  {sc.label}
+                </button>
+              ))}
             </div>
           </section>
 
