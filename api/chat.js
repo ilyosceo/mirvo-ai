@@ -32,6 +32,8 @@ const DASHSCOPE_REGIONAL_URLS = [
   'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
 ];
 
+let cachedWorkingEndpoint = null;
+
 const VALID_MOODS = [
   'friendly',
   'angry',
@@ -735,7 +737,14 @@ export default async function handler(req, res) {
     ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib NDJSON oqimida avval 1-qator "hook" (ichida "transcript" bilan!), keyin 2-3 ta "draw" detali va oxirida 2-3 savollik "exam" qaytar!`
     : `O‘quvchi mavzu/savol yozdi: «${userText}». Darhol NDJSON oqimida 1-qator "hook", keyin 2-4 ta bosqichli "draw" va oxirida 2-3 savollik "exam" qaytar!`;
 
-  const candidateBaseUrls = explicitBaseUrl ? [explicitBaseUrl] : DASHSCOPE_REGIONAL_URLS;
+  const candidateBaseUrls = explicitBaseUrl
+    ? [explicitBaseUrl]
+    : cachedWorkingEndpoint
+      ? [
+          cachedWorkingEndpoint,
+          ...DASHSCOPE_REGIONAL_URLS.filter((u) => u !== cachedWorkingEndpoint),
+        ]
+      : DASHSCOPE_REGIONAL_URLS;
 
   let lastDetail = 'Upstream javob qaytarmadi.';
   let authenticatedRegion = false;
@@ -801,6 +810,7 @@ export default async function handler(req, res) {
         }
 
         authenticatedRegion = true;
+        cachedWorkingEndpoint = baseUrl;
 
         // Upstream SSE stream is live! Open NDJSON streaming headers immediately.
         res.statusCode = 200;

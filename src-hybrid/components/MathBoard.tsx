@@ -862,6 +862,17 @@ export const MathBoard: React.FC<GenerativeMathBoardProps> = ({
     !hasTriangle &&
     !visibleDraws.some((d) => d.primitive === 'vector');
 
+  const hasExplicitMovablePoint = useMemo(
+    () => visibleDraws.some((d) => d.primitive === 'movable_point'),
+    [visibleDraws]
+  );
+  const needsAutoCurveExplorer =
+    curveDraws.length > 0 &&
+    !hasExplicitMovablePoint &&
+    !hasArea &&
+    !hasNumberLine &&
+    !hasTriangle;
+
   return (
     <div className="flex flex-col gap-2.5 w-full">
       {/* Interactive Mafs Canvas */}
@@ -1031,7 +1042,7 @@ export const MathBoard: React.FC<GenerativeMathBoardProps> = ({
             </>
           )}
 
-          {/* 6. Movable Points (+ linked Tangent if present) */}
+          {/* 6. Movable Points (+ linked Tangent if present, or auto-explorer if LLM drew curves without a handle!) */}
           {visibleDraws
             .filter((d) => d.primitive === 'movable_point')
             .map((d) => (
@@ -1043,6 +1054,15 @@ export const MathBoard: React.FC<GenerativeMathBoardProps> = ({
                 onUpdate={handleMetricPatch}
               />
             ))}
+          {needsAutoCurveExplorer && primaryCurveFn && (
+            <MovablePointPrimitive
+              key="auto-curve-explorer"
+              params={{ x: 1.0, fn: primaryCurveFn, constrain: 'curve', label: 'P' }}
+              fallbackCurveFn={primaryCurveFn}
+              hasTangent={hasTangent}
+              onUpdate={handleMetricPatch}
+            />
+          )}
         </Mafs>
       </div>
 
