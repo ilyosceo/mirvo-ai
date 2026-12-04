@@ -465,7 +465,7 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
     const ac = new AbortController();
-    const connectTimer = setTimeout(() => ac.abort(), 14000);
+    const connectTimer = setTimeout(() => ac.abort(), 25000);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -500,7 +500,7 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
     } catch (err) {
       clearTimeout(connectTimer);
       lastStatus = 502;
-      lastDetail = `Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (14s)' : err instanceof Error ? err.message : String(err)}`;
+      lastDetail = `Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (25s)' : err instanceof Error ? err.message : String(err)}`;
       markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
     }
   }
@@ -560,7 +560,7 @@ export default async function handler(req, res) {
       generationConfig: {
         temperature: 0.15,
         maxOutputTokens: 8192,
-        thinkingConfig: { thinkingLevel: 'LOW' },
+        thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true },
       },
     };
 
@@ -627,7 +627,7 @@ export default async function handler(req, res) {
     generationConfig: {
       temperature: 0.3,
       maxOutputTokens: 8192,
-      thinkingConfig: { thinkingLevel: 'LOW' },
+      thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true },
     },
   };
 
