@@ -26,13 +26,12 @@ const TENS_WORDS_UZ = [
   'to‘qson',
 ];
 
-const DASHSCOPE_REGIONAL_URLS = [
-  'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-  'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
-];
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
-let cachedWorkingEndpoint = null;
+// Sticky sequential key pool state (Key 1 -> Key 2 -> Key 3 when quota/limit runs out)
+let activeKeyIndex = 0;
+const keyCooldownUntil = new Map();
 
 const VALID_MOODS = [
   'friendly',
@@ -47,6 +46,85 @@ const VALID_MOODS = [
   'teacher',
   'calm',
 ];
+
+function isPlaceholderKey(k) {
+  return (
+    !k ||
+    k.length < 16 ||
+    /^(SIZNING_API_KALITINGIZ|YOUR_API_KEY|PASTE_|PLACEHOLDER|REPLACE|MY_)/i.test(k)
+  );
+}
+
+/**
+ * Collects Gemini API keys in strict sequential order:
+ * 1) `GEMINI_API_KEYS` (comma/semicolon/newline-separated: key1,key2,key3)
+ * 2) `GEMINI_API_KEY_1`, `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3` ...
+ * 3) `GEMINI_API_KEY` / `GOOGLE_API_KEY` (single or comma-separated)
+ */
+function resolveSequentialGeminiKeys() {
+  const ordered = [];
+  const pushUnique = (rawVal) => {
+    if (!rawVal) return;
+    const parts = String(rawVal)
+      .split(/[\s,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const key of parts) {
+      if (!isPlaceholderKey(key) && !ordered.includes(key)) {
+        ordered.push(key);
+      }
+    }
+  };
+
+  pushUnique(process.env.GEMINI_API_KEYS);
+  for (let i = 1; i <= 10; i++) {
+    pushUnique(process.env[`GEMINI_API_KEY_${i}`]);
+  }
+  pushUnique(process.env.GEMINI_API_KEY);
+  pushUnique(process.env.GOOGLE_API_KEY);
+
+  return ordered;
+}
+
+/**
+ * Builds the sequential attempt order starting at the currently active key slot.
+ * Healthy (non-cooldown) keys come first in ring order; cooled-down keys are tried last
+ * only if all keys are temporarily rate-limited.
+ */
+function getSequentialAttemptSlots(keyCount) {
+  if (keyCount <= 0) return [];
+  const now = Date.now();
+  const start = activeKeyIndex % keyCount;
+  const ready = [];
+  const cooled = [];
+
+  for (let offset = 0; offset < keyCount; offset++) {
+    const idx = (start + offset) % keyCount;
+    const until = keyCooldownUntil.get(idx) || 0;
+    if (until <= now) {
+      ready.push(idx);
+    } else {
+      cooled.push({ idx, until });
+    }
+  }
+
+  cooled.sort((a, b) => a.until - b.until);
+  return [...ready, ...cooled.map((c) => c.idx)];
+}
+
+function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus) {
+  const cooldownMs =
+    httpStatus === 429
+      ? 10 * 60 * 1000 // Quota / RPM exhausted -> switch away for 10 min
+      : httpStatus === 401 || httpStatus === 403
+        ? 30 * 60 * 1000 // Auth/billing issue -> switch away for 30 min
+        : 30 * 1000; // Transient 5xx/503 -> switch away for 30s
+
+  keyCooldownUntil.set(keyIdx, Date.now() + cooldownMs);
+  if (keyCount > 1) {
+    activeKeyIndex = (keyIdx + 1) % keyCount;
+  }
+}
 
 function integerToUzbekWords(num) {
   const n = Math.abs(Math.trunc(num));
@@ -199,27 +277,27 @@ function extractCleanHtml(rawHtml) {
 function buildInfiniteSandboxSystemPrompt(hasAudio) {
   return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, iqtisodiyot va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan daho o‘zbek ustozsan!
 
-DIQQAT: Token limiti ~2000 token! Shuning uchun javobni AYNAN QUYIDAGI IXCHAM TARTIBDA va QAT'IY 70–95 QATOR ICHIDA yoz (markdown \`\`\` yozma!):
+Javobni AYNAN QUYIDAGI 3 TEG TARTIBIDA qaytar (markdown \`\`\` yozma!):
 
 1) <HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Zerikarsiz 1–2 gaplik qiziqarli hayotiy ilmoq!","speech":"Raqamlar so‘z bilan yozilgan 2 gaplik jonli kirish"}</HOOK>
 - "Hoy/Hey/Shoshma" so‘zlarini ishlatma! "mood": "teasing" | "eureka" | "teacher" | "friendly".
 
-2) <EXAM>[{"id":"q1","prompt":"Simulyatsiyada [aniq parametrni aniq songa] qo‘yib sinab ko‘r: [natija] nechaga teng chiqdi?","answer":"3","accepted_answers":["3","3 soat"],"hint":"Slayderni o‘sha qiymatga surib natija ko‘rsatkichiga qara!"},{"id":"q2","prompt":"2-amaliy savol","answer":"120","accepted_answers":["120"],"hint":"Sokrat ishorasi (javobni aytma!)"}]</EXAM>
-- 2 ta aniq amaliy savol yoz (quyida o‘zing yozadigan simulyatsiya formulasi va sonlariga 100% mos bo‘lsin!).
+2) <EXAM>[{"id":"q1","prompt":"Simulyatsiyada aniq parametrni sinab ko‘r: natija nechaga teng chiqdi?","answer":"3","accepted_answers":["3","3 soat"],"hint":"Slayderni o‘sha qiymatga surib natija ko‘rsatkichiga qara!"},{"id":"q2","prompt":"2-amaliy savol","answer":"120","accepted_answers":["120"],"hint":"Sokrat ishorasi (javobni aytma!)"}]</EXAM>
+- 2–3 ta aniq amaliy savol yoz (quyida o‘zing yozadigan simulyatsiya formulasi va sonlariga 100% mos bo‘lsin!).
 
 3) <SANDBOX title="Mavzuning o‘zbekcha sarlavhasi">
 <!DOCTYPE html>
 <html lang="uz">
-...MAKSIMAL 65–85 QATORLI O‘TA IXCHAM, TO‘LIQ ISHLAYDIGAN HTML5 + INLINE SVG/CANVAS + VANILLA JS...
+...to‘liq mustaqil, chiroyli, xatosiz HTML5 + CSS + inline SVG/Canvas + Vanilla JS...
 </html>
 </SANDBOX>
 
 <SANDBOX> UCHUN QAT'IY QOIDALAR:
-1. TASHQI CDN/KUTUBXONA YO‘Q! Faqat toza HTML + bir qatorli ixcham CSS + inline SVG/Canvas + Vanilla JS.
-2. O‘TA IXCHAM CSS (uzun CSS yozib tokenni tugatib qo‘yma! Faqat 6-10 qator ixcham \`<style>\` yoz):
-   Fon \`#f8fafc\` / \`#ffffff\`, \`width:100%;height:100%;margin:0;overflow:hidden;font-family:system-ui,sans-serif;color:#0f172a\`, kartalar \`background:#fff;border:1px solid #e2e8f0;border-radius:14px\`.
+1. TASHQI CDN/KUTUBXONA YO‘Q! Faqat toza HTML + ixcham CSS + inline SVG/Canvas + Vanilla JS.
+2. DIZAYN VA O‘LCHAM:
+   Fon \`#f8fafc\` / \`#ffffff\`, \`width:100%;height:100%;margin:0;overflow:hidden;font-family:system-ui,sans-serif;color:#0f172a;box-sizing:border-box\`, kartalar \`background:#fff;border:1px solid #e2e8f0;border-radius:14px\`. 520px balandlikdagi oynaga scrollsiz ideal sig‘sin.
 3. INTERAKTIVLIK VA MAVZUGA MOSLIK (SHART):
-   - Kamida 2 ta boshqaruv (\`<input type="range">\` slayderlar va/yoki Boshlash/To‘xtatish tugmasi) hamda real vaqtda o‘zgaradigan sonli natija ko‘rsatkichi bo‘lsin!
+   - Kamida 2 ta qo‘l bilan boshqariladigan element (\`<input type="range">\` slayderlar va/yoki Boshlash/To‘xtatish/Qayta tugmalari yoki suriladigan SVG/Canvas obyektlar) hamda real vaqtda o‘zgaradigan sonli natija ko‘rsatkichlari bo‘lsin!
    - Poyezd bo‘lsa — relsda yuradigan 2 ta poyezd; hovuz bo‘lsa — suvi ko‘tariladigan idish; zanjir bo‘lsa — batareya va yonadigan chiroq; matematika bo‘lsa — jonli SVG grafik/shakl!
    - Barcha yozuvlar 100% sof o‘zbek tilida bo‘lsin.
    - O‘zgarish paytida \`window.parent.postMessage({ type: 'MIRVO_TELEMETRY', payload: {...} }, '*');\` yuborsin.
@@ -353,74 +431,76 @@ function buildFallbackSandboxHtml(topicText) {
 </html>`;
 }
 
-function resolveModelCandidates(configuredModel, baseUrl, hasAudio) {
-  const list = [];
-  if (configuredModel) list.push(configuredModel);
-  if (baseUrl.includes('aliyuncs.com')) {
-    const defaults = hasAudio
-      ? ['qwen3.8-omni-flash', 'qwen3-omni-flash', 'qwen-omni-turbo']
-      : ['qwen3.8-omni-flash', 'qwen3.5-plus', 'qwen-plus'];
-    for (const m of defaults) {
-      if (!list.includes(m)) list.push(m);
+function extractTextFromGeminiCandidate(geminiPayload) {
+  const parts = geminiPayload?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  let text = '';
+  for (const part of parts) {
+    // Filter out internal reasoning/thought parts so only actual output reaches parser
+    if (part && !part.thought && typeof part.text === 'string') {
+      text += part.text;
     }
-  } else if (baseUrl.includes('generativelanguage.googleapis.com')) {
-    if (!list.includes('gemini-2.5-flash')) list.push('gemini-2.5-flash');
-  } else if (baseUrl.includes('openai.com')) {
-    const def = hasAudio ? 'gpt-4o-audio-preview' : 'gpt-4o-mini';
-    if (!list.includes(def)) list.push(def);
-  } else if (list.length === 0) {
-    list.push('qwen3.8-omni-flash');
   }
-  return list;
+  return text;
 }
 
-async function callUpstreamChat(endpoint, apiKey, basePayload, isDashScope, isOmni, streamMode) {
-  const attempts = [];
-
-  const first = { ...basePayload, stream: streamMode };
-  if (isDashScope) {
-    first.enable_thinking = false;
-    if (isOmni) first.modalities = ['text'];
-  } else {
-    first.reasoning_effort = 'none';
+/**
+ * Calls `gemini-4-hydrogen` sequentially across the 3 configured API keys.
+ * If the current key hits quota (429), auth/billing (401/403), or upstream failure (5xx),
+ * automatically cools it down, advances `activeKeyIndex` to the next key, and retries seamlessly!
+ */
+async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, streamMode) {
+  const keys = resolveSequentialGeminiKeys();
+  if (keys.length === 0) {
+    return { ok: false, missingKeys: true, status: 503, detail: 'No Gemini API keys configured.' };
   }
-  attempts.push(first);
 
-  const second = { ...basePayload, stream: streamMode };
-  if (isOmni && isDashScope) {
-    second.modalities = ['text'];
-  }
-  attempts.push(second);
+  const action = streamMode ? 'streamGenerateContent?alt=sse' : 'generateContent';
+  const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelName)}:${action}`;
+  const attemptSlots = getSequentialAttemptSlots(keys.length);
 
-  let lastResp = null;
-  let lastErrText = '';
+  let lastStatus = 502;
+  let lastDetail = 'Gemini 4 Hydrogen javob qaytarmadi.';
 
-  for (const payload of attempts) {
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(payload),
-    });
+  for (const keyIdx of attemptSlots) {
+    const apiKey = keys[keyIdx];
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(requestBody),
+      });
 
-    if (resp.ok && (!streamMode || resp.body)) {
-      return { ok: true, resp };
-    }
+      if (resp.ok && (!streamMode || resp.body)) {
+        // Keep active pointer pinned on this healthy key slot until it runs out
+        activeKeyIndex = keyIdx;
+        keyCooldownUntil.delete(keyIdx);
+        return { ok: true, resp, keySlot: keyIdx + 1, totalKeys: keys.length };
+      }
 
-    lastResp = resp;
-    lastErrText = await resp.text().catch(() => '');
-    if (resp.status !== 400 && resp.status !== 422) {
+      lastStatus = resp.status;
+      const errBody = await resp.text().catch(() => '');
+      lastDetail = `Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
+
+      // Exhausted/rate-limited/disabled/transient -> seamlessly fail over to next key in chain!
+      if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
+        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status);
+        continue;
+      }
+
+      // 400 invalid request payload won't be fixed by rotating keys
       break;
+    } catch (err) {
+      lastStatus = 502;
+      lastDetail = `Key#${keyIdx + 1} network error: ${err instanceof Error ? err.message : String(err)}`;
+      markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
     }
   }
 
-  return {
-    ok: false,
-    status: lastResp ? lastResp.status : 502,
-    errText: lastErrText,
-  };
+  return { ok: false, missingKeys: false, status: lastStatus, detail: lastDetail };
 }
 
 export default async function handler(req, res) {
@@ -433,30 +513,7 @@ export default async function handler(req, res) {
     return;
   }
 
-  const rawApiKey = (
-    process.env.LLM_API_KEY ||
-    process.env.QWEN_API_KEY ||
-    process.env.DASHSCOPE_API_KEY ||
-    process.env.OPENAI_API_KEY ||
-    ''
-  ).trim();
-
-  if (
-    !rawApiKey ||
-    /^(SIZNING_API_KALITINGIZ|YOUR_API_KEY|PASTE_|PLACEHOLDER)/i.test(rawApiKey)
-  ) {
-    res.status(503).json({
-      error: true,
-      studentMessage:
-        'Mirvik ustozi hozircha ulanmagan. Iltimos, birozdan keyin qayta urinib ko‘ring.',
-      devMessage:
-        'Serverda LLM_API_KEY (yoki LLM_BASE_URL / LLM_MODEL) topilmadi. Vercel Environment Variables bo‘limiga kiriting.',
-    });
-    return;
-  }
-
-  const explicitBaseUrl = (process.env.LLM_BASE_URL || '').trim().replace(/\/+$/, '');
-  const configuredModel = (process.env.LLM_MODEL || 'qwen3.8-omni-flash').trim();
+  const modelName = (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
 
   let body = req.body;
   if (typeof body === 'string') {
@@ -467,15 +524,6 @@ export default async function handler(req, res) {
     }
   }
   body = body || {};
-
-  const candidateBaseUrls = explicitBaseUrl
-    ? [explicitBaseUrl]
-    : cachedWorkingEndpoint
-      ? [
-          cachedWorkingEndpoint,
-          ...DASHSCOPE_REGIONAL_URLS.filter((u) => u !== cachedWorkingEndpoint),
-        ]
-      : DASHSCOPE_REGIONAL_URLS;
 
   /* ==========================================================================
      MODE B: AUTO-FIX SANDBOX (`mode === "fix_code"`)
@@ -490,56 +538,47 @@ export default async function handler(req, res) {
       return;
     }
 
-    for (const baseUrl of candidateBaseUrls) {
-      const isDashScope = baseUrl.includes('aliyuncs.com');
-      const endpoint = baseUrl.endsWith('/chat/completions')
-        ? baseUrl
-        : `${baseUrl}/chat/completions`;
-      const models = resolveModelCandidates(configuredModel, baseUrl, false);
-
-      for (const modelName of models) {
-        const isOmni = modelName.toLowerCase().includes('omni');
-        try {
-          const opened = await callUpstreamChat(
-            endpoint,
-            rawApiKey,
+    const fixPayload = {
+      systemInstruction: {
+        parts: [{ text: buildFixCodeSystemPrompt() }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
             {
-              model: modelName,
-              messages: [
-                { role: 'system', content: buildFixCodeSystemPrompt() },
-                {
-                  role: 'user',
-                  content: `Mavzu: ${topicPrompt}\nIframe ichidagi JS xatosi: ${runtimeError}\n\nTuzatilishi kerak bo‘lgan HTML:\n${brokenHtml}`,
-                },
-              ],
-              temperature: 0.15,
-              max_tokens: 3500,
+              text: `Mavzu: ${topicPrompt}\nIframe ichidagi JS xatosi: ${runtimeError}\n\nTuzatilishi kerak bo‘lgan HTML:\n${brokenHtml}`,
             },
-            isDashScope,
-            isOmni,
-            false
-          );
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.15,
+        maxOutputTokens: 8192,
+        thinkingConfig: { thinkingLevel: 'LOW' },
+      },
+    };
 
-          if (!opened.ok) {
-            if (opened.status === 401 && !explicitBaseUrl) break;
-            continue;
-          }
-
-          cachedWorkingEndpoint = baseUrl;
-          const data = await opened.resp.json();
-          const content = data?.choices?.[0]?.message?.content || '';
-          const fixedHtml = extractCleanHtml(content);
-          if (fixedHtml && fixedHtml.includes('<html')) {
-            res.status(200).json({ ok: true, html: fixedHtml });
-            return;
-          }
-        } catch {
-          // try next fallback model
-        }
-      }
+    const result = await callGeminiHydrogenWithSequentialFailover(modelName, fixPayload, false);
+    if (!result.ok) {
+      res.status(result.status || 502).json({ ok: false, error: result.detail });
+      return;
     }
 
-    res.status(502).json({ ok: false, error: 'Auto-fix failed' });
+    try {
+      const data = await result.resp.json();
+      const fixedHtml = extractCleanHtml(extractTextFromGeminiCandidate(data));
+      if (fixedHtml && fixedHtml.includes('<html')) {
+        res.setHeader('X-LLM-Model', modelName);
+        res.setHeader('X-Key-Slot', `${result.keySlot}/${result.totalKeys}`);
+        res.status(200).json({ ok: true, html: fixedHtml });
+        return;
+      }
+    } catch {
+      // fall through
+    }
+
+    res.status(502).json({ ok: false, error: 'Auto-fix returned invalid HTML' });
     return;
   }
 
@@ -553,258 +592,217 @@ export default async function handler(req, res) {
   const hasAudio = rawAudioB64.length > 64;
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
 
-  const systemPrompt = buildInfiniteSandboxSystemPrompt(hasAudio);
-
-  const historyMessages = rawMessages
-    .slice(-4)
-    .filter((m) => m && typeof m.content === 'string' && m.content.trim())
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.content.slice(0, 350),
-    }));
+  const contents = [];
+  for (const m of rawMessages.slice(-4)) {
+    if (!m || typeof m.content !== 'string' || !m.content.trim()) continue;
+    contents.push({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content.slice(0, 350) }],
+    });
+  }
 
   const textInstruction = hasAudio
-    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib ixcham <HOOK>...</HOOK>, <EXAM>...</EXAM> va 75 qatorli <SANDBOX title="..."><!DOCTYPE html>...</SANDBOX> qaytar!`
-    : `O‘quvchi so‘radi: «${userText}». Darhol <HOOK>...</HOOK>, keyin 2 savollik <EXAM>...</EXAM> va oxirida 75 qatorli ixcham <SANDBOX title="..."><!DOCTYPE html>...</html></SANDBOX> qaytar!`;
+    ? `O‘quvchi ovozli savol yubordi${userText ? ` (${userText})` : ''}. Ovozni eshitib <HOOK>...</HOOK>, <EXAM>...</EXAM> va <SANDBOX title="..."><!DOCTYPE html>...</html></SANDBOX> tartibida qaytar!`
+    : `O‘quvchi so‘radi: «${userText}». Aynan shu savol uchun noldan jonli interaktiv simulyatsiya va imtihon tuzib <HOOK>...</HOOK>, <EXAM>...</EXAM> va <SANDBOX title="..."><!DOCTYPE html>...</html></SANDBOX> tartibida qaytar!`;
 
-  let lastDetail = 'Upstream javob qaytarmadi.';
-  let authenticatedRegion = false;
+  const userParts = hasAudio
+    ? [
+        { inlineData: { mimeType: 'audio/wav', data: rawAudioB64 } },
+        { text: textInstruction },
+      ]
+    : [{ text: textInstruction }];
 
-  for (const baseUrl of candidateBaseUrls) {
-    if (authenticatedRegion) break;
-    const isDashScope = baseUrl.includes('aliyuncs.com');
-    const endpoint = baseUrl.endsWith('/chat/completions')
-      ? baseUrl
-      : `${baseUrl}/chat/completions`;
-    const modelsToTry = resolveModelCandidates(configuredModel, baseUrl, hasAudio);
+  contents.push({ role: 'user', parts: userParts });
 
-    for (const modelName of modelsToTry) {
-      const isOmni = modelName.toLowerCase().includes('omni');
-      const audioDataValue = isDashScope
-        ? `data:audio/wav;base64,${rawAudioB64}`
-        : rawAudioB64;
+  const geminiRequestBody = {
+    systemInstruction: {
+      parts: [{ text: buildInfiniteSandboxSystemPrompt(hasAudio) }],
+    },
+    contents,
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    },
+  };
 
-      const userContent = hasAudio
-        ? [
-            {
-              type: 'input_audio',
-              input_audio: {
-                data: audioDataValue,
-                format: 'wav',
-              },
-            },
-            {
-              type: 'text',
-              text: textInstruction,
-            },
-          ]
-        : textInstruction;
+  const opened = await callGeminiHydrogenWithSequentialFailover(modelName, geminiRequestBody, true);
 
-      try {
-        const opened = await callUpstreamChat(
-          endpoint,
-          rawApiKey,
-          {
-            model: modelName,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              ...historyMessages,
-              { role: 'user', content: userContent },
-            ],
-            temperature: 0.3,
-            max_tokens: 4800,
-          },
-          isDashScope,
-          isOmni,
-          true
-        );
+  if (!opened.ok) {
+    if (opened.missingKeys) {
+      res.status(503).json({
+        error: true,
+        studentMessage:
+          'Mirvik ustozi hozircha ulanmagan. Iltimos, birozdan keyin qayta urinib ko‘ring.',
+        devMessage:
+          'Serverda GEMINI_API_KEYS (yoki GEMINI_API_KEY_1..3) topilmadi. Vercel Environment Variables ga kiriting.',
+      });
+      return;
+    }
 
-        if (!opened.ok || !opened.resp?.body) {
-          lastDetail = `HTTP ${opened.status} (${modelName} @ ${baseUrl}): ${String(opened.errText).slice(0, 200)}`;
-          if (opened.status === 401 && !explicitBaseUrl) {
-            break;
-          }
-          authenticatedRegion = true;
-          continue;
+    res.status(502).json({
+      error: true,
+      studentMessage:
+        'Mirvik bilan bog‘lanishda vaqtinchalik uzilish bo‘ldi. Qayta urinib ko‘ring!',
+      devMessage: `Gemini 4 Hydrogen (${modelName}) muvaffaqiyatsiz: ${opened.detail}`,
+    });
+    return;
+  }
+
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.setHeader('X-LLM-Model', modelName);
+  res.setHeader('X-Key-Slot', `${opened.keySlot}/${opened.totalKeys}`);
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const reader = opened.resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let sseBuffer = '';
+  let fullStreamText = '';
+  let hookEmitted = false;
+  let sandboxEmitted = false;
+  let examEmitted = false;
+  let bufferedExamEv = null;
+
+  const scanAndEmitStages = () => {
+    if (!hookEmitted) {
+      const hookMatch = fullStreamText.match(/<HOOK[^>]*>([\s\S]*?)<\/HOOK>/i);
+      if (hookMatch) {
+        const hookEv = normalizeHookPayload(hookMatch[1]);
+        if (hookEv) {
+          hookEmitted = true;
+          res.write(`${JSON.stringify(hookEv)}\n`);
         }
+      }
+    }
 
-        authenticatedRegion = true;
-        cachedWorkingEndpoint = baseUrl;
+    if (!bufferedExamEv) {
+      const exMatch = fullStreamText.match(/<EXAM[^>]*>([\s\S]*?)<\/EXAM>/i);
+      if (exMatch) {
+        bufferedExamEv = normalizeExamPayload(exMatch[1]);
+      }
+    }
 
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        res.setHeader('X-Accel-Buffering', 'no');
-        res.setHeader('X-LLM-Model', modelName);
-        if (typeof res.flushHeaders === 'function') {
-          res.flushHeaders();
-        }
-
-        const reader = opened.resp.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let sseBuffer = '';
-        let fullStreamText = '';
-        let hookEmitted = false;
-        let sandboxEmitted = false;
-        let examEmitted = false;
-        let bufferedExamEv = null;
-
-        const scanAndEmitStages = () => {
-          // 1. Emit Line 1 (`hook`) immediately as soon as `</HOOK>` arrives (~1s!)
-          if (!hookEmitted) {
-            const hookMatch = fullStreamText.match(/<HOOK[^>]*>([\s\S]*?)<\/HOOK>/i);
-            if (hookMatch) {
-              const hookEv = normalizeHookPayload(hookMatch[1]);
-              if (hookEv) {
-                hookEmitted = true;
-                res.write(`${JSON.stringify(hookEv)}\n`);
-              }
-            }
-          }
-
-          // Parse `<EXAM>` whenever ready, but hold until `sandbox` emits so NDJSON order is strictly:
-          // 1) hook -> 2) sandbox -> 3) exam!
-          if (!bufferedExamEv) {
-            const exMatch = fullStreamText.match(/<EXAM[^>]*>([\s\S]*?)<\/EXAM>/i);
-            if (exMatch) {
-              bufferedExamEv = normalizeExamPayload(exMatch[1]);
-            }
-          }
-
-          // 2. Emit Line 2 (`sandbox`) immediately as soon as `</SANDBOX>` arrives!
-          if (!sandboxEmitted) {
-            const sbMatch = fullStreamText.match(
-              /<SANDBOX(?:\s+title=["']([^"']*)["'])?[^>]*>([\s\S]*?)<\/SANDBOX>/i
-            );
-            if (sbMatch) {
-              const title = (sbMatch[1] || userText || 'Interaktiv simulyatsiya').trim();
-              const html = extractCleanHtml(sbMatch[2]);
-              if (html) {
-                sandboxEmitted = true;
-                res.write(
-                  `${JSON.stringify({
-                    type: 'sandbox',
-                    title,
-                    html,
-                  })}\n`
-                );
-              }
-            }
-          }
-
-          // 3. Emit Line 3 (`exam`) right after `sandbox` is emitted!
-          if (sandboxEmitted && !examEmitted && bufferedExamEv) {
-            examEmitted = true;
-            res.write(`${JSON.stringify(bufferedExamEv)}\n`);
-          }
-        };
-
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            sseBuffer += decoder.decode(value, { stream: true });
-
-            let nl = sseBuffer.indexOf('\n');
-            while (nl !== -1) {
-              const rawLine = sseBuffer.slice(0, nl).trim();
-              sseBuffer = sseBuffer.slice(nl + 1);
-              nl = sseBuffer.indexOf('\n');
-
-              if (!rawLine || !rawLine.startsWith('data:')) continue;
-              const dataStr = rawLine.slice(5).trim();
-              if (!dataStr || dataStr === '[DONE]') continue;
-
-              try {
-                const sseObj = JSON.parse(dataStr);
-                const delta = sseObj?.choices?.[0]?.delta?.content;
-                if (typeof delta === 'string' && delta.length > 0) {
-                  fullStreamText += delta;
-                  scanAndEmitStages();
-                }
-              } catch {
-                // ignore non-JSON SSE control frames
-              }
-            }
-          }
-
-          scanAndEmitStages();
-        } catch {
-          // Stream interrupted — recover gracefully below
-        }
-
-        // Recovery if `<HOOK>`, `<SANDBOX>`, or `<EXAM>` was truncated or unclosed at EOF
-        if (!hookEmitted) {
-          const fallbackText =
-            'Keling, bu jarayonni quruq qoidasiz — o‘zingiz boshqaradigan jonli modelda sinab ko‘ramiz!';
-          res.write(
-            `${JSON.stringify({
-              type: 'hook',
-              mood: 'teacher',
-              text: fallbackText,
-              speech: cleanSpeechForModalTts(fallbackText),
-            })}\n`
-          );
-        }
-
-        if (!sandboxEmitted) {
-          // Check if LLM wrote `<!DOCTYPE html...</html>` without `<SANDBOX>` tags
-          const rawHtmlMatch = fullStreamText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
-          const recoveredHtml = rawHtmlMatch
-            ? extractCleanHtml(rawHtmlMatch[1])
-            : buildFallbackSandboxHtml(userText);
+    if (!sandboxEmitted) {
+      const sbMatch = fullStreamText.match(
+        /<SANDBOX(?:\s+title=["']([^"']*)["'])?[^>]*>([\s\S]*?)<\/SANDBOX>/i
+      );
+      if (sbMatch) {
+        const title = (sbMatch[1] || userText || 'Interaktiv simulyatsiya').trim();
+        const html = extractCleanHtml(sbMatch[2]);
+        if (html) {
+          sandboxEmitted = true;
           res.write(
             `${JSON.stringify({
               type: 'sandbox',
-              title: userText || 'Interaktiv laboratoriya',
-              html: recoveredHtml,
+              title,
+              html,
             })}\n`
           );
         }
-
-        if (!examEmitted) {
-          if (bufferedExamEv) {
-            res.write(`${JSON.stringify(bufferedExamEv)}\n`);
-          } else {
-            res.write(
-              `${JSON.stringify({
-                type: 'exam',
-                questions: [
-                  {
-                    id: 'fb-q1',
-                    prompt:
-                      'Simulyatsiyada A = 5 va B = 4 bo‘lganda A + B yig‘indi nechaga teng bo‘ladi?',
-                    answer: '9',
-                    accepted_answers: ['9', '+9'],
-                    hint: 'Slayderlarda A ni 5 ga, B ni 4 ga qo‘yib pastdagi ko‘rsatkichga qarang.',
-                  },
-                  {
-                    id: 'fb-q2',
-                    prompt:
-                      'A = 6 va B = 5 qilib qo‘ysangiz, A × B ko‘paytma nechaga teng chiqadi?',
-                    answer: '30',
-                    accepted_answers: ['30'],
-                    hint: 'Olti va besh sonlari ko‘paytmasini simulyatorda tekshiring.',
-                  },
-                ],
-              })}\n`
-            );
-          }
-        }
-
-        res.end();
-        return;
-      } catch (err) {
-        lastDetail = err instanceof Error ? err.message : String(err);
       }
+    }
+
+    if (sandboxEmitted && !examEmitted && bufferedExamEv) {
+      examEmitted = true;
+      res.write(`${JSON.stringify(bufferedExamEv)}\n`);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+
+      let nl = sseBuffer.indexOf('\n');
+      while (nl !== -1) {
+        const rawLine = sseBuffer.slice(0, nl).trim();
+        sseBuffer = sseBuffer.slice(nl + 1);
+        nl = sseBuffer.indexOf('\n');
+
+        if (!rawLine || !rawLine.startsWith('data:')) continue;
+        const dataStr = rawLine.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') continue;
+
+        try {
+          const sseObj = JSON.parse(dataStr);
+          const delta = extractTextFromGeminiCandidate(sseObj);
+          if (delta) {
+            fullStreamText += delta;
+            scanAndEmitStages();
+          }
+        } catch {
+          // ignore malformed SSE chunks
+        }
+      }
+    }
+
+    scanAndEmitStages();
+  } catch {
+    // Stream interrupted — emit safe recovery below
+  }
+
+  if (!hookEmitted) {
+    const fallbackText =
+      'Keling, bu jarayonni quruq qoidasiz — o‘zingiz boshqaradigan jonli modelda sinab ko‘ramiz!';
+    res.write(
+      `${JSON.stringify({
+        type: 'hook',
+        mood: 'teacher',
+        text: fallbackText,
+        speech: cleanSpeechForModalTts(fallbackText),
+      })}\n`
+    );
+  }
+
+  if (!sandboxEmitted) {
+    const rawHtmlMatch = fullStreamText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
+    const recoveredHtml = rawHtmlMatch
+      ? extractCleanHtml(rawHtmlMatch[1])
+      : buildFallbackSandboxHtml(userText);
+    res.write(
+      `${JSON.stringify({
+        type: 'sandbox',
+        title: userText || 'Interaktiv laboratoriya',
+        html: recoveredHtml,
+      })}\n`
+    );
+  }
+
+  if (!examEmitted) {
+    if (bufferedExamEv) {
+      res.write(`${JSON.stringify(bufferedExamEv)}\n`);
+    } else {
+      res.write(
+        `${JSON.stringify({
+          type: 'exam',
+          questions: [
+            {
+              id: 'fb-q1',
+              prompt:
+                'Simulyatsiyada A = 5 va B = 4 bo‘lganda A + B yig‘indi nechaga teng bo‘ladi?',
+              answer: '9',
+              accepted_answers: ['9', '+9'],
+              hint: 'Slayderlarda A ni 5 ga, B ni 4 ga qo‘yib pastdagi ko‘rsatkichga qarang.',
+            },
+            {
+              id: 'fb-q2',
+              prompt: 'A = 6 va B = 5 qilib qo‘ysangiz, A × B ko‘paytma nechaga teng chiqadi?',
+              answer: '30',
+              accepted_answers: ['30'],
+              hint: 'Olti va besh sonlari ko‘paytmasini simulyatorda tekshiring.',
+            },
+          ],
+        })}\n`
+      );
     }
   }
 
-  res.status(502).json({
-    error: true,
-    studentMessage:
-      'Mirvik bilan bog‘lanishda vaqtinchalik uzilish bo‘ldi. Qayta urinib ko‘ring!',
-    devMessage: `LLM sandbox streaming muvaffaqiyatsiz: ${lastDetail}`,
-  });
+  res.end();
 }
