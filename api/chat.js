@@ -464,6 +464,8 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
 
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
+    const ac = new AbortController();
+    const connectTimer = setTimeout(() => ac.abort(), 14000);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -472,7 +474,9 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
           'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(requestBody),
+        signal: ac.signal,
       });
+      clearTimeout(connectTimer);
 
       if (resp.ok && (!streamMode || resp.body)) {
         // Keep active pointer pinned on this healthy key slot until it runs out
@@ -494,8 +498,9 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
       // 400 invalid request payload won't be fixed by rotating keys
       break;
     } catch (err) {
+      clearTimeout(connectTimer);
       lastStatus = 502;
-      lastDetail = `Key#${keyIdx + 1} network error: ${err instanceof Error ? err.message : String(err)}`;
+      lastDetail = `Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (14s)' : err instanceof Error ? err.message : String(err)}`;
       markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
     }
   }
