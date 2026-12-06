@@ -27,6 +27,8 @@ const TENS_WORDS_UZ = [
 ];
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alpha/auth_tokens';
+const LIVE_MODEL_ID = 'models/gemini-4-live';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-argon', 'gemini-2.5-flash'];
 
@@ -567,7 +569,10 @@ async function callGeminiWithHighDemandFallback(primaryModel, basePayload, tempe
 }
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') {
+  const urlStr = String(req.url || '');
+  const isQueryLiveToken = /[?&]mode=live_token\b/i.test(urlStr);
+
+  if (req.method !== 'POST' && !(req.method === 'GET' && isQueryLiveToken)) {
     res.status(405).json({
       error: true,
       studentMessage: 'Noto‘g‘ri so‘rov turi yuborildi.',
@@ -587,6 +592,83 @@ export default async function handler(req, res) {
     }
   }
   body = body || {};
+
+  /* ==========================================================================
+     MODE C: GEMINI 4 LIVE EPHEMERAL AUTH TOKEN (`mode === "live_token"`)
+     Mints short-lived browser WebSocket token using the 3-key sequential ring
+     inside `/api/chat` (stays within Vercel Hobby 12-function limit & warm iad1!).
+     ========================================================================== */
+  if (isQueryLiveToken || body.mode === 'live_token') {
+    const keys = resolveSequentialGeminiKeys();
+    if (keys.length === 0) {
+      res.status(503).json({
+        ok: false,
+        studentMessage: 'Gemini Live kalitlari topilmadi.',
+        devMessage: 'Serverda GEMINI_API_KEYS (yoki GEMINI_API_KEY_1..3) sozlanmagan.',
+      });
+      return;
+    }
+
+    const attemptSlots = getSequentialAttemptSlots(keys.length);
+    const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const newSessionExpireTime = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    let lastDetail = 'Token olinmadi.';
+
+    for (const keyIdx of attemptSlots) {
+      const apiKey = keys[keyIdx];
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 8000);
+      try {
+        const resp = await fetch(GEMINI_AUTH_TOKENS_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            uses: 4,
+            expireTime,
+            newSessionExpireTime,
+          }),
+          signal: ac.signal,
+        });
+        clearTimeout(timer);
+
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data?.name) {
+            activeKeyIndex = keyIdx;
+            keyCooldownUntil.delete(keyIdx);
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('X-Live-Model', LIVE_MODEL_ID);
+            res.setHeader('X-Key-Slot', `${keyIdx + 1}/${keys.length}`);
+            res.status(200).json({
+              ok: true,
+              token: data.name,
+              model: LIVE_MODEL_ID,
+              keySlot: `${keyIdx + 1}/${keys.length}`,
+            });
+            return;
+          }
+        }
+
+        const errText = await resp.text().catch(() => '');
+        lastDetail = `Key#${keyIdx + 1} HTTP ${resp.status}: ${errText.slice(0, 200)}`;
+        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status);
+      } catch (err) {
+        clearTimeout(timer);
+        lastDetail = `Key#${keyIdx + 1} error: ${err instanceof Error ? err.message : String(err)}`;
+        markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
+      }
+    }
+
+    res.status(502).json({
+      ok: false,
+      studentMessage: 'Gemini Live bilan ulanishda uzilish bo‘ldi. Qayta urinib ko‘ring.',
+      devMessage: lastDetail,
+    });
+    return;
+  }
 
   /* ==========================================================================
      MODE B: AUTO-FIX SANDBOX (`mode === "fix_code"`)

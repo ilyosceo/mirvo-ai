@@ -344,7 +344,11 @@ class GeminiFourLiveController {
     let token = '';
     let model = 'models/gemini-4-live';
     try {
-      const resp = await fetch('/api/live-token', { method: 'POST' });
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'live_token' }),
+      });
       const data = (await resp.json()) as {
         ok?: boolean;
         token?: string;
