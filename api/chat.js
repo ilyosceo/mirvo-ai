@@ -28,6 +28,7 @@ const TENS_WORDS_UZ = [
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-argon', 'gemini-2.5-flash'];
 
 // Sticky sequential key pool state (Key 1 -> Key 2 -> Key 3 when quota/limit runs out)
 let activeKeyIndex = 0;
@@ -275,12 +276,13 @@ function extractCleanHtml(rawHtml) {
 }
 
 function buildInfiniteSandboxSystemPrompt(hasAudio) {
-  return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, iqtisodiyot va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan daho o‘zbek ustozsan!
+  return `Sen MIRVIK — foydalanuvchi so‘ragan ISTALGAN mavzuni (ikkita poyezd, suv hovuzi va quvurlar, elektr zanjiri, fizika kuchlari, son o‘qi, tenglama, geometriya, funksiya, iqtisodiyot va h.k.) noldan JONLI INTERAKTIV SIMULYATSIYA qilib quradigan samimiy o‘zbek ustozsan!
 
 Javobni AYNAN QUYIDAGI 3 TEG TARTIBIDA qaytar (markdown \`\`\` yozma!):
 
-1) <HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Zerikarsiz 1–2 gaplik qiziqarli hayotiy ilmoq!","speech":"Raqamlar so‘z bilan yozilgan 2 gaplik jonli kirish"}</HOOK>
-- "Hoy/Hey/Shoshma" so‘zlarini ishlatma! "mood": "teasing" | "eureka" | "teacher" | "friendly".
+1) <HOOK>{"mood":"eureka",${hasAudio ? '"transcript":"o‘quvchi ovozda nima degani",' : ''}"text":"Oddiy og‘zaki o‘zbek tilida 1–2 ta qisqa, jonli gap!","speech":"Raqamlar so‘z bilan yozilgan 1–2 gaplik tabiiy og‘zaki kirish"}</HOOK>
+- QAT’IY NUTQ QOIDASI: Kitobiy, badiiy yoki sun’iy AI reklama jumlalarini ("hech o‘ylab ko‘rganmisiz", "ko‘zni qamashtirgudek", "buning siri oddiy", "keling birgalikda kashf etamiz", "ajoyib savol", "Hoy/Hey/Shoshma") QAT’IYAN ISHLATMA! Xuddi yonida o‘tirgan samimiy ustoz-aka kabi oddiy, jaydari, jonli o‘zbek tilida gapir (masalan: "Qara, ikkita poyezd ikki tomondan kelyapti — hozir tezliklarini o‘zgartirib qayerda uchrashishini o‘z ko‘zing bilan ko‘rasan!").
+- "mood": "teasing" | "eureka" | "teacher" | "friendly".
 
 2) <EXAM>[{"id":"q1","prompt":"Simulyatsiyada aniq parametrni sinab ko‘r: natija nechaga teng chiqdi?","answer":"3","accepted_answers":["3","3 soat"],"hint":"Slayderni o‘sha qiymatga surib natija ko‘rsatkichiga qara!"},{"id":"q2","prompt":"2-amaliy savol","answer":"120","accepted_answers":["120"],"hint":"Sokrat ishorasi (javobni aytma!)"}]</EXAM>
 - 2–3 ta aniq amaliy savol yoz (quyida o‘zing yozadigan simulyatsiya formulasi va sonlariga 100% mos bo‘lsin!).
@@ -444,6 +446,21 @@ function extractTextFromGeminiCandidate(geminiPayload) {
   return text;
 }
 
+function buildGenerationConfigForModel(modelName, temperature) {
+  if (/^gemini-[34]/i.test(modelName)) {
+    return {
+      temperature,
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true },
+    };
+  }
+  return {
+    temperature,
+    maxOutputTokens: 8192,
+    thinkingConfig: { thinkingBudget: 0 },
+  };
+}
+
 /**
  * Calls `gemini-4-hydrogen` sequentially across the 3 configured API keys.
  * If the current key hits quota (429), auth/billing (401/403), or upstream failure (5xx),
@@ -460,12 +477,12 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
   const attemptSlots = getSequentialAttemptSlots(keys.length);
 
   let lastStatus = 502;
-  let lastDetail = 'Gemini 4 Hydrogen javob qaytarmadi.';
+  let lastDetail = `${modelName} javob qaytarmadi.`;
 
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
     const ac = new AbortController();
-    const connectTimer = setTimeout(() => ac.abort(), 25000);
+    const connectTimer = setTimeout(() => ac.abort(), 16000);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -482,12 +499,18 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
         // Keep active pointer pinned on this healthy key slot until it runs out
         activeKeyIndex = keyIdx;
         keyCooldownUntil.delete(keyIdx);
-        return { ok: true, resp, keySlot: keyIdx + 1, totalKeys: keys.length };
+        return {
+          ok: true,
+          resp,
+          modelUsed: modelName,
+          keySlot: keyIdx + 1,
+          totalKeys: keys.length,
+        };
       }
 
       lastStatus = resp.status;
       const errBody = await resp.text().catch(() => '');
-      lastDetail = `Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
+      lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
 
       // Exhausted/rate-limited/disabled/transient -> seamlessly fail over to next key in chain!
       if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
@@ -500,12 +523,47 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
     } catch (err) {
       clearTimeout(connectTimer);
       lastStatus = 502;
-      lastDetail = `Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (25s)' : err instanceof Error ? err.message : String(err)}`;
+      lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (16s)' : err instanceof Error ? err.message : String(err)}`;
       markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
     }
   }
 
   return { ok: false, missingKeys: false, status: lastStatus, detail: lastDetail };
+}
+
+/**
+ * Runs `primaryModel` (`gemini-4-hydrogen`) across all 3 sequential keys first.
+ * ONLY if Google returns 503 High Demand / 5xx / 429 across all 3 keys on `gemini-4-hydrogen`,
+ * automatically falls back to `gemini-4-argon` / `gemini-2.5-flash` so board drawing never drops!
+ */
+async function callGeminiWithHighDemandFallback(primaryModel, basePayload, temperature, streamMode) {
+  const candidateModels = [
+    primaryModel,
+    ...HIGH_DEMAND_FALLBACK_MODELS.filter((m) => m.toLowerCase() !== primaryModel.toLowerCase()),
+  ];
+
+  let lastResult = null;
+  for (const candidateModel of candidateModels) {
+    const payloadForModel = {
+      ...basePayload,
+      generationConfig: buildGenerationConfigForModel(candidateModel, temperature),
+    };
+    const res = await callGeminiHydrogenWithSequentialFailover(
+      candidateModel,
+      payloadForModel,
+      streamMode
+    );
+    if (res.ok || res.missingKeys) {
+      return res;
+    }
+    lastResult = res;
+    // Only cascade to backup model on overload/timeout/rate-limit (429 / 5xx)
+    if (![429, 500, 502, 503, 504].includes(res.status)) {
+      break;
+    }
+  }
+
+  return lastResult;
 }
 
 export default async function handler(req, res) {
@@ -557,14 +615,9 @@ export default async function handler(req, res) {
           ],
         },
       ],
-      generationConfig: {
-        temperature: 0.15,
-        maxOutputTokens: 8192,
-        thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true },
-      },
     };
 
-    const result = await callGeminiHydrogenWithSequentialFailover(modelName, fixPayload, false);
+    const result = await callGeminiWithHighDemandFallback(modelName, fixPayload, 0.15, false);
     if (!result.ok) {
       res.status(result.status || 502).json({ ok: false, error: result.detail });
       return;
@@ -574,7 +627,7 @@ export default async function handler(req, res) {
       const data = await result.resp.json();
       const fixedHtml = extractCleanHtml(extractTextFromGeminiCandidate(data));
       if (fixedHtml && fixedHtml.includes('<html')) {
-        res.setHeader('X-LLM-Model', modelName);
+        res.setHeader('X-LLM-Model', result.modelUsed || modelName);
         res.setHeader('X-Key-Slot', `${result.keySlot}/${result.totalKeys}`);
         res.status(200).json({ ok: true, html: fixedHtml });
         return;
@@ -624,14 +677,9 @@ export default async function handler(req, res) {
       parts: [{ text: buildInfiniteSandboxSystemPrompt(hasAudio) }],
     },
     contents,
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 8192,
-      thinkingConfig: { thinkingLevel: 'LOW', includeThoughts: true },
-    },
   };
 
-  const opened = await callGeminiHydrogenWithSequentialFailover(modelName, geminiRequestBody, true);
+  const opened = await callGeminiWithHighDemandFallback(modelName, geminiRequestBody, 0.35, true);
 
   if (!opened.ok) {
     if (opened.missingKeys) {
@@ -649,7 +697,7 @@ export default async function handler(req, res) {
       error: true,
       studentMessage:
         'Mirvik bilan bog‘lanishda vaqtinchalik uzilish bo‘ldi. Qayta urinib ko‘ring!',
-      devMessage: `Gemini 4 Hydrogen (${modelName}) muvaffaqiyatsiz: ${opened.detail}`,
+      devMessage: `Gemini (${modelName}) muvaffaqiyatsiz: ${opened.detail}`,
     });
     return;
   }
@@ -659,7 +707,7 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
-  res.setHeader('X-LLM-Model', modelName);
+  res.setHeader('X-LLM-Model', opened.modelUsed || modelName);
   res.setHeader('X-Key-Slot', `${opened.keySlot}/${opened.totalKeys}`);
   if (typeof res.flushHeaders === 'function') {
     res.flushHeaders();

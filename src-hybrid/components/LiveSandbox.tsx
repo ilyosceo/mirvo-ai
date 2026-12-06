@@ -13,6 +13,7 @@ export interface LiveSandboxProps {
   lookAtRef?: React.MutableRefObject<MirvikLookAt>;
   onTelemetry?: (payload: Record<string, unknown>) => void;
   onHtmlRepaired?: (fixedHtml: string) => void;
+  onRetryDraw?: () => void;
 }
 
 const SKETCH_STAGES_UZ = [
@@ -222,6 +223,7 @@ export const LiveSandbox: React.FC<LiveSandboxProps> = ({
   lookAtRef,
   onTelemetry,
   onHtmlRepaired,
+  onRetryDraw,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [activeHtml, setActiveHtml] = useState<string | null>(html);
@@ -293,7 +295,32 @@ export const LiveSandbox: React.FC<LiveSandboxProps> = ({
     if (isStreaming) {
       return <MirvikSketchingCanvas topicPrompt={topicPrompt} />;
     }
-    return null;
+    return (
+      <div className="w-full rounded-2xl border border-[#DBEAFE] bg-[#F8FAFC] p-6 sm:p-8 flex flex-col items-center justify-center text-center gap-3">
+        <div className="w-12 h-12 rounded-2xl bg-white border border-[#BFDBFE] shadow-xs flex items-center justify-center text-[#2563EB]">
+          <RefreshCw className="w-5 h-5" />
+        </div>
+        <div className="space-y-1 max-w-md">
+          <p className="text-sm font-extrabold text-[#0F172A]">
+            Interaktiv doska chizmasi yakunlanmay qoldi
+          </p>
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Internet yoki server yuklamasi tufayli simulyatsiya uzilib qoldi. Bitta tugma bilan
+            doskani qayta chizdirishingiz mumkin.
+          </p>
+        </div>
+        {onRetryDraw && (
+          <button
+            type="button"
+            onClick={onRetryDraw}
+            className="mt-1 h-9 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Doskani qayta chizish</span>
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (

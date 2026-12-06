@@ -6,7 +6,11 @@ import {
   BookOpen,
   Loader2,
   Mic,
+  MicOff,
+  PhoneCall,
+  PhoneOff,
   PlusCircle,
+  Radio,
   Send,
   Sparkles,
   Square,
@@ -25,6 +29,10 @@ import {
   type MirvikStreamEvent,
 } from './types/board';
 import { mirvikReflexEngine } from './utils/reflexEngine';
+import {
+  geminiLiveController,
+  type GeminiLiveConnectionState,
+} from './services/geminiLiveService';
 import { MirvikApiError, streamMirvikLessonTurn } from './services/mirvikLlmService';
 import { modalTtsPlayer } from './services/modalTtsService';
 import { startWavVoiceRecorder, type WavVoiceRecorderHandle } from './services/uzbekSttService';
@@ -88,10 +96,13 @@ interface LessonBlockProps {
   index: number;
   session: LessonSession;
   isActiveStreaming: boolean;
+  isLatestSession: boolean;
   isSpeaking: boolean;
   mouthLevel: number;
   isMuted: boolean;
   onUpdateSession: (sessionId: string, updater: (prev: LessonSession) => LessonSession) => void;
+  onRetryDrawSession: (sessionId: string, topicPrompt: string) => void;
+  onBoardTelemetryLive?: (topic: string, payload: Record<string, unknown>) => void;
 }
 
 /**
@@ -106,10 +117,13 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
     index,
     session,
     isActiveStreaming,
+    isLatestSession,
     isSpeaking,
     mouthLevel,
     isMuted,
     onUpdateSession,
+    onRetryDrawSession,
+    onBoardTelemetryLive,
   }) => {
     const lookAtRef = useRef<MirvikLookAt>({ x: 0, y: 0 });
     const [blockMood, setBlockMood] = useState<MirvikMood>(
@@ -132,8 +146,9 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
           ...prev,
           lastTelemetry: payload,
         }));
+        onBoardTelemetryLive?.(session.sandbox?.title || session.topicPrompt, payload);
       },
-      [onUpdateSession, session.id]
+      [onBoardTelemetryLive, onUpdateSession, session.id, session.sandbox?.title, session.topicPrompt]
     );
 
     const handleHtmlRepaired = useCallback(
@@ -252,8 +267,8 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
             <MirvikMascot
               mood={isActiveStreaming && !session.hook ? 'thinking' : blockMood}
               reactionNonce={reactionNonce}
-              isSpeaking={isActiveStreaming && isSpeaking}
-              mouthLevel={isActiveStreaming ? mouthLevel : 0}
+              isSpeaking={(isActiveStreaming || isLatestSession) && isSpeaking}
+              mouthLevel={isActiveStreaming || isLatestSession ? mouthLevel : 0}
               lookAtRef={lookAtRef}
               size={84}
             />
@@ -270,6 +285,7 @@ const LessonSessionBlock: React.FC<LessonBlockProps> = React.memo(
           lookAtRef={lookAtRef}
           onTelemetry={handleTelemetry}
           onHtmlRepaired={handleHtmlRepaired}
+          onRetryDraw={() => onRetryDrawSession(session.id, session.topicPrompt)}
         />
 
         {/* Sequential Exam + 0-100 Final Grade Card */}
@@ -309,12 +325,35 @@ export const App: React.FC = () => {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState<boolean>(false);
 
+  // Real-Time Full-Duplex `Gemini 4 Live` (`models/gemini-4-live`) state
+  const [liveState, setLiveState] = useState<GeminiLiveConnectionState>('disconnected');
+  const [liveMicMuted, setLiveMicMuted] = useState<boolean>(false);
+  const [liveUserCaption, setLiveUserCaption] = useState<string>('');
+  const [liveMirvikCaption, setLiveMirvikCaption] = useState<string>('');
+  const [isLiveSpeaking, setIsLiveSpeaking] = useState<boolean>(false);
+  const [liveMouthLevel, setLiveMouthLevel] = useState<number>(0);
+
   const timelineScrollRef = useRef<HTMLElement | null>(null);
   const bottomInputRef = useRef<HTMLInputElement | null>(null);
   const wavRecorderRef = useRef<WavVoiceRecorderHandle | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const mutedRef = useRef<boolean>(isMuted);
   mutedRef.current = isMuted;
+  const liveStateRef = useRef<GeminiLiveConnectionState>(liveState);
+  liveStateRef.current = liveState;
+  const lastTelemetrySentAtRef = useRef<number>(0);
+  const startLessonRef = useRef<
+    | ((opts: {
+        text?: string;
+        audioBase64?: string;
+        skipModalTts?: boolean;
+        targetSessionId?: string;
+      }) => Promise<void>)
+    | null
+  >(null);
+
+  const effectiveIsSpeaking = isLiveSpeaking || isSpeaking;
+  const effectiveMouthLevel = isLiveSpeaking ? liveMouthLevel : mouthLevel;
 
   useEffect(() => {
     savePersistedSessions(sessions);
@@ -329,12 +368,43 @@ export const App: React.FC = () => {
       setMouthLevel(level);
     });
 
+    geminiLiveController.setCallbacks({
+      onStateChange: (nextState, errUz) => {
+        liveStateRef.current = nextState;
+        setLiveState(nextState);
+        if (nextState === 'disconnected') {
+          setIsLiveSpeaking(false);
+          setLiveMouthLevel(0);
+        }
+        if (nextState === 'error' && errUz) {
+          setErrorState({ studentMessage: errUz, devMessage: errUz });
+        }
+      },
+      onSpeakingChange: (speaking, level) => {
+        setIsLiveSpeaking(speaking);
+        setLiveMouthLevel(level);
+      },
+      onMicStateChange: (muted) => {
+        setLiveMicMuted(muted);
+      },
+      onUserTranscript: (text) => {
+        setLiveUserCaption(text);
+      },
+      onMirvikTranscript: (text) => {
+        setLiveMirvikCaption(text);
+      },
+      onRequestTopicBoard: (topic) => {
+        void startLessonRef.current?.({ text: topic, skipModalTts: true });
+      },
+    });
+
     return () => {
       streamAbortRef.current?.abort();
       modalTtsPlayer.stop();
       mirvikReflexEngine.stopActiveClip();
       modalTtsPlayer.setListener(null);
       wavRecorderRef.current?.cancel();
+      geminiLiveController.disconnect();
     };
   }, []);
 
@@ -355,57 +425,78 @@ export const App: React.FC = () => {
   }, []);
 
   /**
-   * Appends a new `LiveSandbox` lesson block below all previous lessons (`[...prev, freshSession]`).
+   * Appends a new `LiveSandbox` lesson block below all previous lessons (`[...prev, freshSession]`),
+   * or redraws an interrupted block in place when `targetSessionId` is provided.
    * Never deletes or overwrites previous simulations, exams, or scores!
    */
   const startNewStreamingLesson = useCallback(
-    async (opts: { text?: string; audioBase64?: string }) => {
+    async (opts: {
+      text?: string;
+      audioBase64?: string;
+      skipModalTts?: boolean;
+      targetSessionId?: string;
+    }) => {
       if (activeStreamingId) return;
 
       const cleanText = (opts.text || '').trim();
       const hasAudio = Boolean(opts.audioBase64 && opts.audioBase64.length > 64);
       if (!cleanText && !hasAudio) return;
 
+      const suppressModalVoice = Boolean(opts.skipModalTts || liveStateRef.current === 'connected');
+
       setErrorState(null);
       mirvikReflexEngine.stopActiveClip();
       mirvikReflexEngine.unlockAndPreload();
-      modalTtsPlayer.unlockAudio();
-      modalTtsPlayer.triggerIntentPrewarm();
-      modalTtsPlayer.startStreamQueue(mutedRef.current);
+      if (!suppressModalVoice) {
+        modalTtsPlayer.unlockAudio();
+        modalTtsPlayer.triggerIntentPrewarm();
+        modalTtsPlayer.startStreamQueue(mutedRef.current);
+      }
 
-      const newSessionId = `sbx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const targetSessionId =
+        opts.targetSessionId || `sbx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const initialTitle = cleanText || 'Ovozli savol...';
 
-      const priorHistory: ChatMessage[] = sessions.slice(-3).flatMap((s) => [
-        { id: `u-${s.id}`, role: 'user' as const, content: s.topicPrompt },
-        {
-          id: `a-${s.id}`,
-          role: 'assistant' as const,
-          content: s.hook?.text || s.topicPrompt,
-        },
-      ]);
+      const priorHistory: ChatMessage[] = sessions
+        .filter((s) => s.id !== opts.targetSessionId)
+        .slice(-3)
+        .flatMap((s) => [
+          { id: `u-${s.id}`, role: 'user' as const, content: s.topicPrompt },
+          {
+            id: `a-${s.id}`,
+            role: 'assistant' as const,
+            content: s.hook?.text || s.topicPrompt,
+          },
+        ]);
 
-      const freshSession: LessonSession = {
-        id: newSessionId,
-        createdAt: Date.now(),
-        topicPrompt: initialTitle,
-        hook: null,
-        sandbox: null,
-        exam: [],
-        examProgress: createEmptyExamProgress(),
-        status: 'streaming',
-      };
+      if (opts.targetSessionId) {
+        updateSessionById(opts.targetSessionId, (prev) => ({
+          ...prev,
+          status: 'streaming',
+        }));
+      } else {
+        const freshSession: LessonSession = {
+          id: targetSessionId,
+          createdAt: Date.now(),
+          topicPrompt: initialTitle,
+          hook: null,
+          sandbox: null,
+          exam: [],
+          examProgress: createEmptyExamProgress(),
+          status: 'streaming',
+        };
+        setSessions((prev) => [...prev, freshSession]);
+      }
 
-      setSessions((prev) => [...prev, freshSession]);
-      setActiveStreamingId(newSessionId);
-      scrollToSession(newSessionId);
+      setActiveStreamingId(targetSessionId);
+      scrollToSession(targetSessionId);
 
       const abortController = new AbortController();
       streamAbortRef.current = abortController;
 
       const handleStreamEvent = (ev: MirvikStreamEvent) => {
         if (ev.type === 'hook') {
-          updateSessionById(newSessionId, (prev) => ({
+          updateSessionById(targetSessionId, (prev) => ({
             ...prev,
             topicPrompt: !cleanText && ev.transcript ? ev.transcript : prev.topicPrompt,
             hook: {
@@ -414,14 +505,14 @@ export const App: React.FC = () => {
               speech: ev.speech,
             },
           }));
-          if (!mutedRef.current && ev.speech) {
+          if (!suppressModalVoice && !mutedRef.current && ev.speech) {
             modalTtsPlayer.enqueueStreamSpeech(ev.speech, ev.mood);
           }
           return;
         }
 
         if (ev.type === 'sandbox') {
-          updateSessionById(newSessionId, (prev) => ({
+          updateSessionById(targetSessionId, (prev) => ({
             ...prev,
             sandbox: {
               title: ev.title,
@@ -432,7 +523,7 @@ export const App: React.FC = () => {
         }
 
         if (ev.type === 'exam') {
-          updateSessionById(newSessionId, (prev) => ({
+          updateSessionById(targetSessionId, (prev) => ({
             ...prev,
             exam: ev.questions,
           }));
@@ -448,17 +539,19 @@ export const App: React.FC = () => {
           onEvent: handleStreamEvent,
         });
 
-        updateSessionById(newSessionId, (prev) => ({
+        updateSessionById(targetSessionId, (prev) => ({
           ...prev,
           status: 'ready',
         }));
       } catch (err: unknown) {
-        updateSessionById(newSessionId, (prev) =>
+        updateSessionById(targetSessionId, (prev) =>
           prev.sandbox || prev.hook ? { ...prev, status: 'ready' } : { ...prev, status: 'error' }
         );
-        setSessions((prev) =>
-          prev.filter((s) => !(s.id === newSessionId && !s.hook && !s.sandbox))
-        );
+        if (!opts.targetSessionId) {
+          setSessions((prev) =>
+            prev.filter((s) => !(s.id === targetSessionId && !s.hook && !s.sandbox))
+          );
+        }
 
         if (err instanceof MirvikApiError) {
           setErrorState({
@@ -478,6 +571,73 @@ export const App: React.FC = () => {
       }
     },
     [activeStreamingId, scrollToSession, sessions, updateSessionById]
+  );
+
+  startLessonRef.current = startNewStreamingLesson;
+
+  const handleRetryDrawSession = useCallback(
+    (sessionId: string, topicPrompt: string) => {
+      void startNewStreamingLesson({
+        text: topicPrompt,
+        targetSessionId: sessionId,
+        skipModalTts: true,
+      });
+    },
+    [startNewStreamingLesson]
+  );
+
+  const handleBoardTelemetryLive = useCallback(
+    (topic: string, payload: Record<string, unknown>) => {
+      if (liveStateRef.current !== 'connected') return;
+      const now = Date.now();
+      if (now - lastTelemetrySentAtRef.current < 1400) return;
+      lastTelemetrySentAtRef.current = now;
+      geminiLiveController.sendBoardTelemetryContext(topic, payload);
+    },
+    []
+  );
+
+  const handleToggleLiveCall = useCallback(async () => {
+    if (liveState === 'connected' || liveState === 'connecting') {
+      geminiLiveController.disconnect();
+      return;
+    }
+
+    setErrorState(null);
+    modalTtsPlayer.stop();
+    mirvikReflexEngine.stopActiveClip();
+    if (isRecordingVoice && wavRecorderRef.current) {
+      wavRecorderRef.current.cancel();
+      wavRecorderRef.current = null;
+      setIsRecordingVoice(false);
+    }
+    setIsMuted(false);
+    geminiLiveController.setSpeakerMuted(false);
+    setLiveUserCaption('');
+    setLiveMirvikCaption('');
+
+    const latestTopic =
+      sessions.length > 0
+        ? sessions[sessions.length - 1].sandbox?.title || sessions[sessions.length - 1].topicPrompt
+        : undefined;
+    await geminiLiveController.connect(latestTopic);
+  }, [isRecordingVoice, liveState, sessions]);
+
+  const handleLaunchTopicPrompt = useCallback(
+    (topicText: string) => {
+      const q = topicText.trim();
+      if (!q || activeStreamingId) return;
+      if (liveStateRef.current === 'connected') {
+        geminiLiveController.sendTextTurn(
+          `O‘quvchi hozir «${q}» mavzusini yozdi — doskada jonli simulyatsiya chizilyapti. Shu mavzuni 1-2 qisqa gapda juda samimiy og‘zaki o‘zbek tilida boshlab savol ber!`,
+          true
+        );
+        void startNewStreamingLesson({ text: q, skipModalTts: true });
+      } else {
+        void startNewStreamingLesson({ text: q });
+      }
+    },
+    [activeStreamingId, startNewStreamingLesson]
   );
 
   const stopVoiceAndSend = useCallback(async () => {
@@ -543,14 +703,15 @@ export const App: React.FC = () => {
       const q = inputText.trim();
       if (!q) return;
       setInputText('');
-      void startNewStreamingLesson({ text: q });
+      handleLaunchTopicPrompt(q);
     },
-    [activeStreamingId, inputText, isRecordingVoice, startNewStreamingLesson, stopVoiceAndSend]
+    [activeStreamingId, handleLaunchTopicPrompt, inputText, isRecordingVoice, stopVoiceAndSend]
   );
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
       const next = !prev;
+      geminiLiveController.setSpeakerMuted(next);
       if (next) {
         modalTtsPlayer.stop();
         mirvikReflexEngine.stopActiveClip();
@@ -591,10 +752,43 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {isSpeaking && (
+          <button
+            type="button"
+            onClick={() => void handleToggleLiveCall()}
+            className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+              liveState === 'connected'
+                ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] border-[#22C55E] text-[#15803D] shadow-2xs'
+                : liveState === 'connecting'
+                  ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]'
+                  : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] border-[#6EE7B7] text-[#047857]'
+            }`}
+            title="Gemini 4 Live — tirik insondek 0.9 soniyada jonli o‘zbekcha ovozli suhbat"
+          >
+            {liveState === 'connecting' ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Ulanmoqda...</span>
+              </>
+            ) : liveState === 'connected' ? (
+              <>
+                <Radio className="w-3.5 h-3.5 text-[#16A34A] animate-pulse" />
+                <span>Jonli Aloqada</span>
+              </>
+            ) : (
+              <>
+                <PhoneCall className="w-3.5 h-3.5 text-[#059669]" />
+                <span>Jonli Suhbat</span>
+              </>
+            )}
+          </button>
+
+          {effectiveIsSpeaking && (
             <button
               type="button"
-              onClick={() => modalTtsPlayer.stop()}
+              onClick={() => {
+                modalTtsPlayer.stop();
+                geminiLiveController.interruptPlayback();
+              }}
               className="h-8 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Square className="w-2.5 h-2.5 fill-current" />
@@ -609,7 +803,7 @@ export const App: React.FC = () => {
               className="h-8 px-3 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              <span>Yangi dars</span>
+              <span className="hidden sm:inline">Yangi dars</span>
             </button>
           )}
 
@@ -638,6 +832,69 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {/* Real-Time Full-Duplex `Gemini 4 Live` Active Conversation Studio Strip */}
+      {(liveState === 'connecting' || liveState === 'connected') && (
+        <div className="shrink-0 bg-gradient-to-r from-[#ECFDF5] via-[#F0FDF4] to-[#EFF6FF] border-b border-[#86EFAC] px-3.5 sm:px-5 py-2.5 z-20">
+          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
+              <span className="mt-0.5 sm:mt-0 w-2.5 h-2.5 rounded-full bg-[#16A34A] animate-ping shrink-0" />
+              <div className="min-w-0 flex-1 text-xs leading-snug">
+                <div className="font-extrabold text-[#065F46] flex flex-wrap items-center gap-1.5">
+                  <span>Gemini 4 Live · Jonli Ovozli Muloqot</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/90 border border-[#A7F3D0] text-[10px] font-bold text-[#047857]">
+                    {liveMicMuted ? 'Mikrofon pauzada' : 'Bemalol gapiravering'}
+                  </span>
+                </div>
+                <p className="text-[#1E293B] truncate mt-0.5">
+                  {liveMirvikCaption
+                    ? `Mirvik: «${liveMirvikCaption}»`
+                    : liveUserCaption
+                      ? `Siz: «${liveUserCaption}»`
+                      : liveState === 'connecting'
+                        ? 'Mirvik bilan jonli ovoz kanali ulanmoqda...'
+                        : 'Xuddi telefonda gaplashgandek savol bering — gapini bo‘lsangiz darhol to‘xtaydi!'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              {liveState === 'connected' && (
+                <button
+                  type="button"
+                  onClick={() => geminiLiveController.toggleMicMute()}
+                  className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                    liveMicMuted
+                      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
+                      : 'bg-white hover:bg-[#F8FAFC] border-[#CBD5E1] text-[#0F172A]'
+                  }`}
+                >
+                  {liveMicMuted ? (
+                    <>
+                      <MicOff className="w-3.5 h-3.5 text-[#DC2626]" />
+                      <span>Mikrofon o‘chiq</span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic className="w-3.5 h-3.5 text-[#16A34A]" />
+                      <span>Mikrofon yoqiq</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => geminiLiveController.disconnect()}
+                className="h-8 px-3 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <PhoneOff className="w-3.5 h-3.5" />
+                <span>Uzish</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {sessions.length === 0 ? (
         /* =====================================================================
            INITIAL WELCOME SCREEN (Infinite-Domain LiveSandbox Studio)
@@ -645,10 +902,10 @@ export const App: React.FC = () => {
         <main className="flex-1 min-h-0 px-4 py-6 flex items-center justify-center overflow-y-auto">
           <div className="w-full max-w-2xl bg-white border border-[#E2E8F0] rounded-[32px] shadow-[0_18px_48px_rgba(15,23,42,0.06)] px-5 sm:px-9 py-8 sm:py-10 flex flex-col items-center text-center gap-6">
             <MirvikMascot
-              mood={isBusy ? 'thinking' : 'friendly'}
+              mood={isBusy ? 'thinking' : liveState === 'connected' ? 'eureka' : 'friendly'}
               reactionNonce={1}
-              isSpeaking={isSpeaking}
-              mouthLevel={mouthLevel}
+              isSpeaking={effectiveIsSpeaking}
+              mouthLevel={effectiveMouthLevel}
               size={120}
             />
 
@@ -657,10 +914,23 @@ export const App: React.FC = () => {
                 {INTRO_GREETING_TITLE}
               </h1>
               <p className="text-xs sm:text-sm text-[#64748B] leading-relaxed">
-                Istalgan mavzu yoki masalani yozing (poyezdlar, suv idishi, elektr zanjiri,
-                geometriya, iqtisodiyot) — Mirvik noldan jonli simulyatsiya yasab tushuntiradi.
+                Istalgan mavzuni yozing yoki{' '}
+                <span className="font-bold text-[#047857]">Jonli Ovozli Suhbat</span> tugmasini
+                bosib Mirvik bilan haqiqiy insondek jonli gaplashing — doskada esa interaktiv
+                simulyatsiya chiziladi!
               </p>
             </div>
+
+            {liveState === 'disconnected' && (
+              <button
+                type="button"
+                onClick={() => void handleToggleLiveCall()}
+                className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#059669] to-[#10B981] hover:from-[#047857] hover:to-[#059669] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-[0_10px_24px_rgba(16,185,129,0.25)] hover:-translate-y-[1px] transition-all cursor-pointer"
+              >
+                <PhoneCall className="w-4 h-4" />
+                <span>Mirvik bilan Jonli Ovozda Gaplashish (Gemini 4 Live)</span>
+              </button>
+            )}
 
             <form onSubmit={handleFormSubmit} className="w-full flex flex-col gap-3">
               <div className="w-full flex items-center gap-2 p-2 rounded-[22px] bg-[#F8FAFC] border-2 border-[#E2E8F0] focus-within:bg-white focus-within:border-[#2563EB] transition-colors">
@@ -720,9 +990,13 @@ export const App: React.FC = () => {
                     key={chip}
                     type="button"
                     disabled={isBusy || isRecordingVoice}
-                    onPointerEnter={() => modalTtsPlayer.triggerIntentPrewarm()}
-                    onTouchStart={() => modalTtsPlayer.triggerIntentPrewarm()}
-                    onClick={() => void startNewStreamingLesson({ text: chip })}
+                    onPointerEnter={() => {
+                      if (liveState !== 'connected') modalTtsPlayer.triggerIntentPrewarm();
+                    }}
+                    onTouchStart={() => {
+                      if (liveState !== 'connected') modalTtsPlayer.triggerIntentPrewarm();
+                    }}
+                    onClick={() => handleLaunchTopicPrompt(chip)}
                     className="px-4 py-2 rounded-full bg-[#F8FAFC] hover:bg-[#EFF6FF] border border-[#CBD5E1] hover:border-[#3B82F6] text-[#1E293B] hover:text-[#1D4ED8] text-xs sm:text-[13px] font-bold transition-all hover:-translate-y-[1px] cursor-pointer disabled:opacity-50"
                   >
                     {chip}
@@ -774,10 +1048,13 @@ export const App: React.FC = () => {
                   index={idx}
                   session={session}
                   isActiveStreaming={activeStreamingId === session.id}
-                  isSpeaking={isSpeaking}
-                  mouthLevel={mouthLevel}
+                  isLatestSession={idx === sessions.length - 1}
+                  isSpeaking={effectiveIsSpeaking}
+                  mouthLevel={effectiveMouthLevel}
                   isMuted={isMuted}
                   onUpdateSession={updateSessionById}
+                  onRetryDrawSession={handleRetryDrawSession}
+                  onBoardTelemetryLive={handleBoardTelemetryLive}
                 />
               ))}
 
