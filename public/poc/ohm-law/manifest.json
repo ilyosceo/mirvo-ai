@@ -62,22 +62,22 @@
     "battery.caption": {
       "default": "Tokni itaruvchi bosim",
       "analogySafe": true,
-      "maxLen": 38
+      "maxLen": 28
     },
     "resistor.caption": {
       "default": "Oqimni sekinlatuvchi joy",
       "analogySafe": true,
-      "maxLen": 38
+      "maxLen": 28
     },
     "current.caption": {
       "default": "Simdan o‘tayotgan oqim",
       "analogySafe": true,
-      "maxLen": 38
+      "maxLen": 28
     },
     "lamp.caption": {
       "default": "Chiroq yorqinligi",
       "analogySafe": true,
-      "maxLen": 38
+      "maxLen": 28
     }
   },
   "steps": [

@@ -21,47 +21,12 @@ const LESSON_API_CACHE = 'mirvo-lesson-api-v1';
 const PRIMITIVES_3D_CACHE = 'mirvo-3d-primitives-v1';
 const LESSON_ASSETS_CACHE = 'mirvo-lesson-assets-v1';
 const FONTS_CACHE = 'mirvo-fonts-v1';
+const PAGES_CACHE = 'mirvo-pages-v2';
+const POC_ASSETS_CACHE = 'mirvo-poc-v2';
 
-// Precache all Vite build chunks (Three.js, KaTeX fonts, built-in lessons, 3D primitive catalog, icons)
-const precacheManifest = self.__WB_MANIFEST || [];
-precacheAndRoute(precacheManifest);
-cleanupOutdatedCaches();
-
-// Pre-warm offline 3D primitives catalog on activation
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    (async () => {
-      await self.clients.claim();
-      try {
-        const cache = await caches.open(PRIMITIVES_3D_CACHE);
-        const existing = await cache.match('/offline-3d-primitives.json');
-        if (!existing) {
-          const res = await fetch('/offline-3d-primitives.json');
-          if (res.ok) {
-            await cache.put('/offline-3d-primitives.json', res.clone());
-          }
-        }
-      } catch {
-        // Ignore warm-up failure if offline during initial activation
-      }
-    })()
-  );
-});
-
-self.addEventListener('install', () => {
-  void self.skipWaiting();
-});
-
-self.addEventListener('message', (event) => {
-  const data = event.data as { type?: string } | null;
-  if (data?.type === 'SKIP_WAITING') {
-    void self.skipWaiting();
-  }
-});
-
-// 1. SPA Navigation fallback (works in both production precache & Vite dev mode)
+// 1. Register NetworkFirst SPA Navigation BEFORE precacheAndRoute so online deploys never serve a stale cached index.html shell!
 const navigationHandler = new NetworkFirst({
-  cacheName: 'mirvo-pages-v1',
+  cacheName: PAGES_CACHE,
   networkTimeoutSeconds: 3,
   plugins: [
     new CacheableResponsePlugin({
@@ -92,6 +57,62 @@ registerRoute(
     }
   )
 );
+
+// 1a. POC Visual Bundles & Scripts (/poc/*) — NetworkFirst so updates appear immediately online, with offline fallback
+registerRoute(
+  ({ request, url }) => request.method === 'GET' && url.pathname.startsWith('/poc/'),
+  new NetworkFirst({
+    cacheName: POC_ASSETS_CACHE,
+    networkTimeoutSeconds: 3,
+    plugins: [
+      new CacheableResponsePlugin({
+        statuses: [0, 200],
+      }),
+      new ExpirationPlugin({
+        maxEntries: 60,
+        maxAgeSeconds: 60 * 60 * 24 * 30,
+      }),
+    ],
+  })
+);
+
+// Precache all Vite build chunks (hashed JS/CSS, KaTeX fonts, built-in lessons, icons)
+const precacheManifest = self.__WB_MANIFEST || [];
+precacheAndRoute(precacheManifest);
+cleanupOutdatedCaches();
+
+// Clean legacy page cache & pre-warm offline 3D primitives catalog on activation
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      await caches.delete('mirvo-pages-v1').catch(() => false);
+      await self.clients.claim();
+      try {
+        const cache = await caches.open(PRIMITIVES_3D_CACHE);
+        const existing = await cache.match('/offline-3d-primitives.json');
+        if (!existing) {
+          const res = await fetch('/offline-3d-primitives.json');
+          if (res.ok) {
+            await cache.put('/offline-3d-primitives.json', res.clone());
+          }
+        }
+      } catch {
+        // Ignore warm-up failure if offline during initial activation
+      }
+    })()
+  );
+});
+
+self.addEventListener('install', () => {
+  void self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data as { type?: string } | null;
+  if (data?.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
+});
 
 // 1b. Standalone Interactive HTML Models (/models/*.html) — never fall back to SPA index.html
 registerRoute(

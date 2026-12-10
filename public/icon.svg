@@ -1,26 +1,20 @@
 <svg width="512" height="512" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="mirvo-tile-bg" x1="3" y1="2" x2="33" y2="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0A84FF" />
-      <stop offset="100%" stop-color="#0071E3" />
-    </linearGradient>
-  </defs>
-  <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#mirvo-tile-bg)" />
+  <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="#161615" />
   <rect
-    x="1.5"
-    y="1.5"
-    width="33"
-    height="33"
-    rx="9.5"
-    stroke="rgba(255, 255, 255, 0.28)"
+    x="2"
+    y="2"
+    width="32"
+    height="32"
+    rx="9"
+    stroke="#2E2D2A"
     stroke-width="1"
   />
   <path
-    d="M 9.2 24.2 L 12.8 12.6 L 18 19.2 L 23.2 12.6 L 26.8 24.2"
-    stroke="#FFFFFF"
-    stroke-width="2.6"
+    d="M 9.2 24.8 L 13 13.4 L 18 20.2 L 23 13.4 L 26.8 24.8"
+    stroke="#FAF8F5"
+    stroke-width="2.75"
     stroke-linecap="round"
     stroke-linejoin="round"
   />
-  <circle cx="18" cy="9.6" r="2.1" fill="#FFFFFF" fill-opacity="0.92" />
+  <circle cx="18" cy="10.2" r="2.35" fill="#E0562B" />
 </svg>

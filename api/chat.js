@@ -32,8 +32,14 @@ const LIVE_MODEL_ID = 'models/gemini-4-live';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const FAST_PERSONA_MODEL = 'gemini-3.5-flash-lite';
+const FAST_PERSONA_FALLBACK_MODELS = [
+  'gemini-3.6-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+];
 const HIGH_DEMAND_FALLBACK_MODELS = [
   'gemini-3.8-flash',
+  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
 ];
@@ -473,7 +479,18 @@ function extractTextFromGeminiCandidate(geminiPayload) {
   return text;
 }
 
-function buildGenerationConfigForModel(modelName, temperature) {
+function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
+  if (opts && opts.fastJson) {
+    const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
+    return {
+      temperature,
+      maxOutputTokens: 1700,
+      responseMimeType: 'application/json',
+      thinkingConfig: {
+        thinkingLevel: supportsMinimal ? 'MINIMAL' : 'LOW',
+      },
+    };
+  }
   if (/^gemini-[34]/i.test(modelName)) {
     return {
       temperature,
@@ -564,17 +581,25 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
  * ONLY if Google returns 503 High Demand / 5xx / 429 across all 3 keys on `gemini-4-hydrogen`,
  * automatically falls back to `gemini-4-argon` / `gemini-2.5-flash` so board drawing never drops!
  */
-async function callGeminiWithHighDemandFallback(primaryModel, basePayload, temperature, streamMode) {
+async function callGeminiWithHighDemandFallback(
+  primaryModel,
+  basePayload,
+  temperature,
+  streamMode,
+  opts = {}
+) {
+  const fallbackPool =
+    opts && Array.isArray(opts.fallbackModels) ? opts.fallbackModels : HIGH_DEMAND_FALLBACK_MODELS;
   const candidateModels = [
     primaryModel,
-    ...HIGH_DEMAND_FALLBACK_MODELS.filter((m) => m.toLowerCase() !== primaryModel.toLowerCase()),
+    ...fallbackPool.filter((m) => m.toLowerCase() !== primaryModel.toLowerCase()),
   ];
 
   let lastResult = null;
   for (const candidateModel of candidateModels) {
     const payloadForModel = {
       ...basePayload,
-      generationConfig: buildGenerationConfigForModel(candidateModel, temperature),
+      generationConfig: buildGenerationConfigForModel(candidateModel, temperature, opts),
     };
     const res = await callGeminiHydrogenWithSequentialFailover(
       candidateModel,
@@ -784,26 +809,34 @@ export default async function handler(req, res) {
       params: s.params,
     }));
 
-    const sysPrompt = `Sen MIRVIK — har qanday insonning kasbi yoki qiziqishiga moslab fanni ko‘cha tilida, o‘ta samimiy va jaydari O‘ZBEK tilida tushuntiradigan ustozsan!
-Vazifang: Mavjud interaktiv vizual simulyatsiyani («${manifest.titleUz}», bundleId: "${manifest.bundleId}") foydalanuvchi kiritgan SOHA / QIZIQISH («${personaPrompt}») hayotidan olingan ANIQ, TABIIY ANALOGIYA bilan tushuntiruvchi JSON ssenariy yaratish.
+    const sysPrompt = `Sen MIRVIK — har qanday insonning kasbi yoki qiziqishiga moslab fizikani ko‘cha tilida, o‘ta samimiy va mantiqan 100% aniq O‘ZBEK tilida tushuntiradigan ustozsan!
+Vazifang: Mavjud interaktiv vizual simulyatsiyani («${manifest.titleUz}», bundleId: "${manifest.bundleId}") foydalanuvchi kiritgan SOHA / QIZIQISH («${personaPrompt}») hayotidan olingan ANIQ OQIM-BOSIM-TORAYISH ANALOGIYASI bilan tushuntiruvchi JSON ssenariy yaratish.
 
-QAT’IY QOIDALAR:
-1. Kitobiy va sun’iy AI jumlalar ("hech o‘ylab ko‘rganmisiz", "buning siri oddiy", "keling birgalikda", "ajoyib") QAT’IYAN TAQIQLANADI!
-2. Har bir beat ("sayUz") AYNAN 22–28 ta jonli og‘zaki o‘zbekcha so‘zdan iborat bo‘lsin (6 ta beat jami ~145–160 so‘z = 70–90 soniya dars bo‘lishi shart! Raqamlarni so‘z bilan yoz, masalan "o‘n ikki volt", "to‘rt om").
-3. Faqat quyidagi ruxsat etilgan analogySafe slotlargagina qisqa o‘zbekcha analogiya yorlig‘i ber (maxLen belgidan oshmasin): ${JSON.stringify(safeSlots)}. Ilmiy *.term slotlarga TEGMA!
-4. Har bir beat berilgan qadamlarga ketma-ket mos tushsin: ${JSON.stringify(compactSteps)}.
+QAT’IY FIZIK VA USLUBIY QOIDALAR:
+1. HAQIQIY BOSIM → TOR BO‘G‘IN → OQIM TIZIMINI TANLA:
+   - Kuchlanish (U) = itaruvchi bosim/kuch (masalan, Oshpazda: krem xaltasini qo‘l bilan siqish bosimi; Taksichida: mashinalar oqimi bosimi; Futbolchida: hujum paslari bosimi; Dasturchida: trafik so‘rovlari bosimi).
+   - Qarshilik (R) = oqim o‘tadigan TOR BO‘G‘IN / TIQILINCH (masalan, Oshpazda: krem xaltasining tor uchi/nasadkasi yoki mayda elak; Taksichida: tirband tor yo‘lak; Futbolchida: zich himoya koridori; Dasturchida: tor rate-limiter). "Qalin qoshiq" kabi oqim o‘tmaydigan buyumlarni ASLO yozma!
+   - Tok kuchi (I) = shu tor joydan vaqt birligida o‘tayotgan natijaviy oqim.
+2. BIRLIKLARNI BUYUMLARGA YOPISHTIRMA (QAT’IY TAQIQ!):
+   - "o‘n ikki voltlik sharbat", "uch amperlik krem", "to‘rt omlik ko‘cha" kabi sun’iy iboralarni QAT’IYAN ISHLATMA!
+   - Avval 1 qisqa gapda hayotiy o‘xshatishni tabiiy ayt, keyin 1 qisqa gapda doskadagi haqiqiy elektr ko‘rsatkichiga bog‘la ("Doskada ham xuddi shunday: o‘n ikki volt kuchlanish to‘rt om qarshilikdan o‘tib, uch amper tok beryapti").
+3. Kitobiy va sun’iy AI jumlalar ("hech o‘ylab ko‘rganmisiz", "buning siri oddiy", "keling birgalikda", "ajoyib") QAT’IYAN TAQIQLANADI!
+4. Har bir beat ("sayUz") 20–26 ta jonli og‘zaki o‘zbekcha so‘zdan iborat bo‘lsin (raqamlarni so‘z bilan yoz: "o‘n ikki volt", "to‘rt om", "uch amper", "bir yarim amper").
+5. Faqat ruxsat etilgan analogySafe slotlargagina 2–4 so‘zlik (maksimum 26 belgi!) qisqa o‘zbekcha yorliq ber: ${JSON.stringify(safeSlots)}. Ilmiy *.term slotlarga TEGMA!
+6. "personaBadgeUz" ga FAQAT kasb/qiziqishning qisqa nomini yoz ("rejimi" so‘zini qo‘shma, masalan: "Oshpaz", "Taksichi", "Futbolchi").
+7. Har bir beat berilgan 6 qadamga ketma-ket mos tushsin: ${JSON.stringify(compactSteps)}.
 
-FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
+FAQAT toza JSON qaytar:
 {
-  "personaLabelUz": "Kasb nomi va qisqa analogiya nomi",
-  "personaBadgeUz": "Qisqa nishon (masalan: Taksichi rejimi)",
-  "analogySummaryUz": "1 gaplik analogiya izohi",
-  "initialLabels": { "<safeSlotKey>": "Qisqa hayotiy o‘xshatish" },
+  "personaLabelUz": "Kasb va qisqa analogiya nomi (masalan: Oshpaz · Krem xaltasi va tor nasadka)",
+  "personaBadgeUz": "Qisqa nom (masalan: Oshpaz)",
+  "analogySummaryUz": "1 gaplik aniq analogiya izohi",
+  "initialLabels": { "<safeSlotKey>": "2-4 so‘zlik aniq o‘xshatish (<=26 belgi)" },
   "beats": [
     {
       "id": "b1",
       "stepId": "<stepId>",
-      "sayUz": "22-28 so‘zlik samimiy og‘zaki o‘zbekcha tushuntirish...",
+      "sayUz": "20-26 so‘zlik tabiiy og‘zaki o‘zbekcha tushuntirish...",
       "highlightIds": ["<elementId>"]
     }
   ]
@@ -816,7 +849,7 @@ FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
           role: 'user',
           parts: [
             {
-              text: `Foydalanuvchi kasbi yoki qiziqishi: «${personaPrompt}». Aynan shu inson hayotiga mos 6-beatli JSON ssenariy tuz!`,
+              text: `Soha yoki qiziqish: «${personaPrompt}». Qoidalarga 100% amal qilib 6-beatli JSON ssenariy tuz.`,
             },
           ],
         },
@@ -826,8 +859,9 @@ FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
     const llmRes = await callGeminiWithHighDemandFallback(
       FAST_PERSONA_MODEL,
       scriptReq,
-      0.45,
-      false
+      0.4,
+      false,
+      { fastJson: true, fallbackModels: FAST_PERSONA_FALLBACK_MODELS }
     );
     if (!llmRes.ok) {
       res.status(llmRes.status || 502).json({
@@ -892,7 +926,10 @@ FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
         bundleId: manifest.bundleId,
         personaId: slug || 'custom',
         personaLabelUz: String(parsed.personaLabelUz || `${personaPrompt} uchun moslashtirilgan`).slice(0, 70),
-        personaBadgeUz: String(parsed.personaBadgeUz || `${personaPrompt} rejimi`).slice(0, 36),
+        personaBadgeUz: String(parsed.personaBadgeUz || personaPrompt)
+          .replace(/\s+rejimi$/i, '')
+          .trim()
+          .slice(0, 28),
         analogySummaryUz: String(parsed.analogySummaryUz || '').slice(0, 180),
         voice: { provider: 'gemini', voiceName: 'Puck' },
         initialLabels: sanitizeLabels(parsed.initialLabels),

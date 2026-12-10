@@ -4,6 +4,7 @@ import './index.css';
 import {
   AlertTriangle,
   BookOpen,
+  FlaskConical,
   Loader2,
   Mic,
   MicOff,
@@ -12,7 +13,6 @@ import {
   PlusCircle,
   Radio,
   Send,
-  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -366,8 +366,48 @@ export const App: React.FC = () => {
   }, [sessions]);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (showPocMode) {
+      url.searchParams.set('poc', '1');
+    } else {
+      url.searchParams.delete('poc');
+    }
+    const nextRelative = `${url.pathname}${url.search}${url.hash}`;
+    const currRelative = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextRelative !== currRelative) {
+      window.history.replaceState({}, '', nextRelative);
+    }
+  }, [showPocMode]);
+
+  useEffect(() => {
     mirvikReflexEngine.installGlobalUnlock();
-    void mirvikReflexEngine.preloadAll();
+
+    // Defer heavy 50-asset reflex preload to idle time so initial page paint stays lean
+    let idleTimerId: number | null = null;
+    const winWithIdle = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const isInitialPoc =
+      new URLSearchParams(window.location.search).get('poc') === '1' ||
+      new URLSearchParams(window.location.search).get('poc') === 'ohm-law';
+    let usedIdleCb = false;
+    if (!isInitialPoc) {
+      if (typeof winWithIdle.requestIdleCallback === 'function') {
+        usedIdleCb = true;
+        idleTimerId = winWithIdle.requestIdleCallback(
+          () => {
+            void mirvikReflexEngine.preloadAll();
+          },
+          { timeout: 3500 }
+        );
+      } else {
+        idleTimerId = window.setTimeout(() => {
+          void mirvikReflexEngine.preloadAll();
+        }, 2500);
+      }
+    }
 
     modalTtsPlayer.setListener((speaking, level) => {
       setIsSpeaking(speaking);
@@ -405,6 +445,13 @@ export const App: React.FC = () => {
     });
 
     return () => {
+      if (idleTimerId !== null) {
+        if (usedIdleCb && typeof winWithIdle.cancelIdleCallback === 'function') {
+          winWithIdle.cancelIdleCallback(idleTimerId);
+        } else {
+          window.clearTimeout(idleTimerId);
+        }
+      }
       streamAbortRef.current?.abort();
       modalTtsPlayer.stop();
       mirvikReflexEngine.stopActiveClip();
@@ -743,13 +790,41 @@ export const App: React.FC = () => {
       {/* Compact 48px Top Header */}
       <header className="h-12 shrink-0 px-3.5 sm:px-5 border-b border-[#E5E7EB] bg-white/95 backdrop-blur-md flex items-center justify-between gap-2 z-30">
         <div className="flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#38BDF8] flex items-center justify-center text-white">
-            <Sparkles className="w-3.5 h-3.5" />
-          </span>
-          <span className="font-display text-base font-extrabold tracking-tight text-[#0F172A]">
-            Mirvo
-          </span>
-          {sessions.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              if (showPocMode) {
+                geminiLiveController.disconnect();
+                setShowPocMode(false);
+              }
+            }}
+            className="inline-flex items-center gap-2.5 cursor-pointer"
+            title="Mirvo asosiy sahifasi"
+          >
+            <svg
+              width="28"
+              height="28"
+              viewBox="0 0 36 36"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              className="shrink-0"
+            >
+              <rect x="1" y="1" width="34" height="34" rx="9.5" fill="#161615" />
+              <path
+                d="M 9.2 24.8 L 13 13.4 L 18 20.2 L 23 13.4 L 26.8 24.8"
+                stroke="#FAF8F5"
+                strokeWidth="2.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="18" cy="10.2" r="2.35" fill="#E0562B" />
+            </svg>
+            <span className="font-display text-base font-extrabold tracking-tight text-[#161615]">
+              Mirvo
+            </span>
+          </button>
+          {!showPocMode && sessions.length > 0 && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F1F5F9] border border-[#E2E8F0] text-[11px] font-bold text-[#475569]">
               <BookOpen className="w-3 h-3 text-[#2563EB]" />
               <span>{`${sessions.length} ta dars saqlangan`}</span>
@@ -760,70 +835,79 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowPocMode((v) => !v)}
+            onClick={() => {
+              geminiLiveController.disconnect();
+              modalTtsPlayer.stop();
+              setShowPocMode((v) => !v);
+            }}
             className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
               showPocMode
                 ? 'bg-[#161615] border-[#161615] text-white'
                 : 'bg-[#FFF7ED] hover:bg-[#FFEDD5] border-[#FDBA74] text-[#C2410C]'
             }`}
-            title="2-Layer Decoupled Architecture POC (Om qonuni: Doctor vs Student + Recall)"
+            title="Om qonuni interaktiv laboratoriyasi (kasbga moslash + jonli savol-javob)"
           >
-            <span>{showPocMode ? 'POC Faol' : '2-Layer POC'}</span>
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>Om qonuni · Jonli Lab</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleToggleLiveCall()}
-            className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
-              liveState === 'connected'
-                ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] border-[#22C55E] text-[#15803D] shadow-2xs'
-                : liveState === 'connecting'
-                  ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]'
-                  : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] border-[#6EE7B7] text-[#047857]'
-            }`}
-            title="Gemini 4 Live — tirik insondek 0.9 soniyada jonli o‘zbekcha ovozli suhbat"
-          >
-            {liveState === 'connecting' ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Ulanmoqda...</span>
-              </>
-            ) : liveState === 'connected' ? (
-              <>
-                <Radio className="w-3.5 h-3.5 text-[#16A34A] animate-pulse" />
-                <span>Jonli Aloqada</span>
-              </>
-            ) : (
-              <>
-                <PhoneCall className="w-3.5 h-3.5 text-[#059669]" />
-                <span>Jonli Suhbat</span>
-              </>
-            )}
-          </button>
+          {!showPocMode && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleToggleLiveCall()}
+                className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+                  liveState === 'connected'
+                    ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] border-[#22C55E] text-[#15803D] shadow-2xs'
+                    : liveState === 'connecting'
+                      ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8]'
+                      : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] border-[#6EE7B7] text-[#047857]'
+                }`}
+                title="Mirvik bilan jonli o‘zbekcha ovozli suhbat"
+              >
+                {liveState === 'connecting' ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Ulanmoqda...</span>
+                  </>
+                ) : liveState === 'connected' ? (
+                  <>
+                    <Radio className="w-3.5 h-3.5 text-[#16A34A] animate-pulse" />
+                    <span>Jonli Aloqada</span>
+                  </>
+                ) : (
+                  <>
+                    <PhoneCall className="w-3.5 h-3.5 text-[#059669]" />
+                    <span>Jonli Suhbat</span>
+                  </>
+                )}
+              </button>
 
-          {effectiveIsSpeaking && (
-            <button
-              type="button"
-              onClick={() => {
-                modalTtsPlayer.stop();
-                geminiLiveController.interruptPlayback();
-              }}
-              className="h-8 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Square className="w-2.5 h-2.5 fill-current" />
-              <span>To‘xta</span>
-            </button>
-          )}
+              {effectiveIsSpeaking && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    modalTtsPlayer.stop();
+                    geminiLiveController.interruptPlayback();
+                  }}
+                  className="h-8 px-3 rounded-xl bg-[#FEF3C7] hover:bg-[#FDE68A] border border-[#F59E0B] text-[#B45309] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <span>To‘xta</span>
+                </button>
+              )}
 
-          {sessions.length > 0 && (
-            <button
-              type="button"
-              onClick={handleJumpToNewPrompt}
-              className="h-8 px-3 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <PlusCircle className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Yangi dars</span>
-            </button>
+              {sessions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleJumpToNewPrompt}
+                  className="h-8 px-3 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[#1D4ED8] text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Yangi dars</span>
+                </button>
+              )}
+            </>
           )}
 
           <button
@@ -851,15 +935,15 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Real-Time Full-Duplex `Gemini 4 Live` Active Conversation Studio Strip */}
-      {(liveState === 'connecting' || liveState === 'connected') && (
+      {/* Real-Time Full-Duplex Active Conversation Studio Strip (Main Sandbox Screen Only) */}
+      {!showPocMode && (liveState === 'connecting' || liveState === 'connected') && (
         <div className="shrink-0 bg-gradient-to-r from-[#ECFDF5] via-[#F0FDF4] to-[#EFF6FF] border-b border-[#86EFAC] px-3.5 sm:px-5 py-2.5 z-20">
           <div className="max-w-5xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
               <span className="mt-0.5 sm:mt-0 w-2.5 h-2.5 rounded-full bg-[#16A34A] animate-ping shrink-0" />
               <div className="min-w-0 flex-1 text-xs leading-snug">
                 <div className="font-extrabold text-[#065F46] flex flex-wrap items-center gap-1.5">
-                  <span>Gemini 4 Live · Jonli Ovozli Muloqot</span>
+                  <span>Mirvik · Jonli Ovozli Muloqot</span>
                   <span className="px-2 py-0.5 rounded-full bg-white/90 border border-[#A7F3D0] text-[10px] font-bold text-[#047857]">
                     {liveMicMuted ? 'Mikrofon pauzada' : 'Bemalol gapiravering'}
                   </span>
@@ -915,7 +999,10 @@ export const App: React.FC = () => {
       )}
 
       {showPocMode ? (
-        <MirvoPocStage onExitPoc={() => setShowPocMode(false)} />
+        <MirvoPocStage
+          isDevMode={isDevQueryEnabled}
+          onExitPoc={() => setShowPocMode(false)}
+        />
       ) : sessions.length === 0 ? (
         /* =====================================================================
            INITIAL WELCOME SCREEN (Infinite-Domain LiveSandbox Studio)
@@ -949,7 +1036,7 @@ export const App: React.FC = () => {
                 className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#059669] to-[#10B981] hover:from-[#047857] hover:to-[#059669] text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 shadow-[0_10px_24px_rgba(16,185,129,0.25)] hover:-translate-y-[1px] transition-all cursor-pointer"
               >
                 <PhoneCall className="w-4 h-4" />
-                <span>Mirvik bilan Jonli Ovozda Gaplashish (Gemini 4 Live)</span>
+                <span>Mirvik bilan Jonli Ovozda Gaplashish</span>
               </button>
             )}
 
@@ -963,7 +1050,7 @@ export const App: React.FC = () => {
                   placeholder={
                     isRecordingVoice
                       ? 'Ovoz yozilyapti... Yuborish uchun mikrofonni bosing'
-                      : 'Masalan: Ikkita poyezd masalasi, suv idishi, Om qonuni, Pifagor...'
+                      : 'Mavzu yozing: ikkita poyezd, suv idishi, Pifagor...'
                   }
                   className="flex-1 min-w-0 h-11 px-3 bg-transparent text-sm sm:text-[15px] text-[#0F172A] placeholder:text-[#64748B] focus:outline-none disabled:opacity-60"
                 />
@@ -1124,7 +1211,7 @@ export const App: React.FC = () => {
                     ? 'Ovoz yozilyapti... Yuborish uchun bosing'
                     : isBusy
                       ? 'Mirvik hozirgi simulyatsiyani chizyapti...'
-                      : 'Yangi mavzu yozing (oldingi darslar va baholar saqlanib qoladi)...'
+                      : 'Yangi mavzu yozing (avvalgi darslar saqlanadi)...'
                 }
                 className="flex-1 min-w-0 h-10 px-4 rounded-xl bg-[#F1F5F9] focus:bg-white border border-[#E2E8F0] focus:border-[#2563EB] focus:outline-none text-xs sm:text-[13.5px] text-[#0F172A] placeholder:text-[#64748B] disabled:opacity-60"
               />
