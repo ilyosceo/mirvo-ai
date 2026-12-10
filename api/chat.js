@@ -31,7 +31,8 @@ const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alph
 const LIVE_MODEL_ID = 'models/gemini-4-live';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-argon', 'gemini-2.5-flash'];
+const FAST_PERSONA_MODEL = 'gemini-4-neon';
+const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-2.5-flash'];
 
 function wrapPcm24kToWavBuffer(pcmBuf, sampleRate = 24000) {
   const header = Buffer.alloc(44);
@@ -504,7 +505,8 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
     const ac = new AbortController();
-    const connectTimer = setTimeout(() => ac.abort(), 16000);
+    const timeoutMs = streamMode ? 15000 : 24000;
+    const connectTimer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -579,8 +581,8 @@ async function callGeminiWithHighDemandFallback(primaryModel, basePayload, tempe
       return res;
     }
     lastResult = res;
-    // Only cascade to backup model on overload/timeout/rate-limit (429 / 5xx)
-    if (![429, 500, 502, 503, 504].includes(res.status)) {
+    // Cascade to backup model on 404 deprecated model or overload/timeout/rate-limit (429 / 5xx)
+    if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
       break;
     }
   }
@@ -817,7 +819,12 @@ FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
       ],
     };
 
-    const llmRes = await callGeminiWithHighDemandFallback(modelName, scriptReq, 0.45, false);
+    const llmRes = await callGeminiWithHighDemandFallback(
+      FAST_PERSONA_MODEL,
+      scriptReq,
+      0.45,
+      false
+    );
     if (!llmRes.ok) {
       res.status(llmRes.status || 502).json({
         ok: false,
