@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mirvo Layer-1 Bundle — Om Qonuni</title>
+  <style>
+    :root {
+      --paper: #FBF9F5;
+      --surface: #FFFFFF;
+      --stone: #F2EFE9;
+      --ink: #161615;
+      --muted: #5C5953;
+      --hairline: #E3DFD7;
+      --cobalt: #1B4DFF;
+      --vermilion: #E0562B;
+      --jade: #0F766E;
+      --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+      --sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      user-select: none;
+    }
+
+    #mirvo-root {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      padding: 12px 14px;
+      gap: 10px;
+    }
+
+    /* Top Telemetry & Formula Strip */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: var(--stone);
+      border: 1px solid var(--hairline);
+      border-radius: 10px;
+      min-height: 44px;
+    }
+
+    .step-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .step-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--vermilion);
+      flex-shrink: 0;
+    }
+
+    .step-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .formula-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .formula-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 10px;
+      background: var(--surface);
+      border: 1.5px solid var(--ink);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .formula-live {
+      color: var(--cobalt);
+    }
+
+    /* Center Split Visual Stage: Circuit Left + I(U) Graph Right */
+    .visual-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.48fr 1fr;
+      gap: 10px;
+    }
+
+    .panel-card {
+      background: var(--surface);
+      border: 1.5px solid var(--hairline);
+      border-radius: 12px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .panel-bg-grid {
+      background-image: radial-gradient(#DEDAD0 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+
+    .svg-stage {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* Slot Caption Cards Row inside Circuit Footer */
+    .slots-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      padding: 7px 10px;
+      border-top: 1px solid var(--hairline);
+      background: #FAF8F4;
+    }
+
+    .slot-chip {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .slot-term {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .slot-caption {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--vermilion);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Bottom Hardware Controls Deck */
+    .controls-deck {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 14px;
+      background: var(--stone);
+      border: 1.5px solid var(--ink);
+      border-radius: 11px;
+    }
+
+    .slider-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .slider-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .slider-val {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: #D7D2C8;
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      border: 2.5px solid var(--ink);
+      box-shadow: 0 1px 0 var(--ink);
+    }
+
+    .mode-badge {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      padding-left: 10px;
+      border-left: 1px solid #D5D0C5;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+
+    .mode-locked {
+      color: #9A3412;
+    }
+
+    .mode-open {
+      color: var(--jade);
+    }
+  </style>
+</head>
+<body>
+  <div id="mirvo-root">
+    <!-- Top Step & Formula Telemetry Bar -->
+    <div class="top-bar">
+      <div class="step-pill">
+        <span class="step-dot"></span>
+        <span id="ui-step-title" class="step-title">1-qadam · Kuchlanish — itaruvchi kuch</span>
+      </div>
+
+      <div class="formula-strip">
+        <div class="formula-box" data-m-id="formula-card">
+          <span>I = U / R</span>
+          <span>·</span>
+          <span id="ui-formula-live" class="formula-live">3.00 A = 12.0 V / 4.0 Ω</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Split Stage: Bespoke Circuit Left + Dynamic I(U) Graph Right -->
+    <div class="visual-grid">
+      <!-- LEFT: Circuit Schematic -->
+      <div class="panel-card panel-bg-grid">
+        <svg class="svg-stage" viewBox="0 0 580 285" preserveAspectRatio="xMidYMid meet">
+          <!-- Outer Wire Track & Animated Charge Particles -->
+          <g data-m-id="wire-loop">
+            <rect x="88" y="58" width="414" height="174" rx="14" fill="none" stroke="#161615" stroke-width="3.2" />
+            <g id="svg-particles"></g>
+          </g>
+
+          <!-- LEFT SOURCE: Battery (U) -->
+          <g data-m-id="battery">
+            <rect x="30" y="102" width="116" height="86" rx="10" fill="#FFFFFF" stroke="#1B4DFF" stroke-width="2" />
+            <!-- Battery Plates -->
+            <line x1="66" y1="126" x2="110" y2="126" stroke="#1B4DFF" stroke-width="4" stroke-linecap="round" />
+            <line x1="76" y1="138" x2="100" y2="138" stroke="#161615" stroke-width="2.8" stroke-linecap="round" />
+            <line x1="66" y1="150" x2="110" y2="150" stroke="#1B4DFF" stroke-width="4" stroke-linecap="round" />
+            <text id="svg-u-readout" x="88" y="174" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12.5" font-weight="700" fill="#1B4DFF">U = 12.0 V</text>
+          </g>
+
+          <!-- TOP BOTTLENECK: Variable Resistor (R) -->
+          <g data-m-id="resistor">
+            <rect x="206" y="22" width="178" height="72" rx="10" fill="#FFFFFF" stroke="#161615" stroke-width="1.8" />
+            <path id="svg-resistor-path" d="M 220 58 L 236 40 L 256 76 L 276 40 L 296 76 L 316 40 L 336 76 L 354 40 L 370 58" fill="none" stroke="#161615" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" />
+            <text id="svg-r-readout" x="295" y="86" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="12" font-weight="700" fill="#161615">R = 4.0 Ω</text>
+          </g>
+
+          <!-- RIGHT LOAD: Incandescent Lamp (P) -->
+          <g data-m-id="lamp">
+            <circle id="svg-lamp-halo" cx="502" cy="145" r="46" fill="#F59E0B" fill-opacity="0.28" />
+            <circle cx="502" cy="145" r="30" fill="#FFFBEB" stroke="#E0562B" stroke-width="2.6" />
+            <path id="svg-lamp-filament" d="M 489 156 L 496 132 L 502 148 L 508 132 L 515 156" fill="none" stroke="#E0562B" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="444" y="186" width="116" height="36" rx="8" fill="#FFFFFF" stroke="#E3DFD7" stroke-width="1.2" />
+            <text id="svg-p-readout" x="502" y="201" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="700" fill="#B45309">P = 36.0 W</text>
+            <text data-m-slot="lamp.caption" x="502" y="215" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="10" font-weight="600" fill="#5C5953">Chiroq yorqinligi</text>
+          </g>
+
+          <!-- BOTTOM METER: Ammeter (I) -->
+          <g data-m-id="ammeter">
+            <rect x="218" y="205" width="154" height="52" rx="10" fill="#161615" />
+            <text x="295" y="224" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" font-weight="600" fill="#A8A29E">OQIM TEZLIGI (I)</text>
+            <text id="svg-i-readout" x="295" y="244" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="15" font-weight="700" fill="#38BDF8">I = 3.00 A</text>
+          </g>
+        </svg>
+
+        <!-- Strict Scientific Term vs Persona Analogy Caption Slots -->
+        <div class="slots-bar">
+          <div class="slot-chip">
+            <span class="slot-term" data-m-slot="battery.term">Kuchlanish (U)</span>
+            <span class="slot-caption" data-m-slot="battery.caption">Tokni itaruvchi bosim</span>
+          </div>
+          <div class="slot-chip">
+            <span class="slot-term" data-m-slot="resistor.term">Qarshilik (R)</span>
+            <span class="slot-caption" data-m-slot="resistor.caption">Oqimni sekinlatuvchi joy</span>
+          </div>
+          <div class="slot-chip">
+            <span class="slot-term" data-m-slot="current.term">Tok kuchi (I)</span>
+            <span class="slot-caption" data-m-slot="current.caption">Simdan o‘tayotgan oqim</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT: Live I(U) Coordinate Slope Graph -->
+      <div class="panel-card" data-m-id="iu-graph">
+        <svg class="svg-stage" viewBox="0 0 360 330" preserveAspectRatio="xMidYMid meet">
+          <text x="24" y="28" font-family="IBM Plex Mono, monospace" font-size="11" font-weight="700" fill="#5C5953">GRAFIK · I(U) VA QIYALIK (1/R)</text>
+
+          <!-- Subtle Grid Lines -->
+          <g stroke="#EFECE6" stroke-width="1">
+            <line x1="56" y1="60" x2="332" y2="60" />
+            <line x1="56" y1="112" x2="332" y2="112" />
+            <line x1="56" y1="164" x2="332" y2="164" />
+            <line x1="56" y1="216" x2="332" y2="216" />
+            <line x1="125" y1="60" x2="125" y2="268" />
+            <line x1="194" y1="60" x2="194" y2="268" />
+            <line x1="263" y1="60" x2="263" y2="268" />
+            <line x1="332" y1="60" x2="332" y2="268" />
+          </g>
+
+          <!-- Axes -->
+          <line x1="56" y1="268" x2="336" y2="268" stroke="#161615" stroke-width="2" />
+          <line x1="56" y1="268" x2="56" y2="52" stroke="#161615" stroke-width="2" />
+
+          <!-- Y ticks (0..12A) -->
+          <text x="46" y="272" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">0</text>
+          <text x="46" y="220" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">3A</text>
+          <text x="46" y="168" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">6A</text>
+          <text x="46" y="116" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">9A</text>
+          <text x="46" y="64" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">12A</text>
+
+          <!-- X ticks (0..24V) -->
+          <text x="125" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">6V</text>
+          <text x="194" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">12V</text>
+          <text x="263" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">18V</text>
+          <text x="332" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#5C5953">24V</text>
+          <text x="194" y="310" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" font-weight="700" fill="#5C5953">Kuchlanish U (Volt)</text>
+
+          <!-- Dynamic Slope Line I = U / R -->
+          <line id="svg-slope-line" x1="56" y1="268" x2="332" y2="164" stroke="#1B4DFF" stroke-width="3" stroke-linecap="round" />
+
+          <!-- Dashed Crosshairs -->
+          <line id="svg-guide-v" x1="194" y1="216" x2="194" y2="268" stroke="#E0562B" stroke-width="1.5" stroke-dasharray="4 4" />
+          <line id="svg-guide-h" x1="56" y1="216" x2="194" y2="216" stroke="#E0562B" stroke-width="1.5" stroke-dasharray="4 4" />
+
+          <!-- Active Operating Point -->
+          <circle id="svg-op-dot" cx="194" cy="216" r="7" fill="#E0562B" stroke="#FFFFFF" stroke-width="2.2" />
+          <rect id="svg-op-badge-bg" x="142" y="182" width="104" height="22" rx="6" fill="#161615" />
+          <text id="svg-op-label" x="194" y="197" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10.5" font-weight="700" fill="#FFFFFF">12.0V → 3.00A</text>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Bottom Sliders Deck (Locked in Phase 1 'view', Unlocked in Phase 2/3 'interact') -->
+    <div class="controls-deck" data-m-id="sliders-deck">
+      <div class="slider-group">
+        <div class="slider-header">
+          <span>Kuchlanish (U)</span>
+          <span id="ui-slider-u" class="slider-val" style="color: var(--cobalt);">12.0 V</span>
+        </div>
+        <input id="input-u" type="range" min="2" max="24" step="0.5" value="12" />
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-header">
+          <span>Qarshilik (R)</span>
+          <span id="ui-slider-r" class="slider-val">4.0 Ω</span>
+        </div>
+        <input id="input-r" type="range" min="1" max="12" step="0.5" value="4" />
+      </div>
+
+      <div class="mode-badge">
+        <span id="ui-mode-status" class="mode-locked">FAZA 1 · QULFLANGAN</span>
+        <span id="ui-mode-sub" style="color: var(--muted); font-weight: 500;">Mirvik boshqarmoqda</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var STEP_TITLES = {
+        's1-push': '1-qadam · Kuchlanish — itaruvchi kuch',
+        's2-choke': '2-qadam · Qarshilik — yo‘ldagi torayish',
+        's3-flow': '3-qadam · Tok kuchi — natijaviy oqim',
+        's4-double-u': '4-qadam · Bosim 2x oshsa (24 V), oqim ham 2x tezlaydi',
+        's5-double-r': '5-qadam · Yo‘l qisilsa (R = 8 Ω), oqim sekinlaydi',
+        's6-synthesis': '6-qadam · Bitta oddiy nisbat: I = U / R'
+      };
+
+      var PARTICLE_COUNT = 14;
+      var particleEls = [];
+      var currentAmp = 3.0;
+      var phaseOffset = 0;
+      var lastTick = performance.now();
+
+      // Perimeter coordinates of wire rect: x=88..502 (w=414), y=58..232 (h=174)
+      var W = 414;
+      var H = 174;
+      var PERIM = 2 * (W + H);
+
+      function pointOnLoop(dist) {
+        var d = ((dist % PERIM) + PERIM) % PERIM;
+        if (d < W) return { x: 88 + d, y: 58 };
+        d -= W;
+        if (d < H) return { x: 502, y: 58 + d };
+        d -= H;
+        if (d < W) return { x: 502 - d, y: 232 };
+        d -= W;
+        return { x: 88, y: 232 - d };
+      }
+
+      function buildResistorZigZag(R) {
+        // More coils and taller teeth as R grows from 1..12
+        var coils = Math.max(3, Math.min(9, Math.round(2 + R * 0.55)));
+        var startX = 222;
+        var endX = 368;
+        var span = endX - startX;
+        var amp = 10 + (R / 12) * 11;
+        var d = 'M 212 58 L ' + startX + ' 58';
+        var segs = coils * 2;
+        for (var i = 0; i < segs; i++) {
+          var px = startX + ((i + 0.5) / segs) * span;
+          var py = i % 2 === 0 ? 58 - amp : 58 + amp;
+          d += ' L ' + px.toFixed(1) + ' ' + py.toFixed(1);
+        }
+        d += ' L ' + endX + ' 58 L 378 58';
+        return d;
+      }
+
+      function graphCoords(uVal, iVal) {
+        // X: 0..24V -> 56..332 (span 276)
+        // Y: 0..12A -> 268..60  (span 208)
+        var clampedI = Math.max(0, Math.min(12, iVal));
+        var gx = 56 + (uVal / 24) * 276;
+        var gy = 268 - (clampedI / 12) * 208;
+        return { x: gx, y: gy };
+      }
+
+      function tickParticles(now) {
+        var dt = Math.min(0.05, (now - lastTick) / 1000);
+        lastTick = now;
+        // Speed in SVG px/sec scales smoothly with current I
+        var pxPerSec = 18 + Math.min(14, currentAmp) * 26;
+        phaseOffset = (phaseOffset + pxPerSec * dt) % PERIM;
+
+        for (var i = 0; i < particleEls.length; i++) {
+          var pos = pointOnLoop(phaseOffset + (i / PARTICLE_COUNT) * PERIM);
+          particleEls[i].setAttribute('cx', pos.x.toFixed(1));
+          particleEls[i].setAttribute('cy', pos.y.toFixed(1));
+        }
+        requestAnimationFrame(tickParticles);
+      }
+
+      window.MirvoRuntime.define({
+        init: function (_root, ctx) {
+          var g = document.getElementById('svg-particles');
+          for (var i = 0; i < PARTICLE_COUNT; i++) {
+            var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            c.setAttribute('r', '4.2');
+            c.setAttribute('fill', '#1B4DFF');
+            c.setAttribute('stroke', '#FFFFFF');
+            c.setAttribute('stroke-width', '1.2');
+            g.appendChild(c);
+            particleEls.push(c);
+          }
+
+          ctx.bindSlider('U', document.getElementById('input-u'));
+          ctx.bindSlider('R', document.getElementById('input-r'));
+          requestAnimationFrame(tickParticles);
+        },
+
+        derive: function (params) {
+          var U = Number(params.U || 12);
+          var R = Math.max(0.5, Number(params.R || 4));
+          var I = Number((U / R).toFixed(2));
+          var P = Number(((U * U) / R).toFixed(1));
+          return { I: I, P: P };
+        },
+
+        render: function (st) {
+          var U = Number(st.params.U);
+          var R = Number(st.params.R);
+          var I = Number(st.derived.I);
+          var P = Number(st.derived.P);
+          currentAmp = I;
+
+          document.getElementById('ui-step-title').textContent =
+            STEP_TITLES[st.stepId] || st.stepId;
+
+          document.getElementById('ui-formula-live').textContent =
+            I.toFixed(2) + ' A = ' + U.toFixed(1) + ' V / ' + R.toFixed(1) + ' Ω';
+
+          document.getElementById('svg-u-readout').textContent = 'U = ' + U.toFixed(1) + ' V';
+          document.getElementById('svg-r-readout').textContent = 'R = ' + R.toFixed(1) + ' Ω';
+          document.getElementById('svg-i-readout').textContent = 'I = ' + I.toFixed(2) + ' A';
+          document.getElementById('svg-p-readout').textContent = 'P = ' + P.toFixed(1) + ' W';
+
+          document.getElementById('ui-slider-u').textContent = U.toFixed(1) + ' V';
+          document.getElementById('ui-slider-r').textContent = R.toFixed(1) + ' Ω';
+
+          // Resistor geometry purely derived from R
+          document.getElementById('svg-resistor-path').setAttribute('d', buildResistorZigZag(R));
+
+          // Lamp glow purely derived from power P (range ~0.3W .. 576W)
+          var normGlow = Math.min(1, Math.sqrt(P / 140));
+          var halo = document.getElementById('svg-lamp-halo');
+          halo.setAttribute('r', (28 + normGlow * 36).toFixed(1));
+          halo.setAttribute('fill-opacity', (0.08 + normGlow * 0.55).toFixed(2));
+          document.getElementById('svg-lamp-filament').setAttribute(
+            'stroke-width',
+            (2.0 + normGlow * 2.4).toFixed(2)
+          );
+
+          // I(U) slope line from (0V, 0A) to (24V, 24/R A) clipped neatly inside plot box
+          var maxIAt24 = 24 / R;
+          var endU = maxIAt24 <= 12 ? 24 : 12 * R;
+          var endI = maxIAt24 <= 12 ? maxIAt24 : 12;
+          var lineEnd = graphCoords(endU, endI);
+          var slopeLine = document.getElementById('svg-slope-line');
+          slopeLine.setAttribute('x2', lineEnd.x.toFixed(1));
+          slopeLine.setAttribute('y2', lineEnd.y.toFixed(1));
+
+          // Active operating point (U, I)
+          var pt = graphCoords(U, I);
+          document.getElementById('svg-op-dot').setAttribute('cx', pt.x.toFixed(1));
+          document.getElementById('svg-op-dot').setAttribute('cy', pt.y.toFixed(1));
+
+          var gv = document.getElementById('svg-guide-v');
+          gv.setAttribute('x1', pt.x.toFixed(1));
+          gv.setAttribute('x2', pt.x.toFixed(1));
+          gv.setAttribute('y1', pt.y.toFixed(1));
+
+          var gh = document.getElementById('svg-guide-h');
+          gh.setAttribute('x2', pt.x.toFixed(1));
+          gh.setAttribute('y1', pt.y.toFixed(1));
+          gh.setAttribute('y2', pt.y.toFixed(1));
+
+          var badgeX = Math.max(62, Math.min(234, pt.x - 52));
+          var badgeY = pt.y > 92 ? pt.y - 32 : pt.y + 14;
+          document.getElementById('svg-op-badge-bg').setAttribute('x', badgeX.toFixed(1));
+          document.getElementById('svg-op-badge-bg').setAttribute('y', badgeY.toFixed(1));
+          var opLbl = document.getElementById('svg-op-label');
+          opLbl.setAttribute('x', (badgeX + 52).toFixed(1));
+          opLbl.setAttribute('y', (badgeY + 15).toFixed(1));
+          opLbl.textContent = U.toFixed(1) + 'V → ' + I.toFixed(2) + 'A';
+
+          // Lock status indicator
+          var statusEl = document.getElementById('ui-mode-status');
+          var subEl = document.getElementById('ui-mode-sub');
+          if (st.mode === 'view') {
+            statusEl.textContent = 'FAZA 1 · QULFLANGAN';
+            statusEl.className = 'mode-locked';
+            subEl.textContent = 'Dars payti faqat kuzating';
+          } else {
+            statusEl.textContent = 'FAZA 2/3 · OCHIQ';
+            statusEl.className = 'mode-open';
+            subEl.textContent = 'Slayderni bemalol suring';
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

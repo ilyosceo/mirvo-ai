@@ -1,0 +1,83 @@
+{
+  "scriptId": "ohm-law.student.uz.v1",
+  "bundleId": "ohm-law@poc-v1",
+  "personaId": "student",
+  "personaLabelUz": "Maktab o‘quvchisi (Kundalik hayot analogiyasi)",
+  "personaBadgeUz": "O‘quvchi rejimi",
+  "analogySummaryUz": "Hovlidagi suv krani va shlang: krandagi suv bosimi, barmoq bilan qisilgan shlang va chelakka otilayotgan oqim.",
+  "voice": {
+    "provider": "gemini",
+    "voiceName": "Puck"
+  },
+  "initialLabels": {
+    "battery.caption": "Krandagi suv bosimi",
+    "resistor.caption": "Qisib qo‘yilgan shlang",
+    "current.caption": "Shlangdan chiqqan oqim",
+    "lamp.caption": "Chiroqning porlashi"
+  },
+  "beats": [
+    {
+      "id": "b1",
+      "stepId": "s1-push",
+      "sayUz": "Do‘stim, Om qonunini kitobdagi quruq ta’rifsiz tushunamiz! Hovlida shlang bilan suv sepgansan-ku? Chapdagi batareya — xuddi kran ichidagi suvni oldinga itaradigan bosim!",
+      "audioUrl": "/poc/ohm-law/audio/student/b1.wav",
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["battery"], "style": "pulse", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b2",
+      "stepId": "s2-choke",
+      "sayUz": "Tepadagi egri-bugri bo‘g‘in esa qarshilik — xuddi shlangning o‘rtasini oyog‘ing bilan ezib yo‘lni toraytirib qo‘ygandek, yoki tanaffusda tor eshikka hamma tiqilib qolgandek gap!",
+      "audioUrl": "/poc/ohm-law/audio/student/b2.wav",
+      "labels": {
+        "resistor.caption": "Ezib toraytirilgan shlang"
+      },
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["resistor"], "style": "dim-others", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b3",
+      "stepId": "s3-flow",
+      "sayUz": "Qara, o‘n ikki volt bosim to‘rt om qarshilikni yengib, simdan uch amper tok o‘tkazyapti. Shu yugurayotgan ko‘k nuqtachalar qancha ko‘p o‘tsa, o‘ngdagi chiroq shuncha charaqlaydi!",
+      "audioUrl": "/poc/ohm-law/audio/student/b3.wav",
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["wire-loop", "lamp"], "style": "ring", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b4",
+      "stepId": "s4-double-u",
+      "sayUz": "Kranni oxirigacha burab, bosimni yigirma to‘rt voltga chiqarsak nima bo‘ladi? Oqim ikki baravar tezlashib, olti amperga chiqdi! O‘ngdagi grafikda chiziq bo‘ylab tepaga sakraganiga qara.",
+      "audioUrl": "/poc/ohm-law/audio/student/b4.wav",
+      "cues": [
+        { "at": 0.15, "cmd": { "type": "highlight", "ids": ["iu-graph", "lamp"], "style": "pulse", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b5",
+      "stepId": "s5-double-r",
+      "sayUz": "Endi teskarisi: kranga tegmaymiz-u, shlangni qattiqroq qisib qarshilikni sakkiz om qilamiz. Ko‘rdingmi, tok bir yarim amperga tushib qoldi, lampochka ham zo‘rg‘a miltillab qoldi!",
+      "audioUrl": "/poc/ohm-law/audio/student/b5.wav",
+      "labels": {
+        "lamp.caption": "Zo‘rg‘a yonayotgan chiroq"
+      },
+      "cues": [
+        { "at": 0.1, "cmd": { "type": "highlight", "ids": ["resistor", "ammeter"], "style": "ring", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b6",
+      "stepId": "s6-synthesis",
+      "sayUz": "Demak siri juda oddiy: tokni topish uchun kuchlanishni qarshilikka bo‘lamiz — tamom! Endi pastdagi slayderlarni ochib qo‘ydim: tushunmagan joyingni so‘ra yoki o‘zing surib o‘ynab ko‘r!",
+      "audioUrl": "/poc/ohm-law/audio/student/b6.wav",
+      "labels": {
+        "lamp.caption": "Chiroqning porlashi"
+      },
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["formula-card"], "style": "pulse", "ttlMs": 4000 } }
+      ]
+    }
+  ]
+}

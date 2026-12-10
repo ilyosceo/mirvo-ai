@@ -1,0 +1,127 @@
+{
+  "protocol": 1,
+  "bundleId": "ohm-law@poc-v1",
+  "topicKey": "ohm-law",
+  "titleUz": "Elektr zanjiri va Om qonuni",
+  "params": {
+    "U": {
+      "labelUz": "Kuchlanish (U)",
+      "min": 2,
+      "max": 24,
+      "step": 0.5,
+      "default": 12,
+      "unit": "V"
+    },
+    "R": {
+      "labelUz": "Qarshilik (R)",
+      "min": 1,
+      "max": 12,
+      "step": 0.5,
+      "default": 4,
+      "unit": "Ω"
+    }
+  },
+  "derived": {
+    "I": {
+      "labelUz": "Tok kuchi (I)",
+      "formula": "U / R",
+      "unit": "A"
+    },
+    "P": {
+      "labelUz": "Chiroq quvvati (P)",
+      "formula": "U² / R",
+      "unit": "W"
+    }
+  },
+  "elements": {
+    "battery": "Kuchlanish manbai (batareya)",
+    "wire-loop": "Zanjir simlari va zaryadlar oqimi",
+    "resistor": "Qarshilik bo‘g‘ini (rezistor)",
+    "lamp": "Cho‘g‘lanma chiroq (yorqinlik indikatori)",
+    "ammeter": "Tok kuchi ko‘rsatkichi (Ampermetr)",
+    "iu-graph": "I(U) chiziqli bog‘liqlik grafigi",
+    "formula-card": "I = U / R nisbat kartasi",
+    "sliders-deck": "U va R boshqaruv pulti"
+  },
+  "slots": {
+    "battery.term": {
+      "default": "Kuchlanish (U)",
+      "analogySafe": false,
+      "maxLen": 24
+    },
+    "resistor.term": {
+      "default": "Qarshilik (R)",
+      "analogySafe": false,
+      "maxLen": 24
+    },
+    "current.term": {
+      "default": "Tok kuchi (I)",
+      "analogySafe": false,
+      "maxLen": 24
+    },
+    "battery.caption": {
+      "default": "Tokni itaruvchi bosim",
+      "analogySafe": true,
+      "maxLen": 38
+    },
+    "resistor.caption": {
+      "default": "Oqimni sekinlatuvchi joy",
+      "analogySafe": true,
+      "maxLen": 38
+    },
+    "current.caption": {
+      "default": "Simdan o‘tayotgan oqim",
+      "analogySafe": true,
+      "maxLen": 38
+    },
+    "lamp.caption": {
+      "default": "Chiroq yorqinligi",
+      "analogySafe": true,
+      "maxLen": 38
+    }
+  },
+  "steps": [
+    {
+      "id": "s1-push",
+      "titleUz": "1-qadam · Kuchlanish — itaruvchi kuch",
+      "intent": "Introduce voltage U as the driving push/pressure in the circuit",
+      "focus": ["battery"],
+      "params": { "U": 12, "R": 4 }
+    },
+    {
+      "id": "s2-choke",
+      "titleUz": "2-qadam · Qarshilik — yo‘ldagi torayish",
+      "intent": "Introduce resistance R as the bottleneck opposing flow",
+      "focus": ["resistor"],
+      "params": { "U": 12, "R": 4 }
+    },
+    {
+      "id": "s3-flow",
+      "titleUz": "3-qadam · Tok kuchi — natijaviy oqim",
+      "intent": "Show resulting current I = 3.00 A flowing through wires and lighting the lamp",
+      "focus": ["wire-loop", "ammeter", "lamp"],
+      "params": { "U": 12, "R": 4 }
+    },
+    {
+      "id": "s4-double-u",
+      "titleUz": "4-qadam · Bosim 2 baravar oshsa (24 V), oqim ham 2 baravar tezlaydi",
+      "intent": "Double voltage U to 24V at R=4Ω so current jumps to 6.00A on circuit and graph",
+      "focus": ["battery", "iu-graph", "lamp"],
+      "params": { "U": 24, "R": 4 }
+    },
+    {
+      "id": "s5-double-r",
+      "titleUz": "5-qadam · Yo‘l qisilsa (R = 8 Ω), oqim ikki baravar sekinlaydi",
+      "intent": "Raise resistance R to 8Ω at U=12V so current drops to 1.50A and lamp dims",
+      "focus": ["resistor", "ammeter", "lamp"],
+      "params": { "U": 12, "R": 8 }
+    },
+    {
+      "id": "s6-synthesis",
+      "titleUz": "6-qadam · Bitta oddiy nisbat: I = U / R",
+      "intent": "Unify push over bottleneck into I = U / R ready for open Q&A manipulation",
+      "focus": ["formula-card", "iu-graph"],
+      "params": { "U": 12, "R": 4 }
+    }
+  ]
+}

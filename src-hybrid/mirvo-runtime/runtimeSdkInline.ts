@@ -1,0 +1,610 @@
+import type { MirvoBundleManifest } from './protocol';
+
+/**
+ * Builds the inline `<script>` + highlight `<style>` injected into `<head>` of any
+ * Layer-1 `bundle.html` before mounting inside `<iframe sandbox="allow-scripts" srcDoc={...}>`.
+ *
+ * Guarantees:
+ * - Private `MessageChannel` port handshake (`event.source === window.parent`);
+ * - Pure `(stepId, params, derived, labels, mode)` state machine;
+ * - Strict `analogySafe` slot protection (`*.term` slots can NEVER be overwritten);
+ * - Built-in `[data-m-id]` highlighting (`pulse`, `ring`, `dim-others`);
+ * - Built-in Phase 1 input lock (`mode === 'view'` disables bound sliders; `'interact'` unlocks).
+ */
+export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleManifest): string {
+  const safeManifestJson = JSON.stringify(manifest).replace(/<\//g, '<\\/');
+
+  const headPayload = `<style id="mirvo-runtime-styles">
+  [data-m-id] {
+    transition: opacity 220ms ease, filter 220ms ease, transform 220ms ease;
+  }
+  [data-m-dim="1"] {
+    opacity: 0.24 !important;
+    filter: grayscale(0.35);
+  }
+  [data-m-hl="ring"] {
+    filter: drop-shadow(0 0 0.5px #E0562B) drop-shadow(0 0 10px rgba(224, 86, 43, 0.52));
+  }
+  @keyframes mirvoPulseGlow {
+    0%, 100% {
+      filter: drop-shadow(0 0 2px rgba(27, 77, 255, 0.25));
+    }
+    50% {
+      filter: drop-shadow(0 0 12px rgba(224, 86, 43, 0.72));
+    }
+  }
+  [data-m-hl="pulse"] {
+    animation: mirvoPulseGlow 1.15s ease-in-out infinite;
+  }
+  input[data-m-locked="1"] {
+    opacity: 0.52;
+    cursor: not-allowed !important;
+  }
+</style>
+<script id="mirvo-runtime-sdk">
+(function () {
+  'use strict';
+
+  var HOST_MANIFEST = ${safeManifestJson};
+  var port = null;
+  var bundleDef = null;
+  var domReady = false;
+  var initialized = false;
+  var hlTimer = null;
+  var tweenRaf = null;
+  var tweenResolve = null;
+  var boundSliders = [];
+  var lastUserEmitAt = 0;
+
+  var state = {
+    stepId: '',
+    params: {},
+    derived: {},
+    labels: {},
+    mode: 'view'
+  };
+
+  function postEvt(evt) {
+    if (!port) return;
+    try {
+      port.postMessage(Object.assign({ v: 1 }, evt));
+    } catch (e) {}
+  }
+
+  window.onerror = function (msg, _src, line) {
+    postEvt({ type: 'error', message: String(msg), line: Number(line || 0) });
+  };
+
+  window.addEventListener('unhandledrejection', function (ev) {
+    postEvt({
+      type: 'error',
+      message: String(ev && ev.reason ? ev.reason : 'Unhandled promise rejection')
+    });
+  });
+
+  function cloneState() {
+    return {
+      stepId: state.stepId,
+      params: Object.assign({}, state.params),
+      derived: Object.assign({}, state.derived),
+      labels: Object.assign({}, state.labels),
+      mode: state.mode
+    };
+  }
+
+  function getManifest() {
+    return (bundleDef && bundleDef.manifest) || HOST_MANIFEST;
+  }
+
+  function clampParam(key, rawVal) {
+    var m = getManifest();
+    var spec = m.params && m.params[key];
+    if (!spec) return rawVal;
+    var num = Number(rawVal);
+    if (!Number.isFinite(num)) num = spec.default;
+    if (num < spec.min) num = spec.min;
+    if (num > spec.max) num = spec.max;
+    if (spec.step && spec.step > 0) {
+      num = Math.round(num / spec.step) * spec.step;
+    }
+    return Number(num.toFixed(4));
+  }
+
+  function computeDefaults() {
+    var m = getManifest();
+    var p = {};
+    var paramKeys = Object.keys(m.params || {});
+    for (var i = 0; i < paramKeys.length; i++) {
+      var k = paramKeys[i];
+      p[k] = m.params[k].default;
+    }
+    var firstStep = (m.steps && m.steps[0]) || null;
+    if (firstStep && firstStep.params) {
+      var spKeys = Object.keys(firstStep.params);
+      for (var j = 0; j < spKeys.length; j++) {
+        var sk = spKeys[j];
+        if (m.params && m.params[sk]) {
+          p[sk] = clampParam(sk, firstStep.params[sk]);
+        }
+      }
+    }
+    var lbl = {};
+    var slotKeys = Object.keys(m.slots || {});
+    for (var s = 0; s < slotKeys.length; s++) {
+      var slotName = slotKeys[s];
+      lbl[slotName] = String(m.slots[slotName].default || '');
+    }
+    return {
+      stepId: firstStep ? firstStep.id : 's1',
+      params: p,
+      labels: lbl
+    };
+  }
+
+  function recomputeDerived() {
+    if (bundleDef && typeof bundleDef.derive === 'function') {
+      state.derived = bundleDef.derive(Object.assign({}, state.params)) || {};
+    } else {
+      state.derived = {};
+    }
+  }
+
+  function syncSlotsToDom() {
+    var slotKeys = Object.keys(state.labels);
+    for (var i = 0; i < slotKeys.length; i++) {
+      var key = slotKeys[i];
+      var nodes = document.querySelectorAll('[data-m-slot="' + key + '"]');
+      for (var j = 0; j < nodes.length; j++) {
+        nodes[j].textContent = state.labels[key];
+      }
+    }
+  }
+
+  function syncSlidersToDom() {
+    var locked = state.mode === 'view';
+    for (var i = 0; i < boundSliders.length; i++) {
+      var entry = boundSliders[i];
+      var el = entry.el;
+      var val = state.params[entry.paramKey];
+      if (val !== undefined && String(el.value) !== String(val)) {
+        el.value = String(val);
+      }
+      el.disabled = locked;
+      if (locked) {
+        el.setAttribute('data-m-locked', '1');
+      } else {
+        el.removeAttribute('data-m-locked');
+      }
+    }
+  }
+
+  function flushRender() {
+    recomputeDerived();
+    syncSlotsToDom();
+    syncSlidersToDom();
+    if (bundleDef && typeof bundleDef.render === 'function') {
+      bundleDef.render(cloneState());
+    }
+  }
+
+  function cancelActiveTween() {
+    if (tweenRaf !== null) {
+      cancelAnimationFrame(tweenRaf);
+      tweenRaf = null;
+    }
+    if (tweenResolve) {
+      var r = tweenResolve;
+      tweenResolve = null;
+      r();
+    }
+  }
+
+  function tweenParamsTo(targetParams, durationMs) {
+    cancelActiveTween();
+    var keys = Object.keys(targetParams);
+    var startParams = {};
+    var hasDelta = false;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      startParams[k] = state.params[k];
+      if (Math.abs((startParams[k] || 0) - targetParams[k]) > 1e-4) {
+        hasDelta = true;
+      }
+    }
+    if (!hasDelta || durationMs <= 0) {
+      for (var j = 0; j < keys.length; j++) {
+        state.params[keys[j]] = targetParams[keys[j]];
+      }
+      flushRender();
+      return Promise.resolve();
+    }
+
+    return new Promise(function (resolve) {
+      tweenResolve = resolve;
+      var t0 = performance.now();
+      function tick(now) {
+        var u = Math.min(1, (now - t0) / durationMs);
+        var eased = 1 - Math.pow(1 - u, 3);
+        for (var idx = 0; idx < keys.length; idx++) {
+          var key = keys[idx];
+          var raw = startParams[key] + (targetParams[key] - startParams[key]) * eased;
+          state.params[key] = u >= 1 ? targetParams[key] : clampParam(key, raw);
+        }
+        flushRender();
+        if (u < 1) {
+          tweenRaf = requestAnimationFrame(tick);
+        } else {
+          tweenRaf = null;
+          tweenResolve = null;
+          resolve();
+        }
+      }
+      tweenRaf = requestAnimationFrame(tick);
+    });
+  }
+
+  function clearHighlightsNow() {
+    if (hlTimer !== null) {
+      clearTimeout(hlTimer);
+      hlTimer = null;
+    }
+    var all = document.querySelectorAll('[data-m-id]');
+    for (var i = 0; i < all.length; i++) {
+      all[i].removeAttribute('data-m-hl');
+      all[i].removeAttribute('data-m-dim');
+    }
+  }
+
+  function suggestClosest(input, candidates) {
+    var needle = String(input || '').toLowerCase();
+    var scored = candidates.map(function (c) {
+      var cl = c.toLowerCase();
+      var score = cl.indexOf(needle) >= 0 || needle.indexOf(cl) >= 0 ? 0 : 1;
+      return { c: c, score: score };
+    });
+    scored.sort(function (a, b) {
+      return a.score - b.score;
+    });
+    return scored.slice(0, 4).map(function (x) {
+      return x.c;
+    });
+  }
+
+  var cmdQueue = Promise.resolve();
+
+  function enqueueCommand(cmd) {
+    cmdQueue = cmdQueue
+      .then(function () {
+        return handleCommand(cmd);
+      })
+      .catch(function (err) {
+        postEvt({
+          type: 'ack',
+          cmdId: cmd && cmd.cmdId ? cmd.cmdId : 'unknown',
+          ok: false,
+          error: 'runtime_error',
+          detail: String(err && err.message ? err.message : err),
+          state: cloneState()
+        });
+      });
+  }
+
+  function handleCommand(cmd) {
+    var m = getManifest();
+    var cmdId = String(cmd.cmdId || 'c0');
+
+    if (cmd.type === 'getState') {
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'setMode') {
+      state.mode = cmd.mode === 'interact' ? 'interact' : 'view';
+      flushRender();
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'clearHighlight') {
+      clearHighlightsNow();
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'highlight') {
+      var ids = Array.isArray(cmd.ids) ? cmd.ids : [];
+      var knownEls = Object.keys(m.elements || {});
+      for (var i = 0; i < ids.length; i++) {
+        if (!m.elements || !m.elements[ids[i]]) {
+          postEvt({
+            type: 'ack',
+            cmdId: cmdId,
+            ok: false,
+            error: 'unknown_element',
+            detail: 'Unknown data-m-id "' + ids[i] + '"',
+            suggestions: suggestClosest(ids[i], knownEls),
+            state: cloneState()
+          });
+          return Promise.resolve();
+        }
+      }
+
+      clearHighlightsNow();
+      var style = cmd.style || 'pulse';
+      var allNodes = document.querySelectorAll('[data-m-id]');
+      for (var n = 0; n < allNodes.length; n++) {
+        var el = allNodes[n];
+        var elId = el.getAttribute('data-m-id');
+        var isTarget = ids.indexOf(elId) >= 0;
+        if (isTarget) {
+          el.setAttribute('data-m-hl', style === 'ring' ? 'ring' : 'pulse');
+        } else if (style === 'dim-others' && ids.length > 0) {
+          el.setAttribute('data-m-dim', '1');
+        }
+      }
+
+      var ttl = typeof cmd.ttlMs === 'number' ? cmd.ttlMs : 3600;
+      if (ttl > 0) {
+        hlTimer = setTimeout(clearHighlightsNow, ttl);
+      }
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'resetLabels') {
+      var defs = computeDefaults();
+      state.labels = defs.labels;
+      flushRender();
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'setLabels') {
+      var incoming = cmd.labels && typeof cmd.labels === 'object' ? cmd.labels : {};
+      var inKeys = Object.keys(incoming);
+      var safeSlotNames = Object.keys(m.slots || {}).filter(function (k) {
+        return Boolean(m.slots[k] && m.slots[k].analogySafe);
+      });
+
+      for (var li = 0; li < inKeys.length; li++) {
+        var slotKey = inKeys[li];
+        var slotSpec = m.slots && m.slots[slotKey];
+        if (!slotSpec || !slotSpec.analogySafe) {
+          postEvt({
+            type: 'ack',
+            cmdId: cmdId,
+            ok: false,
+            error: 'forbidden_slot',
+            detail: slotSpec
+              ? 'Slot "' + slotKey + '" is an immutable scientific term (analogySafe: false).'
+              : 'Unknown label slot "' + slotKey + '".',
+            suggestions: safeSlotNames,
+            state: cloneState()
+          });
+          return Promise.resolve();
+        }
+      }
+
+      for (var lj = 0; lj < inKeys.length; lj++) {
+        var sk = inKeys[lj];
+        var maxLen = (m.slots[sk] && m.slots[sk].maxLen) || 40;
+        var cleanTxt = String(incoming[sk] || '').trim().slice(0, maxLen);
+        state.labels[sk] = cleanTxt || m.slots[sk].default;
+      }
+
+      flushRender();
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    if (cmd.type === 'setParams') {
+      var rawP = cmd.params && typeof cmd.params === 'object' ? cmd.params : {};
+      var pKeys = Object.keys(rawP);
+      var validParamNames = Object.keys(m.params || {});
+      var nextTarget = {};
+
+      for (var pi = 0; pi < pKeys.length; pi++) {
+        var pk = pKeys[pi];
+        if (!m.params || !m.params[pk]) {
+          postEvt({
+            type: 'ack',
+            cmdId: cmdId,
+            ok: false,
+            error: 'unknown_param',
+            detail: 'Unknown parameter "' + pk + '"',
+            suggestions: validParamNames,
+            state: cloneState()
+          });
+          return Promise.resolve();
+        }
+        nextTarget[pk] = clampParam(pk, rawP[pk]);
+      }
+
+      var dur = cmd.transition === 'snap' ? 0 : 400;
+      return tweenParamsTo(nextTarget, dur).then(function () {
+        postEvt({
+          type: 'paramChanged',
+          params: Object.assign({}, state.params),
+          derived: Object.assign({}, state.derived),
+          by: 'host'
+        });
+        postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      });
+    }
+
+    if (cmd.type === 'goto') {
+      var steps = (m && m.steps) || [];
+      var targetStep = null;
+      for (var si = 0; si < steps.length; si++) {
+        if (steps[si].id === cmd.stepId) {
+          targetStep = steps[si];
+          break;
+        }
+      }
+      if (!targetStep) {
+        postEvt({
+          type: 'ack',
+          cmdId: cmdId,
+          ok: false,
+          error: 'unknown_step',
+          detail: 'Unknown stepId "' + cmd.stepId + '"',
+          suggestions: steps.map(function (s) {
+            return s.id;
+          }),
+          state: cloneState()
+        });
+        return Promise.resolve();
+      }
+
+      state.stepId = targetStep.id;
+      var mergedParams = Object.assign({}, targetStep.params || {}, cmd.params || {});
+      var clampedTarget = {};
+      var mpKeys = Object.keys(mergedParams);
+      for (var mi = 0; mi < mpKeys.length; mi++) {
+        var mk = mpKeys[mi];
+        if (m.params && m.params[mk]) {
+          clampedTarget[mk] = clampParam(mk, mergedParams[mk]);
+        }
+      }
+
+      var animDur = cmd.transition === 'snap' ? 0 : 420;
+      return tweenParamsTo(clampedTarget, animDur).then(function () {
+        if (Array.isArray(targetStep.focus) && targetStep.focus.length > 0) {
+          clearHighlightsNow();
+          var allEls = document.querySelectorAll('[data-m-id]');
+          for (var fi = 0; fi < allEls.length; fi++) {
+            var node = allEls[fi];
+            if (targetStep.focus.indexOf(node.getAttribute('data-m-id')) >= 0) {
+              node.setAttribute('data-m-hl', 'ring');
+            }
+          }
+          hlTimer = setTimeout(clearHighlightsNow, 2600);
+        }
+        var snap = cloneState();
+        postEvt({ type: 'stepEntered', stepId: state.stepId, state: snap });
+        postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: snap });
+      });
+    }
+
+    if (cmd.type === 'reset') {
+      cancelActiveTween();
+      clearHighlightsNow();
+      var initial = computeDefaults();
+      state.stepId = initial.stepId;
+      state.params = initial.params;
+      state.labels = initial.labels;
+      flushRender();
+      postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+      return Promise.resolve();
+    }
+
+    postEvt({ type: 'ack', cmdId: cmdId, ok: true, state: cloneState() });
+    return Promise.resolve();
+  }
+
+  function tryBoot() {
+    if (initialized || !domReady || !bundleDef) return;
+    initialized = true;
+
+    var initial = computeDefaults();
+    state.stepId = initial.stepId;
+    state.params = initial.params;
+    state.labels = initial.labels;
+
+    var ctx = {
+      bindSlider: function (paramKey, inputEl) {
+        if (!inputEl) return;
+        boundSliders.push({ paramKey: paramKey, el: inputEl });
+        inputEl.addEventListener('input', function () {
+          if (state.mode === 'view') {
+            inputEl.value = String(state.params[paramKey]);
+            return;
+          }
+          cancelActiveTween();
+          state.params[paramKey] = clampParam(paramKey, inputEl.value);
+          flushRender();
+          var now = performance.now();
+          if (now - lastUserEmitAt > 60) {
+            lastUserEmitAt = now;
+            postEvt({
+              type: 'paramChanged',
+              params: Object.assign({}, state.params),
+              derived: Object.assign({}, state.derived),
+              by: 'user'
+            });
+          }
+        });
+      },
+      getState: cloneState
+    };
+
+    var rootEl = document.getElementById('mirvo-root') || document.body;
+    if (typeof bundleDef.init === 'function') {
+      bundleDef.init(rootEl, ctx);
+    }
+    flushRender();
+
+    if (port) {
+      postEvt({
+        type: 'ready',
+        bundleId: getManifest().bundleId,
+        state: cloneState()
+      });
+    }
+  }
+
+  window.MirvoRuntime = {
+    define: function (definition) {
+      bundleDef = definition || {};
+      tryBoot();
+    }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      domReady = true;
+      tryBoot();
+    });
+  } else {
+    domReady = true;
+  }
+
+  window.addEventListener('message', function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
+    if (!data || data.type !== 'MIRVO_PORT_INIT' || !event.ports || !event.ports[0]) return;
+
+    if (port) {
+      try {
+        port.close();
+      } catch (e) {}
+    }
+    port = event.ports[0];
+    port.onmessage = function (msgEv) {
+      var cmd = msgEv.data;
+      if (!cmd || cmd.v !== 1 || typeof cmd.type !== 'string') return;
+      enqueueCommand(cmd);
+    };
+    if (typeof port.start === 'function') {
+      port.start();
+    }
+
+    if (initialized) {
+      postEvt({
+        type: 'ready',
+        bundleId: getManifest().bundleId,
+        state: cloneState()
+      });
+    }
+  });
+})();
+</script>`;
+
+  if (/<head[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<head[^>]*>/i, (m) => `${m}\n${headPayload}`);
+  }
+  if (/<html[^>]*>/i.test(rawHtml)) {
+    return rawHtml.replace(/<html[^>]*>/i, (m) => `${m}\n<head>${headPayload}</head>`);
+  }
+  return `<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8">${headPayload}</head><body>${rawHtml}</body></html>`;
+}

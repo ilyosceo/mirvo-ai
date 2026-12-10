@@ -29,8 +29,28 @@ const TENS_WORDS_UZ = [
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alpha/auth_tokens';
 const LIVE_MODEL_ID = 'models/gemini-4-live';
+const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-argon', 'gemini-2.5-flash'];
+
+function wrapPcm24kToWavBuffer(pcmBuf, sampleRate = 24000) {
+  const header = Buffer.alloc(44);
+  const dataLen = pcmBuf.length;
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + dataLen, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20);  // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(1, 22);  // Mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); // ByteRate
+  header.writeUInt16LE(2, 32);  // BlockAlign
+  header.writeUInt16LE(16, 34); // BitsPerSample
+  header.write('data', 36);
+  header.writeUInt32LE(dataLen, 40);
+  return Buffer.concat([header, pcmBuf]);
+}
 
 // Sticky sequential key pool state (Key 1 -> Key 2 -> Key 3 when quota/limit runs out)
 let activeKeyIndex = 0;
@@ -668,6 +688,218 @@ export default async function handler(req, res) {
       devMessage: lastDetail,
     });
     return;
+  }
+
+  /* ==========================================================================
+     MODE D: UNIFIED PUCK VOICE TTS (`mode === "puck_tts"`)
+     Synthesizes Phase 1 Uzbek beat audio using the EXACT same `Puck` Gemini voice
+     identity as Phase 2 `gemini-4-live` so there is zero voice switch!
+     ========================================================================== */
+  if (body.mode === 'puck_tts') {
+    const rawText = String(body.text || '').trim().slice(0, 900);
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Missing text for puck_tts' });
+      return;
+    }
+
+    const ttsPayload = {
+      contents: [{ parts: [{ text: rawText }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: 'Puck' },
+          },
+        },
+      },
+    };
+
+    let lastErr = 'Puck TTS failed';
+    for (const ttsModel of PUCK_TTS_MODELS) {
+      const ttsRes = await callGeminiHydrogenWithSequentialFailover(ttsModel, ttsPayload, false);
+      if (!ttsRes.ok) {
+        if (ttsRes.missingKeys) break;
+        lastErr = ttsRes.detail;
+        continue;
+      }
+      try {
+        const data = await ttsRes.resp.json();
+        const inline = data?.candidates?.[0]?.content?.parts?.find((p) => p?.inlineData?.data)?.inlineData;
+        if (inline?.data) {
+          const rawBuf = Buffer.from(inline.data, 'base64');
+          const isRiffWav =
+            rawBuf.length > 12 &&
+            rawBuf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+            rawBuf.subarray(8, 12).toString('ascii') === 'WAVE';
+          const wavBuf = isRiffWav ? rawBuf : wrapPcm24kToWavBuffer(rawBuf, 24000);
+
+          res.setHeader('Content-Type', 'audio/wav');
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('X-TTS-Model', ttsModel);
+          res.setHeader('X-Key-Slot', `${ttsRes.keySlot}/${ttsRes.totalKeys}`);
+          res.status(200).send(wavBuf);
+          return;
+        }
+      } catch (e) {
+        lastErr = e instanceof Error ? e.message : String(e);
+      }
+    }
+
+    res.status(502).json({ ok: false, error: lastErr });
+    return;
+  }
+
+  /* ==========================================================================
+     MODE E: LAYER-2 DYNAMIC PERSONA ADAPTATION (`mode === "persona_script"`)
+     Adapts ANY cached Layer-1 visual bundle (`manifest`) to ANY user profession/hobby
+     in ~1.5s without regenerating a single line of HTML/SVG visual code!
+     ========================================================================== */
+  if (body.mode === 'persona_script') {
+    const personaPrompt = String(body.personaPrompt || '').trim().slice(0, 120);
+    const manifest = body.manifest;
+    if (!personaPrompt || !manifest || !Array.isArray(manifest.steps)) {
+      res.status(400).json({ ok: false, error: 'Missing personaPrompt or manifest' });
+      return;
+    }
+
+    const safeSlots = {};
+    for (const [k, spec] of Object.entries(manifest.slots || {})) {
+      if (spec && spec.analogySafe) {
+        safeSlots[k] = { default: spec.default, maxLen: spec.maxLen || 38 };
+      }
+    }
+
+    const compactSteps = manifest.steps.map((s, idx) => ({
+      beatId: `b${idx + 1}`,
+      stepId: s.id,
+      titleUz: s.titleUz,
+      intent: s.intent,
+      focus: s.focus,
+      params: s.params,
+    }));
+
+    const sysPrompt = `Sen MIRVIK — har qanday insonning kasbi yoki qiziqishiga moslab fanni ko‘cha tilida, o‘ta samimiy va jaydari O‘ZBEK tilida tushuntiradigan ustozsan!
+Vazifang: Mavjud interaktiv vizual simulyatsiyani («${manifest.titleUz}», bundleId: "${manifest.bundleId}") foydalanuvchi kiritgan SOHA / QIZIQISH («${personaPrompt}») hayotidan olingan ANIQ, TABIIY ANALOGIYA bilan tushuntiruvchi JSON ssenariy yaratish.
+
+QAT’IY QOIDALAR:
+1. Kitobiy va sun’iy AI jumlalar ("hech o‘ylab ko‘rganmisiz", "buning siri oddiy", "keling birgalikda", "ajoyib") QAT’IYAN TAQIQLANADI!
+2. Har bir beat ("sayUz") AYNAN 22–28 ta jonli og‘zaki o‘zbekcha so‘zdan iborat bo‘lsin (6 ta beat jami ~145–160 so‘z = 70–90 soniya dars bo‘lishi shart! Raqamlarni so‘z bilan yoz, masalan "o‘n ikki volt", "to‘rt om").
+3. Faqat quyidagi ruxsat etilgan analogySafe slotlargagina qisqa o‘zbekcha analogiya yorlig‘i ber (maxLen belgidan oshmasin): ${JSON.stringify(safeSlots)}. Ilmiy *.term slotlarga TEGMA!
+4. Har bir beat berilgan qadamlarga ketma-ket mos tushsin: ${JSON.stringify(compactSteps)}.
+
+FAQAT toza JSON qaytar (markdown \`\`\` yozma!):
+{
+  "personaLabelUz": "Kasb nomi va qisqa analogiya nomi",
+  "personaBadgeUz": "Qisqa nishon (masalan: Taksichi rejimi)",
+  "analogySummaryUz": "1 gaplik analogiya izohi",
+  "initialLabels": { "<safeSlotKey>": "Qisqa hayotiy o‘xshatish" },
+  "beats": [
+    {
+      "id": "b1",
+      "stepId": "<stepId>",
+      "sayUz": "22-28 so‘zlik samimiy og‘zaki o‘zbekcha tushuntirish...",
+      "highlightIds": ["<elementId>"]
+    }
+  ]
+}`;
+
+    const scriptReq = {
+      systemInstruction: { parts: [{ text: sysPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Foydalanuvchi kasbi yoki qiziqishi: «${personaPrompt}». Aynan shu inson hayotiga mos 6-beatli JSON ssenariy tuz!`,
+            },
+          ],
+        },
+      ],
+    };
+
+    const llmRes = await callGeminiWithHighDemandFallback(modelName, scriptReq, 0.45, false);
+    if (!llmRes.ok) {
+      res.status(llmRes.status || 502).json({
+        ok: false,
+        studentMessage: 'Persona ssenariysini tuzishda vaqtinchalik uzilish bo‘ldi.',
+        devMessage: llmRes.detail,
+      });
+      return;
+    }
+
+    try {
+      const data = await llmRes.resp.json();
+      const rawTxt = extractTextFromGeminiCandidate(data);
+      const parsed = parseJsonSafe(rawTxt);
+      if (!parsed || !Array.isArray(parsed.beats) || parsed.beats.length === 0) {
+        throw new Error('Invalid JSON structure from persona_script');
+      }
+
+      const sanitizeLabels = (rawMap) => {
+        const out = {};
+        if (!rawMap || typeof rawMap !== 'object') return out;
+        for (const [k, v] of Object.entries(rawMap)) {
+          if (safeSlots[k] && typeof v === 'string' && v.trim()) {
+            out[k] = v.trim().slice(0, safeSlots[k].maxLen);
+          }
+        }
+        return out;
+      };
+
+      const validElSet = new Set(Object.keys(manifest.elements || {}));
+      const slug = personaPrompt
+        .toLowerCase()
+        .replace(/[^a-z0-9а-яёўқғҳ'-]+/gi, '-')
+        .slice(0, 32);
+
+      const normalizedBeats = manifest.steps.map((st, idx) => {
+        const candidate = parsed.beats[idx] || {};
+        const hlIds = Array.isArray(candidate.highlightIds)
+          ? candidate.highlightIds.filter((id) => validElSet.has(id))
+          : st.focus || [];
+        return {
+          id: `b${idx + 1}`,
+          stepId: st.id,
+          sayUz: stripRepetitiveOpeners(
+            candidate.sayUz || `${st.titleUz}. Parametrlarga e’tibor bering.`
+          ),
+          labels: candidate.labels ? sanitizeLabels(candidate.labels) : undefined,
+          cues:
+            hlIds.length > 0
+              ? [
+                  {
+                    at: 0.06,
+                    cmd: { type: 'highlight', ids: hlIds, style: 'pulse', ttlMs: 4200 },
+                  },
+                ]
+              : [],
+        };
+      });
+
+      const scriptOut = {
+        scriptId: `${manifest.topicKey}.${slug}.uz.dyn`,
+        bundleId: manifest.bundleId,
+        personaId: slug || 'custom',
+        personaLabelUz: String(parsed.personaLabelUz || `${personaPrompt} uchun moslashtirilgan`).slice(0, 70),
+        personaBadgeUz: String(parsed.personaBadgeUz || `${personaPrompt} rejimi`).slice(0, 36),
+        analogySummaryUz: String(parsed.analogySummaryUz || '').slice(0, 180),
+        voice: { provider: 'gemini', voiceName: 'Puck' },
+        initialLabels: sanitizeLabels(parsed.initialLabels),
+        beats: normalizedBeats,
+      };
+
+      res.setHeader('X-LLM-Model', llmRes.modelUsed || modelName);
+      res.setHeader('X-Key-Slot', `${llmRes.keySlot}/${llmRes.totalKeys}`);
+      res.status(200).json({ ok: true, script: scriptOut });
+      return;
+    } catch (e) {
+      res.status(502).json({
+        ok: false,
+        studentMessage: 'Ssenariyni o‘qishda xatolik bo‘ldi — qayta urinib ko‘ring.',
+        devMessage: e instanceof Error ? e.message : String(e),
+      });
+      return;
+    }
   }
 
   /* ==========================================================================

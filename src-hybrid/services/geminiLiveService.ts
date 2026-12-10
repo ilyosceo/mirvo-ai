@@ -1,3 +1,4 @@
+import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import type { MirvikMood } from '../types/board';
 
 export type GeminiLiveConnectionState =
@@ -15,6 +16,17 @@ export interface GeminiLiveCallbacks {
   onRequestTopicBoard?: (topic: string, mood?: MirvikMood) => void;
 }
 
+export interface VisualLiveSessionConfig {
+  manifest: MirvoBundleManifest;
+  personaLabelUz: string;
+  analogySummaryUz: string;
+  alreadyPlayedBeats: Array<{ stepId: string; sayUz: string }>;
+  onToolCommand: (
+    toolName: string,
+    args: Record<string, unknown>
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+}
+
 const CONSTRAINED_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
 
@@ -27,6 +39,105 @@ ENG QAT'IY MULOQOT QOIDALARI:
    Masalan: "Qara, oddiy batareya bilan lampochkani uladik deylik. Kuchlanishni oshirsam chiroqqa nima bo‘ladi deb o‘ylaysan?"
 3. MA’RUZA O‘QIMA! Har safar MAKSIMUM 1–2 ta qisqa gap ayt va darhol o‘quvchidan qisqa fikr/javob so‘rab suhbatga tort!
 4. O‘quvchi gapni bo‘lsa yoki savol bersa, darhol moslashib tabiiy suhbatni davom ettir.`;
+
+function buildVisualRecallToolsAndPrompt(cfg: VisualLiveSessionConfig) {
+  const m = cfg.manifest;
+  const stepEnum = m.steps.map((s) => s.id);
+  const elEnum = Object.keys(m.elements);
+  const safeSlotEnum = Object.entries(m.slots)
+    .filter(([, sp]) => sp.analogySafe)
+    .map(([k]) => k);
+
+  const paramProps: Record<string, unknown> = {};
+  for (const [pk, spec] of Object.entries(m.params)) {
+    paramProps[pk] = {
+      type: 'NUMBER',
+      description: `${spec.labelUz} (${spec.min}..${spec.max} ${spec.unit})`,
+    };
+  }
+
+  const tools = [
+    {
+      functionDeclarations: [
+        {
+          name: 'visual_recall',
+          description:
+            'Phase 3 Recall: Jump the already-loaded visual board to the relevant checkpoint stepId, highlight key elements, and optionally set parameters to demonstrate an example.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              stepId: {
+                type: 'STRING',
+                enum: stepEnum,
+                description: 'Target checkpoint stepId on the existing visual board.',
+              },
+              highlightIds: {
+                type: 'ARRAY',
+                items: { type: 'STRING', enum: elEnum },
+                description: '1 to 3 element IDs to spotlight while explaining.',
+              },
+              ...paramProps,
+            },
+            required: ['stepId'],
+          },
+        },
+        {
+          name: 'visual_set_params',
+          description: 'Adjust numeric simulation parameters live on the existing visual board.',
+          parameters: {
+            type: 'OBJECT',
+            properties: paramProps,
+          },
+        },
+        {
+          name: 'visual_set_labels',
+          description:
+            'Update a persona analogy caption slot on the visual board when introducing a fresh metaphor.',
+          parameters: {
+            type: 'OBJECT',
+            properties: {
+              slotKey: {
+                type: 'STRING',
+                enum: safeSlotEnum,
+                description: 'Analogy-safe caption slot key.',
+              },
+              captionUz: {
+                type: 'STRING',
+                description: 'Short Uzbek analogy caption (max 36 chars).',
+              },
+            },
+            required: ['slotKey', 'captionUz'],
+          },
+        },
+      ],
+    },
+  ];
+
+  const stepsCompact = m.steps
+    .map((s) => `- ${s.id}: ${s.titleUz} (${s.intent}) | focus=[${s.focus.join(',')}]`)
+    .join('\n');
+
+  const priorBeatsCompact = cfg.alreadyPlayedBeats
+    .map((b, i) => `${i + 1}) [${b.stepId}]: "${b.sayUz}"`)
+    .join('\n');
+
+  const systemText = `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
+
+HOZIRGI DARS KONTEKSTI (2 va 3-FAZA — JONLI SAVOL-JAVOB VA SAHNA QAYTARISH):
+- Mavzu: «${m.titleUz}» (tayyor interaktiv doska ochiq turibdi, qayta generatsiya QILINMAYDI!).
+- Foydalanuvchi sohasi / personasi: «${cfg.personaLabelUz}» (${cfg.analogySummaryUz}).
+- Mavjud doska qadamlari (stepId):
+${stepsCompact}
+- Element IDlar: ${elEnum.join(', ')}.
+- 1-fazada aytib bo‘lingan gaplar (ularni so‘zma-so‘z QAYTARMA, yangi so‘z va yangi hayotiy o‘xshatish ishlat!):
+${priorBeatsCompact}
+
+3-FAZA QAT'IY QOIDASI:
+1. Foydalanuvchi biror qismni tushunmaganini aytsa yoki "nega/qanday" deb so‘rasa, DARHOL \`visual_recall\` toolini chaqirib doskani o‘sha \`stepId\` va \`highlightIds\` ga o‘tkaz!
+2. So‘ngra 1–2 ta qisqa, jaydari o‘zbekcha gapda AYNAN «${cfg.personaLabelUz}» hayotidan YANGI misol bilan tushuntir yoki pastdagi ochiq slayderni o‘zi surib ko‘rishga chorla!`;
+
+  return { tools, systemText };
+}
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -89,6 +200,8 @@ function downsampleTo16kInt16(input: Float32Array, inputRate: number): Int16Arra
 class GeminiFourLiveController {
   private ws: WebSocket | null = null;
   private callbacks: GeminiLiveCallbacks = {};
+  private extraSubscribers = new Set<GeminiLiveCallbacks>();
+  private activeVisualSession: VisualLiveSessionConfig | null = null;
   private state: GeminiLiveConnectionState = 'disconnected';
 
   // Playback WebAudio graph (24 kHz PCM16)
@@ -111,9 +224,39 @@ class GeminiFourLiveController {
   private userTurnTranscript = '';
   private modelTurnTranscript = '';
   private lastBoardTriggeredTopic = '';
+  private prewarmedAuth: { token: string; model: string; expiresAt: number } | null = null;
+  private prewarmPromise: Promise<void> | null = null;
 
   setCallbacks(cb: GeminiLiveCallbacks) {
     this.callbacks = cb;
+  }
+
+  subscribe(cb: GeminiLiveCallbacks): () => void {
+    this.extraSubscribers.add(cb);
+    return () => {
+      this.extraSubscribers.delete(cb);
+    };
+  }
+
+  private emitSpeaking(speaking: boolean, level: number) {
+    this.callbacks.onSpeakingChange?.(speaking, level);
+    for (const sub of this.extraSubscribers) {
+      sub.onSpeakingChange?.(speaking, level);
+    }
+  }
+
+  private emitUserTranscript(text: string, isFinal: boolean) {
+    this.callbacks.onUserTranscript?.(text, isFinal);
+    for (const sub of this.extraSubscribers) {
+      sub.onUserTranscript?.(text, isFinal);
+    }
+  }
+
+  private emitMirvikTranscript(text: string, isFinal: boolean) {
+    this.callbacks.onMirvikTranscript?.(text, isFinal);
+    for (const sub of this.extraSubscribers) {
+      sub.onMirvikTranscript?.(text, isFinal);
+    }
   }
 
   getState(): GeminiLiveConnectionState {
@@ -127,6 +270,9 @@ class GeminiFourLiveController {
   private setState(next: GeminiLiveConnectionState, errUz?: string) {
     this.state = next;
     this.callbacks.onStateChange?.(next, errUz);
+    for (const sub of this.extraSubscribers) {
+      sub.onStateChange?.(next, errUz);
+    }
   }
 
   private ensurePlaybackContext(): AudioContext {
@@ -156,7 +302,7 @@ class GeminiFourLiveController {
     const tick = () => {
       if (this.scheduledSources.size === 0 || !this.analyser) {
         this.levelRafId = null;
-        this.callbacks.onSpeakingChange?.(false, 0);
+        this.emitSpeaking(false, 0);
         return;
       }
 
@@ -168,7 +314,7 @@ class GeminiFourLiveController {
       }
       const rms = Math.sqrt(sumSq / samples.length);
       const level = rms > 0.008 ? Math.min(1, rms * 4.8) : 0.1;
-      this.callbacks.onSpeakingChange?.(true, level);
+      this.emitSpeaking(true, level);
       this.levelRafId = requestAnimationFrame(tick);
     };
 
@@ -195,7 +341,7 @@ class GeminiFourLiveController {
       cancelAnimationFrame(this.levelRafId);
       this.levelRafId = null;
     }
-    this.callbacks.onSpeakingChange?.(false, 0);
+    this.emitSpeaking(false, 0);
   }
 
   private enqueuePcm24kBase64(b64: string) {
@@ -226,7 +372,7 @@ class GeminiFourLiveController {
     src.onended = () => {
       this.scheduledSources.delete(src);
       if (this.scheduledSources.size === 0) {
-        this.callbacks.onSpeakingChange?.(false, 0);
+        this.emitSpeaking(false, 0);
       }
     };
 
@@ -331,11 +477,54 @@ class GeminiFourLiveController {
     }
   }
 
-  async connect(initialGreetingTopic?: string): Promise<boolean> {
+  /**
+   * Called ~10s before Phase 1 micro-lesson finishes so Phase 2 Live Q&A opens with zero token-mint latency!
+   */
+  prewarmToken(): Promise<void> {
+    if (this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
+      return Promise.resolve();
+    }
+    if (this.prewarmPromise) return this.prewarmPromise;
+
+    this.prewarmPromise = (async () => {
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'live_token' }),
+        });
+        const data = (await resp.json()) as { ok?: boolean; token?: string; model?: string };
+        if (resp.ok && data.ok && data.token) {
+          this.prewarmedAuth = {
+            token: data.token,
+            model: data.model || 'models/gemini-4-live',
+            expiresAt: Date.now() + 8 * 60 * 1000,
+          };
+        }
+      } catch {
+        // silent prewarm best-effort
+      } finally {
+        this.prewarmPromise = null;
+      }
+    })();
+
+    return this.prewarmPromise;
+  }
+
+  async connect(
+    initialGreetingTopic?: string,
+    visualSession?: VisualLiveSessionConfig
+  ): Promise<boolean> {
     if (this.state === 'connecting' || this.state === 'connected') {
-      return true;
+      if (visualSession) {
+        // Reconnect cleanly so new visual tool declarations are bound in setup
+        this.disconnect();
+      } else {
+        return true;
+      }
     }
 
+    this.activeVisualSession = visualSession || null;
     this.ensurePlaybackContext();
     this.setState('connecting');
     this.micMuted = false;
@@ -343,30 +532,36 @@ class GeminiFourLiveController {
 
     let token = '';
     let model = 'models/gemini-4-live';
-    try {
-      const resp = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'live_token' }),
-      });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        token?: string;
-        model?: string;
-        studentMessage?: string;
-      };
-      if (!resp.ok || !data.ok || !data.token) {
-        this.setState(
-          'error',
-          data?.studentMessage || 'Gemini 4 Live tokenini olishda xatolik yuz berdi.'
-        );
+    if (this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
+      token = this.prewarmedAuth.token;
+      model = this.prewarmedAuth.model;
+      this.prewarmedAuth = null;
+    } else {
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'live_token' }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          token?: string;
+          model?: string;
+          studentMessage?: string;
+        };
+        if (!resp.ok || !data.ok || !data.token) {
+          this.setState(
+            'error',
+            data?.studentMessage || 'Gemini 4 Live tokenini olishda xatolik yuz berdi.'
+          );
+          return false;
+        }
+        token = data.token;
+        if (data.model) model = data.model;
+      } catch {
+        this.setState('error', 'Internet uzildi — Gemini 4 Live serveriga ulanib bo‘lmadi.');
         return false;
       }
-      token = data.token;
-      if (data.model) model = data.model;
-    } catch {
-      this.setState('error', 'Internet uzildi — Gemini 4 Live serveriga ulanib bo‘lmadi.');
-      return false;
     }
 
     const wsUrl = `${CONSTRAINED_WS_BASE}?access_token=${encodeURIComponent(token)}`;
@@ -377,6 +572,10 @@ class GeminiFourLiveController {
       this.ws = ws;
 
       ws.onopen = () => {
+        const visualSetup = this.activeVisualSession
+          ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
+          : null;
+
         ws.send(
           JSON.stringify({
             setup: {
@@ -391,8 +590,13 @@ class GeminiFourLiveController {
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
+              ...(visualSetup ? { tools: visualSetup.tools } : {}),
               systemInstruction: {
-                parts: [{ text: COLLOQUIAL_UZBEK_LIVE_PROMPT }],
+                parts: [
+                  {
+                    text: visualSetup ? visualSetup.systemText : COLLOQUIAL_UZBEK_LIVE_PROMPT,
+                  },
+                ],
               },
             },
           })
@@ -415,11 +619,51 @@ class GeminiFourLiveController {
               resolve(true);
             }
 
-            // Warm human greeting or immediate topic launch!
-            const firstPrompt = initialGreetingTopic
-              ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
-              : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
+            // Warm human greeting or Phase 2 Q&A opener!
+            const firstPrompt = this.activeVisualSession
+              ? `1-fazadagi qisqa dars tugadi va mikrofon ochildi! O‘quvchiga (${this.activeVisualSession.personaLabelUz}) 1 ta juda qisqa, samimiy o‘zbekcha gap bilan: "Qaysi joyi mavhum qoldi, bemalol so‘rayver — o‘sha sahnani ochib boshqacha tushuntirib beraman!" deb ayt!`
+              : initialGreetingTopic
+                ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
+                : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
             this.sendTextTurn(firstPrompt, true);
+            return;
+          }
+
+          // Phase 3 Live Tool-Call Handler (`visual_recall`, `visual_set_params`, `visual_set_labels`)
+          const tc = msg.toolCall as
+            | {
+                functionCalls?: Array<{
+                  id?: string;
+                  name?: string;
+                  args?: Record<string, unknown>;
+                }>;
+              }
+            | undefined;
+          if (tc?.functionCalls && tc.functionCalls.length > 0 && this.activeVisualSession) {
+            const functionResponses = await Promise.all(
+              tc.functionCalls.map(async (fc) => {
+                const toolName = String(fc.name || '');
+                const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+                let resultPayload: Record<string, unknown> = { ok: true };
+                try {
+                  resultPayload = await this.activeVisualSession!.onToolCommand(toolName, args);
+                } catch (e) {
+                  resultPayload = {
+                    ok: false,
+                    error: e instanceof Error ? e.message : String(e),
+                  };
+                }
+                return {
+                  id: fc.id,
+                  name: toolName,
+                  response: resultPayload,
+                };
+              })
+            );
+
+            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+              this.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
+            }
             return;
           }
 
@@ -447,12 +691,12 @@ class GeminiFourLiveController {
 
           if (sc.inputTranscription?.text) {
             this.userTurnTranscript += sc.inputTranscription.text;
-            this.callbacks.onUserTranscript?.(this.userTurnTranscript.trim(), false);
+            this.emitUserTranscript(this.userTurnTranscript.trim(), false);
           }
 
           if (sc.outputTranscription?.text) {
             this.modelTurnTranscript += sc.outputTranscription.text;
-            this.callbacks.onMirvikTranscript?.(this.modelTurnTranscript.trim(), false);
+            this.emitMirvikTranscript(this.modelTurnTranscript.trim(), false);
           }
 
           if (sc.modelTurn?.parts) {
@@ -467,11 +711,13 @@ class GeminiFourLiveController {
             const finalUser = this.userTurnTranscript.trim();
             const finalModel = this.modelTurnTranscript.trim();
             if (finalUser) {
-              this.callbacks.onUserTranscript?.(finalUser, true);
-              this.maybeAutoOpenBoardFromSpeech(finalUser);
+              this.emitUserTranscript(finalUser, true);
+              if (!this.activeVisualSession) {
+                this.maybeAutoOpenBoardFromSpeech(finalUser);
+              }
             }
             if (finalModel) {
-              this.callbacks.onMirvikTranscript?.(finalModel, true);
+              this.emitMirvikTranscript(finalModel, true);
             }
             this.userTurnTranscript = '';
             this.modelTurnTranscript = '';
@@ -576,6 +822,7 @@ class GeminiFourLiveController {
         // ignore
       }
     }
+    this.activeVisualSession = null;
     this.userTurnTranscript = '';
     this.modelTurnTranscript = '';
     this.setState(errorUz ? 'error' : 'disconnected', errorUz);

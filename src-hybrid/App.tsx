@@ -40,6 +40,7 @@ import { ExamPanel } from './components/ExamPanel';
 import { InlineMathText } from './components/Latex';
 import { LiveSandbox } from './components/LiveSandbox';
 import { MirvikMascot, type MirvikLookAt } from './components/MirvikMascot';
+import { MirvoPocStage } from './components/MirvoPocStage';
 
 const STORAGE_KEY = 'mirvo_live_sandbox_sessions_v1';
 
@@ -313,6 +314,11 @@ export const App: React.FC = () => {
 
   const [sessions, setSessions] = useState<LessonSession[]>(() => loadPersistedSessions());
   const [activeStreamingId, setActiveStreamingId] = useState<string | null>(null);
+  const [showPocMode, setShowPocMode] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const pocParam = new URLSearchParams(window.location.search).get('poc');
+    return pocParam === '1' || pocParam === 'ohm-law';
+  });
 
   const [inputText, setInputText] = useState<string>('');
   const [errorState, setErrorState] = useState<{
@@ -754,6 +760,19 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            onClick={() => setShowPocMode((v) => !v)}
+            className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
+              showPocMode
+                ? 'bg-[#161615] border-[#161615] text-white'
+                : 'bg-[#FFF7ED] hover:bg-[#FFEDD5] border-[#FDBA74] text-[#C2410C]'
+            }`}
+            title="2-Layer Decoupled Architecture POC (Om qonuni: Doctor vs Student + Recall)"
+          >
+            <span>{showPocMode ? 'POC Faol' : '2-Layer POC'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleToggleLiveCall()}
             className={`h-8 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer ${
               liveState === 'connected'
@@ -895,7 +914,9 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {sessions.length === 0 ? (
+      {showPocMode ? (
+        <MirvoPocStage onExitPoc={() => setShowPocMode(false)} />
+      ) : sessions.length === 0 ? (
         /* =====================================================================
            INITIAL WELCOME SCREEN (Infinite-Domain LiveSandbox Studio)
            ===================================================================== */

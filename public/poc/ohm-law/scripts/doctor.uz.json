@@ -1,0 +1,83 @@
+{
+  "scriptId": "ohm-law.doctor.uz.v1",
+  "bundleId": "ohm-law@poc-v1",
+  "personaId": "doctor",
+  "personaLabelUz": "Shifokor (Tibbiyot analogiyasi)",
+  "personaBadgeUz": "Shifokor rejimi",
+  "analogySummaryUz": "Gemodinamika (Q = ΔP / R): yurak nasosi bosimi, spazm bo‘lgan tor arteriya va a’zoga borayotgan qon oqimi.",
+  "voice": {
+    "provider": "gemini",
+    "voiceName": "Puck"
+  },
+  "initialLabels": {
+    "battery.caption": "Yurak nasosi bosimi (ΔP)",
+    "resistor.caption": "Toraygan qon tomiri",
+    "current.caption": "Tomirdagi qon oqimi",
+    "lamp.caption": "To‘qimaga yetgan kislorod"
+  },
+  "beats": [
+    {
+      "id": "b1",
+      "stepId": "s1-push",
+      "sayUz": "Doktor, Om qonunini murakkab fizika demang — bu o‘zimizning gemodinamika! Chapdagi batareyani yurak deb oling: u qonni tomirga haydaydigan arterial bosim, ya’ni kuchlanish beradi.",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b1.wav",
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["battery"], "style": "pulse", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b2",
+      "stepId": "s2-choke",
+      "sayUz": "Tepadagi tishli qism esa xuddi spazm bo‘lib toraygan arteriya — fizika buni qarshilik deydi. Tomir qancha qisilsa, yurak haydayotgan oqimning o‘tishi shuncha qiyinlashadi.",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b2.wav",
+      "labels": {
+        "resistor.caption": "Spazm bo‘lgan arteriya"
+      },
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["resistor"], "style": "dim-others", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b3",
+      "stepId": "s3-flow",
+      "sayUz": "Hozir o‘n ikki volt bosim to‘rt om qarshilikdan o‘tib, uch amper tok beryapti. Bu xuddi a’zoga soniyasiga qancha qon va kislorod yetib borib, chiroqni yoritishiga o‘xshaydi.",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b3.wav",
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["ammeter", "lamp"], "style": "ring", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b4",
+      "stepId": "s4-double-u",
+      "sayUz": "Endi qarang: tomir kengligi o‘zgarmasa-yu, bosimni o‘n ikkidan yigirma to‘rt voltga ko‘tarsak, oqim darrov olti amperga sakraydi! Grafikda nuqtaning tepaga uchganini ko‘ryapsizmi?",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b4.wav",
+      "cues": [
+        { "at": 0.15, "cmd": { "type": "highlight", "ids": ["iu-graph", "lamp"], "style": "pulse", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b5",
+      "stepId": "s5-double-r",
+      "sayUz": "Aksincha, bosim joyida qolib, vazokonstriksiya kabi qarshilik sakkiz omgacha ortsa-chi? Oqim bir yarim amperga tushib qoladi, chiroq ham xuddi gipoksiyaga uchragan to‘qimadek xiralashadi.",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b5.wav",
+      "labels": {
+        "lamp.caption": "Gipoksiya — kam oqim"
+      },
+      "cues": [
+        { "at": 0.1, "cmd": { "type": "highlight", "ids": ["resistor", "ammeter"], "style": "ring", "ttlMs": 4500 } }
+      ]
+    },
+    {
+      "id": "b6",
+      "stepId": "s6-synthesis",
+      "sayUz": "Butun qonun shu bitta nisbat: tok kuchi barobar kuchlanish bo‘lingan qarshilik! Hozir slayder qulfini ochaman — xohlagan joyingizni so‘rang yoki o‘zingiz surib sinab ko‘ring!",
+      "audioUrl": "/poc/ohm-law/audio/doctor/b6.wav",
+      "labels": {
+        "lamp.caption": "To‘qimaga yetgan kislorod"
+      },
+      "cues": [
+        { "at": 0.05, "cmd": { "type": "highlight", "ids": ["formula-card"], "style": "pulse", "ttlMs": 4000 } }
+      ]
+    }
+  ]
+}
