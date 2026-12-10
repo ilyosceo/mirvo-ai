@@ -31,8 +31,12 @@ const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alph
 const LIVE_MODEL_ID = 'models/gemini-4-live';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FAST_PERSONA_MODEL = 'gemini-4-neon';
-const HIGH_DEMAND_FALLBACK_MODELS = ['gemini-4-neon', 'gemini-4-carbon', 'gemini-2.5-flash'];
+const FAST_PERSONA_MODEL = 'gemini-3.5-flash-lite';
+const HIGH_DEMAND_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+];
 
 function wrapPcm24kToWavBuffer(pcmBuf, sampleRate = 24000) {
   const header = Buffer.alloc(44);
