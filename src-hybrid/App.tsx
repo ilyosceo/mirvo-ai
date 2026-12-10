@@ -381,33 +381,8 @@ export const App: React.FC = () => {
   }, [showPocMode]);
 
   useEffect(() => {
+    // Lazily unlocks WebAudio & preloads reflex clips ONLY on first user interaction (zero eager 19-asset fetch on initial paint!)
     mirvikReflexEngine.installGlobalUnlock();
-
-    // Defer heavy 50-asset reflex preload to idle time so initial page paint stays lean
-    let idleTimerId: number | null = null;
-    const winWithIdle = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    const isInitialPoc =
-      new URLSearchParams(window.location.search).get('poc') === '1' ||
-      new URLSearchParams(window.location.search).get('poc') === 'ohm-law';
-    let usedIdleCb = false;
-    if (!isInitialPoc) {
-      if (typeof winWithIdle.requestIdleCallback === 'function') {
-        usedIdleCb = true;
-        idleTimerId = winWithIdle.requestIdleCallback(
-          () => {
-            void mirvikReflexEngine.preloadAll();
-          },
-          { timeout: 3500 }
-        );
-      } else {
-        idleTimerId = window.setTimeout(() => {
-          void mirvikReflexEngine.preloadAll();
-        }, 2500);
-      }
-    }
 
     modalTtsPlayer.setListener((speaking, level) => {
       setIsSpeaking(speaking);
@@ -445,13 +420,6 @@ export const App: React.FC = () => {
     });
 
     return () => {
-      if (idleTimerId !== null) {
-        if (usedIdleCb && typeof winWithIdle.cancelIdleCallback === 'function') {
-          winWithIdle.cancelIdleCallback(idleTimerId);
-        } else {
-          window.clearTimeout(idleTimerId);
-        }
-      }
       streamAbortRef.current?.abort();
       modalTtsPlayer.stop();
       mirvikReflexEngine.stopActiveClip();

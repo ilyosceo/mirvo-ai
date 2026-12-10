@@ -50,7 +50,8 @@ interface LoadedPocAssets {
   rawBundleHtml: string;
 }
 
-const CUSTOM_PERSONAS_STORAGE_KEY = 'mirvo_poc_custom_personas_v1';
+const LEGACY_CUSTOM_PERSONAS_KEY = 'mirvo_poc_custom_personas_v1';
+const CUSTOM_PERSONAS_STORAGE_KEY = 'mirvo_poc_custom_personas_v2';
 
 const QUICK_ROLE_PRESETS = [
   { slug: 'taksichi', label: 'Taksichi' },
@@ -87,6 +88,7 @@ function cleanBadgeTitle(rawBadge: string): string {
 function loadCachedCustomPersonas(): Record<string, PersonaLessonScript> {
   if (typeof window === 'undefined') return {};
   try {
+    window.localStorage.removeItem(LEGACY_CUSTOM_PERSONAS_KEY);
     const raw = window.localStorage.getItem(CUSTOM_PERSONAS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as Record<string, PersonaLessonScript>;
