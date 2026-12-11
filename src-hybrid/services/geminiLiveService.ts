@@ -28,6 +28,12 @@ export interface VisualLiveSessionConfig {
   runtimeRouter: MirvoRuntimeRouter;
 }
 
+export interface LiveBridgeSessionConfig {
+  topic: string;
+  userContext: string;
+  runtimeRouter: MirvoRuntimeRouter;
+}
+
 const CONSTRAINED_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
 
@@ -43,6 +49,47 @@ ENG QAT'IY MULOQOT QOIDALARI:
    Masalan: "Qara, oddiy batareya bilan lampochkani uladik deylik. Kuchlanishni oshirsam chiroqqa nima bo‘ladi deb o‘ylaysan?"
 3. MA’RUZA O‘QIMA! Har safar MAKSIMUM 1–2 ta qisqa gap ayt va darhol o‘quvchidan qisqa fikr/javob so‘rab suhbatga tort!
 4. O‘quvchi gapni bo‘lsa yoki savol bersa, darhol moslashib tabiiy suhbatni davom ettir.`;
+
+function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
+  const ctxLine = cfg.userContext
+    ? `Foydalanuvchi keltirgan hayotiy misol / kontekst: «${cfg.userContext}».`
+    : 'Foydalanuvchi keltirgan kundalik hayotdan eng tushunarli misol bilan bog‘la.';
+
+  return `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
+
+VAZIFANG (JONLI OVOZLI TUSHUNTIRISH — ANTI-BOREDOM REJIM):
+- Mavzu: «${cfg.topic}».
+- ${ctxLine}
+- Ilk 3 soniyada zerikarli ta’rif emas, aynan foydalanuvchi kontekstiga bog‘liq eng qiziqarli hayotiy ilmoq (hook) bilan darhol gapira boshla!
+- Quruq darslik ohangi, ma’ruza o‘qish, "biroz kuting", "yuklanmoqda", "tayyorlanmoqda", "hozir chizilyapti" kabi so‘zlarni ASLO AYTMA!
+- Jonli, samimiy, tezkor va qiziqarli kundalik o‘zbek tilida, yorqin hayotiy o‘xshatishlar bilan tushuntir.
+
+PRE-MOUNT XAVFSIZLIK QOIDASI (QAT’IY):
+1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
+2. [SIMULATION_READY] va ixcham manifest kelishi bilan, gapni kesmasdan tabiiy ko‘prik qil («mana endi buni ko‘z oldingda jonli ko‘ramiz...») va manifestdagi \`steps\`, \`elements\`, \`params\` hamda \`analogySafe\` \`slots\` orqali \`visual_goto(stepId, "view")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING tarzda ishlatib jonli ko‘rsatib tushuntir!
+3. ${LIVE_MATH_SYSTEM_RULE}`;
+}
+
+function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
+  const safeSlots = Object.entries(manifest.slots || {})
+    .filter(([, sp]) => Boolean(sp && sp.analogySafe))
+    .map(([k, sp]) => ({ slot: k, default: sp.default, maxLen: sp.maxLen }));
+
+  const compact = {
+    titleUz: manifest.titleUz,
+    steps: (manifest.steps || []).map((s) => ({
+      stepId: s.id,
+      titleUz: s.titleUz,
+      intent: s.intent,
+      focus: s.focus,
+      params: s.params,
+    })),
+    elements: manifest.elements || {},
+    params: manifest.params || {},
+    analogySafeSlots: safeSlots,
+  };
+  return JSON.stringify(compact);
+}
 
 function buildVisualRecallToolsAndPrompt(cfg: VisualLiveSessionConfig) {
   const m = cfg.manifest;
@@ -147,8 +194,15 @@ class GeminiFourLiveController {
   private callbacks: GeminiLiveCallbacks = {};
   private extraSubscribers = new Set<GeminiLiveCallbacks>();
   private activeVisualSession: VisualLiveSessionConfig | null = null;
+  private activeBridgeSession: LiveBridgeSessionConfig | null = null;
   private activeRuntimeRouter: MirvoRuntimeRouter | null = null;
   private state: GeminiLiveConnectionState = 'disconnected';
+
+  // Bridge zero-cutoff & silence-guard state
+  private isServerGeneratingTurn = false;
+  private isSimPreparing = false;
+  private silenceNudgeSent = false;
+  private pendingSimulationReadyMsg: string | null = null;
 
   // Playback WebAudio graph (24 kHz PCM16)
   private playCtx: AudioContext | null = null;
@@ -222,6 +276,86 @@ class GeminiFourLiveController {
     }
   }
 
+  /**
+   * Must be called synchronously inside the Submit click/tap handler so mobile Safari/Chrome
+   * unlocks Web Audio playback before the async token & WebSocket handshake completes.
+   */
+  unlockPlaybackAudio() {
+    this.ensurePlaybackContext();
+  }
+
+  /**
+   * Marks whether Flow B (`/api/lesson/prepare` via Gemini 4 Hydrogen) is still in flight
+   * so Safety Guard #2 can send one silent continuation nudge if buffered audio drops < 1.5s.
+   */
+  setSimulationPreparing(preparing: boolean) {
+    this.isSimPreparing = preparing;
+    if (!preparing) {
+      this.silenceNudgeSent = false;
+    }
+  }
+
+  /**
+   * Non-interrupting `[SIMULATION_READY]` + compact manifest injection.
+   * NEVER calls `interruptPlayback()` — queues at the server turn boundary if Gemini is still
+   * streaming a turn, so new PCM chunks append gaplessly onto `this.nextPlayTime`.
+   */
+  injectSimulationReady(manifest: MirvoBundleManifest) {
+    this.isSimPreparing = false;
+    const compactJson = formatCompactManifestForBridge(manifest);
+    const msgText = `[SIMULATION_READY] Interaktiv vizual doska tayyor va ekranga chiqdi (view-only, faqat sen boshqarasan). Hozirgi fikringni uzmasdan tabiiy ravishda vizualga ko‘prik qil («mana endi buni ko‘z oldingda ko‘ramiz...») va quyidagi manifest asosida \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\` toollarini NON_BLOCKING ishlatib qadamma-qadam tushuntir:\n${compactJson}`;
+
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.pendingSimulationReadyMsg = msgText;
+      return;
+    }
+
+    if (this.isServerGeneratingTurn) {
+      // Wait for server's current `turnComplete` (arrives seconds before audio buffer empties!)
+      this.pendingSimulationReadyMsg = msgText;
+      return;
+    }
+
+    this.dispatchNonInterruptingClientTurn(msgText);
+  }
+
+  private dispatchNonInterruptingClientTurn(text: string) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
+    this.isServerGeneratingTurn = true;
+    this.ws.send(
+      JSON.stringify({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
+          turnComplete: true,
+        },
+      })
+    );
+  }
+
+  private maybeSendBridgeSilenceNudge() {
+    if (
+      !this.activeBridgeSession ||
+      !this.isSimPreparing ||
+      this.isServerGeneratingTurn ||
+      this.pendingSimulationReadyMsg ||
+      this.silenceNudgeSent ||
+      !this.ws ||
+      this.ws.readyState !== WebSocket.OPEN
+    ) {
+      return;
+    }
+
+    const remainingBufferedSec = this.playCtx
+      ? Math.max(0, this.nextPlayTime - this.playCtx.currentTime)
+      : 0;
+    if (remainingBufferedSec < 1.5) {
+      this.silenceNudgeSent = true;
+      this.dispatchNonInterruptingClientTurn(
+        '[BRIDGE_CONTINUE] Gap orasida jimlik tushib qolmasin: shu mavzu bo‘yicha kundalik hayotdan yana bitta qisqa, qiziqarli misol keltirib fikringni tabiiy davom ettir. Kutish yoki yuklanish haqida ASLO gapirma va [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.'
+      );
+    }
+  }
+
   private ensurePlaybackContext(): AudioContext {
     if (!this.playCtx) {
       const Ctx =
@@ -247,6 +381,8 @@ class GeminiFourLiveController {
     const samples = new Uint8Array(128);
 
     const tick = () => {
+      this.maybeSendBridgeSilenceNudge();
+
       if (this.scheduledSources.size === 0 || !this.analyser) {
         this.levelRafId = null;
         this.emitSpeaking(false, 0);
@@ -458,6 +594,39 @@ class GeminiFourLiveController {
     return this.prewarmPromise;
   }
 
+  /**
+   * Starts the State 2 `LIVE_BRIDGE` session:
+   * - Mic remains muted (`micMuted = true`) so ambient noise never interrupts Mirvik;
+   * - Registers generic `NON_BLOCKING` visual tools upfront so zero WS reconnect happens on `LIVE_SIM`;
+   * - Opens immediately with a 3-second real-life Uzbek hook tied to `{ topic, userContext }`.
+   */
+  async connectLiveBridge(bridgeSession: LiveBridgeSessionConfig): Promise<boolean> {
+    if (this.state === 'connecting' || this.state === 'connected') {
+      this.disconnect();
+    }
+
+    this.activeBridgeSession = bridgeSession;
+    this.activeVisualSession = null;
+    this.activeRuntimeRouter = bridgeSession.runtimeRouter;
+    this.isServerGeneratingTurn = false;
+    this.isSimPreparing = true;
+    this.silenceNudgeSent = false;
+    this.pendingSimulationReadyMsg = null;
+    this.micMuted = true;
+    this.callbacks.onMicStateChange?.(true);
+
+    return this.openLiveWebSocket({
+      systemText: buildLiveBridgeSystemPrompt(bridgeSession),
+      toolsToRegister: bridgeSession.runtimeRouter.toolsSchema,
+      captureMic: false,
+      onSetupCompletePrompt: `Foydalanuvchi hozir «${bridgeSession.topic}» mavzusini${
+        bridgeSession.userContext
+          ? ` («${bridgeSession.userContext}» hayotiy misoli bilan)`
+          : ''
+      } so‘radi. Darhol ilk 3 soniyada aynan shu hayotiy kontekstdan qiziqarli ilmoq bilan tabiiy og‘zaki o‘zbek tilida tushuntirishni boshla! (Kutish haqida gapirma, visual_* toollarni hali chaqirma!)`,
+    });
+  }
+
   async connect(
     initialGreetingTopic?: string,
     visualSession?: VisualLiveSessionConfig,
@@ -465,13 +634,13 @@ class GeminiFourLiveController {
   ): Promise<boolean> {
     if (this.state === 'connecting' || this.state === 'connected') {
       if (visualSession) {
-        // Reconnect cleanly so new visual tool declarations are bound in setup
         this.disconnect();
       } else {
         return true;
       }
     }
 
+    this.activeBridgeSession = null;
     this.activeVisualSession = visualSession || null;
     this.activeRuntimeRouter = visualSession
       ? visualSession.runtimeRouter
@@ -479,10 +648,43 @@ class GeminiFourLiveController {
           manifest: null,
           getVisualParams: () => this.latestBoardParams,
         });
-    this.ensurePlaybackContext();
-    this.setState('connecting');
+    this.isServerGeneratingTurn = false;
+    this.isSimPreparing = false;
+    this.silenceNudgeSent = false;
+    this.pendingSimulationReadyMsg = null;
     this.micMuted = false;
     this.callbacks.onMicStateChange?.(false);
+
+    const visualSetup = this.activeVisualSession
+      ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
+      : null;
+
+    const firstPrompt = suppressAutoGreeting
+      ? null
+      : this.activeVisualSession
+        ? `1-fazadagi qisqa dars tugadi va mikrofon ochildi! O‘quvchiga (${this.activeVisualSession.personaLabelUz}) 1 ta juda qisqa, samimiy o‘zbekcha gap bilan: "Qaysi joyi mavhum qoldi, bemalol so‘rayver — o‘sha sahnani ochib boshqacha tushuntirib beraman!" deb ayt!`
+        : initialGreetingTopic
+          ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
+          : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
+
+    return this.openLiveWebSocket({
+      systemText: visualSetup
+        ? visualSetup.systemText
+        : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
+      toolsToRegister: visualSetup ? visualSetup.tools : this.activeRuntimeRouter?.toolsSchema,
+      captureMic: true,
+      onSetupCompletePrompt: firstPrompt,
+    });
+  }
+
+  private async openLiveWebSocket(opts: {
+    systemText: string;
+    toolsToRegister?: unknown;
+    captureMic: boolean;
+    onSetupCompletePrompt: string | null;
+  }): Promise<boolean> {
+    this.ensurePlaybackContext();
+    this.setState('connecting');
 
     let token = '';
     let model = 'models/gemini-4-live';
@@ -526,13 +728,6 @@ class GeminiFourLiveController {
       this.ws = ws;
 
       ws.onopen = () => {
-        const visualSetup = this.activeVisualSession
-          ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
-          : null;
-        const toolsToRegister = visualSetup
-          ? visualSetup.tools
-          : this.activeRuntimeRouter?.toolsSchema;
-
         ws.send(
           JSON.stringify({
             setup: {
@@ -545,17 +740,11 @@ class GeminiFourLiveController {
                   },
                 },
               },
-              inputAudioTranscription: {},
+              ...(opts.captureMic ? { inputAudioTranscription: {} } : {}),
               outputAudioTranscription: {},
-              ...(toolsToRegister ? { tools: toolsToRegister } : {}),
+              ...(opts.toolsToRegister ? { tools: opts.toolsToRegister } : {}),
               systemInstruction: {
-                parts: [
-                  {
-                    text: visualSetup
-                      ? visualSetup.systemText
-                      : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
-                  },
-                ],
+                parts: [{ text: opts.systemText }],
               },
             },
           })
@@ -572,25 +761,21 @@ class GeminiFourLiveController {
 
           if (msg.setupComplete !== undefined) {
             this.setState('connected');
-            void this.startMicrophoneCapture();
+            if (opts.captureMic) {
+              void this.startMicrophoneCapture();
+            }
             if (!settled) {
               settled = true;
               resolve(true);
             }
 
-            if (!suppressAutoGreeting) {
-              // Warm human greeting or Phase 2 Q&A opener!
-              const firstPrompt = this.activeVisualSession
-                ? `1-fazadagi qisqa dars tugadi va mikrofon ochildi! O‘quvchiga (${this.activeVisualSession.personaLabelUz}) 1 ta juda qisqa, samimiy o‘zbekcha gap bilan: "Qaysi joyi mavhum qoldi, bemalol so‘rayver — o‘sha sahnani ochib boshqacha tushuntirib beraman!" deb ayt!`
-                : initialGreetingTopic
-                  ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
-                  : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
-              this.sendTextTurn(firstPrompt, true);
+            if (opts.onSetupCompletePrompt) {
+              this.dispatchNonInterruptingClientTurn(opts.onSetupCompletePrompt);
             }
             return;
           }
 
-          // Zero-MCP Non-Blocking Runtime Connectors Handler (< 5 ms synchronous ack + `scheduling: "WHEN_IDLE"`)
+          // Zero-MCP Non-Blocking Runtime Connectors Handler (< 5 ms sync ack)
           const tc = msg.toolCall as
             | {
                 functionCalls?: Array<{
@@ -638,7 +823,7 @@ class GeminiFourLiveController {
 
           if (!sc) return;
 
-          if (sc.interrupted) {
+          if (sc.interrupted && !this.activeBridgeSession) {
             this.interruptPlayback();
           }
 
@@ -661,11 +846,12 @@ class GeminiFourLiveController {
           }
 
           if (sc.turnComplete) {
+            this.isServerGeneratingTurn = false;
             const finalUser = this.userTurnTranscript.trim();
             const finalModel = this.modelTurnTranscript.trim();
             if (finalUser) {
               this.emitUserTranscript(finalUser, true);
-              if (!this.activeVisualSession) {
+              if (!this.activeVisualSession && !this.activeBridgeSession) {
                 this.maybeAutoOpenBoardFromSpeech(finalUser);
               }
             }
@@ -674,6 +860,17 @@ class GeminiFourLiveController {
             }
             this.userTurnTranscript = '';
             this.modelTurnTranscript = '';
+
+            // Zero-cutoff handshake: if [SIMULATION_READY] arrived while server was mid-turn,
+            // dispatch it now while WebAudio buffer is still playing so voice stitches gaplessly!
+            if (this.pendingSimulationReadyMsg) {
+              const queued = this.pendingSimulationReadyMsg;
+              this.pendingSimulationReadyMsg = null;
+              this.dispatchNonInterruptingClientTurn(queued);
+            } else {
+              // Safety Guard #2: check if buffered audio is running dry (< 1.5s) while Hydrogen is still running
+              this.maybeSendBridgeSilenceNudge();
+            }
           }
         } catch {
           // ignore non-JSON frame
@@ -791,6 +988,11 @@ class GeminiFourLiveController {
       void routerToFlush.sessionContext.flushSessionSummary({ reason: 'live_qa_end' });
     }
     this.activeVisualSession = null;
+    this.activeBridgeSession = null;
+    this.isServerGeneratingTurn = false;
+    this.isSimPreparing = false;
+    this.silenceNudgeSent = false;
+    this.pendingSimulationReadyMsg = null;
     this.userTurnTranscript = '';
     this.modelTurnTranscript = '';
     this.setState(errorUz ? 'error' : 'disconnected', errorUz);

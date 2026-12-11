@@ -2,8 +2,11 @@
  * Unified Mirvo Zero-MCP Non-Blocking Runtime Connectors Hub (`src/connectors/index.js`)
  * - Combines `visualConnector`, `mathEvaluator`, and `sessionContext` under a single `< 5 ms`
  *   synchronous / non-blocking Gemini Live tool router.
- * - Declares ALL tools with `behavior: "NON_BLOCKING"` and schedules responses with
- *   `scheduling: "WHEN_IDLE"` (verified via Context7 `/googleapis/js-genai` & live `gemini-4-live` WS).
+ * - Supports manifest-agnostic upfront `NON_BLOCKING` declarations at `t = 0` (`LIVE_BRIDGE`)
+ *   and zero-reconnect late binding via `attachVisualTarget(manifest, controller)` when
+ *   `[SIMULATION_READY]` arrives (`LIVE_SIM`).
+ * - Pre-mount guard: if any `visual_*` tool is called before the iframe is ready, immediately
+ *   returns `{ ok: false, error: "not_ready_yet" }` with `scheduling: "SILENT"` and zero crash.
  */
 
 import { createVisualConnector, rankDidYouMean, sanitizePlainTextLabel } from './visualConnector.js';
@@ -44,37 +47,44 @@ function nowMs() {
 }
 
 /**
- * Builds the non-blocking Gemini Live `tools` declaration array for a loaded `MirvoBundleManifest`
- * (or math-only + session tools when running in open-ended `LiveSandbox` without a Layer-1 manifest).
- *
- * Every declaration strictly sets `behavior: "NON_BLOCKING"` so Mirvik's audio output stream
- * NEVER stalls while the client validates and updates the board.
+ * Builds the topic-agnostic, non-blocking Gemini Live `tools` declaration array.
+ * Pass `includeGenericVisualTools: true` during `LIVE_BRIDGE` so the visual tools are declared
+ * upfront at `t = 0` with ZERO hardcoded topic enums and ZERO WebSocket reconnect when
+ * `manifest.json` arrives later!
  */
-export function buildNonBlockingLiveToolsSchema(manifest = null) {
+export function buildNonBlockingLiveToolsSchema(manifest = null, opts = {}) {
   const declarations = [];
+  const hasManifest = Boolean(manifest && Array.isArray(manifest.steps));
+  const includeVisualTools = hasManifest || Boolean(opts && opts.includeGenericVisualTools);
 
-  if (manifest && Array.isArray(manifest.steps)) {
-    const stepIds = manifest.steps.map((s) => s.id);
-    const elementIds = Object.keys(manifest.elements || {});
-    const safeSlotKeys = Object.entries(manifest.slots || {})
-      .filter(([, spec]) => Boolean(spec && spec.analogySafe))
-      .map(([k]) => k);
+  if (includeVisualTools) {
+    const stepIds = hasManifest ? manifest.steps.map((s) => s.id) : [];
+    const elementIds = hasManifest ? Object.keys(manifest.elements || {}) : [];
+    const safeSlotKeys = hasManifest
+      ? Object.entries(manifest.slots || {})
+          .filter(([, spec]) => Boolean(spec && spec.analogySafe))
+          .map(([k]) => k)
+      : [];
 
     const paramProperties = {};
-    for (const [pk, spec] of Object.entries(manifest.params || {})) {
-      paramProperties[pk] = {
-        type: 'NUMBER',
-        description: `${spec.labelUz} (${spec.min}..${spec.max} ${spec.unit})`,
-      };
+    if (hasManifest) {
+      for (const [pk, spec] of Object.entries(manifest.params || {})) {
+        paramProperties[pk] = {
+          type: 'NUMBER',
+          description: `${spec.labelUz} (${spec.min}..${spec.max} ${spec.unit})`,
+        };
+      }
     }
 
     const labelProperties = {};
-    for (const sk of safeSlotKeys) {
-      const sp = manifest.slots[sk];
-      labelProperties[sk] = {
-        type: 'STRING',
-        description: `Plain-text Uzbek analogy caption for ${sk} (max ${sp.maxLen || 28} chars, no HTML).`,
-      };
+    if (hasManifest) {
+      for (const sk of safeSlotKeys) {
+        const sp = manifest.slots[sk];
+        labelProperties[sk] = {
+          type: 'STRING',
+          description: `Plain-text analogy caption for ${sk} (max ${sp.maxLen || 28} chars, no HTML).`,
+        };
+      }
     }
 
     declarations.push(
@@ -82,18 +92,20 @@ export function buildNonBlockingLiveToolsSchema(manifest = null) {
         name: 'visual_goto',
         behavior: 'NON_BLOCKING',
         description:
-          'Jump the already-loaded visual simulation to a specific checkpoint stepId and optional interaction mode ("view" or "interact") without regenerating the board.',
+          'Jump the mounted interactive simulation to a checkpoint stepId (ONLY call AFTER receiving [SIMULATION_READY]).',
         parameters: {
           type: 'OBJECT',
           properties: {
             stepId: {
               type: 'STRING',
-              description: `Target checkpoint stepId. Valid IDs: ${stepIds.join(', ')}.`,
+              description: hasManifest
+                ? `Target checkpoint stepId. Valid IDs: ${stepIds.join(', ')}.`
+                : 'Target checkpoint stepId from the [SIMULATION_READY] manifest.',
             },
             mode: {
               type: 'STRING',
               enum: ['view', 'interact'],
-              description: 'Optional slider lock mode ("interact" lets the student drag sliders).',
+              description: 'Visual interaction mode (keep "view" during Mirvik-driven presentation).',
             },
           },
           required: ['stepId'],
@@ -103,19 +115,21 @@ export function buildNonBlockingLiveToolsSchema(manifest = null) {
         name: 'visual_highlight',
         behavior: 'NON_BLOCKING',
         description:
-          'Spotlight 1 to 3 visual elements on the board by data-m-id while explaining.',
+          'Spotlight 1 to 3 visual elements by data-m-id while explaining (ONLY call AFTER receiving [SIMULATION_READY]).',
         parameters: {
           type: 'OBJECT',
           properties: {
             ids: {
               type: 'ARRAY',
               items: { type: 'STRING' },
-              description: `Element IDs to highlight. Valid IDs: ${elementIds.join(', ')}.`,
+              description: hasManifest
+                ? `Element IDs to highlight. Valid IDs: ${elementIds.join(', ')}.`
+                : 'Element IDs from the [SIMULATION_READY] manifest elements map.',
             },
             style: {
               type: 'STRING',
               enum: ['pulse', 'ring', 'dim-others'],
-              description: 'Visual highlight treatment (default "dim-others").',
+              description: 'Highlight style ("pulse", "ring", or "dim-others").',
             },
             ttlMs: {
               type: 'NUMBER',
@@ -129,14 +143,14 @@ export function buildNonBlockingLiveToolsSchema(manifest = null) {
         name: 'visual_set_params',
         behavior: 'NON_BLOCKING',
         description:
-          'Smoothly update numeric simulation parameters live on the existing visual board.',
+          'Smoothly animate numeric simulation parameters on the mounted visual (ONLY call AFTER receiving [SIMULATION_READY]).',
         parameters: {
           type: 'OBJECT',
           properties: {
             params: {
               type: 'OBJECT',
-              properties: paramProperties,
-              description: 'Map of parameter keys to numeric values.',
+              ...(Object.keys(paramProperties).length > 0 ? { properties: paramProperties } : {}),
+              description: 'Map of manifest parameter keys to numeric values.',
             },
           },
           required: ['params'],
@@ -146,110 +160,120 @@ export function buildNonBlockingLiveToolsSchema(manifest = null) {
         name: 'visual_set_labels',
         behavior: 'NON_BLOCKING',
         description:
-          'Inject fresh persona-tailored plain-text analogy captions into allowlisted analogySafe slots (scientific *.term slots are immutable).',
+          'Update allowlisted analogySafe plain-text caption slots on the mounted visual (ONLY call AFTER receiving [SIMULATION_READY]).',
         parameters: {
           type: 'OBJECT',
           properties: {
             labels: {
               type: 'OBJECT',
-              properties: labelProperties,
-              description: `Map of allowlisted analogySafe slot keys (${safeSlotKeys.join(', ')}) to short Uzbek plain-text captions.`,
+              ...(Object.keys(labelProperties).length > 0 ? { properties: labelProperties } : {}),
+              description: hasManifest
+                ? `Allowlisted analogySafe slot keys (${safeSlotKeys.join(', ')}) mapped to short plain-text captions.`
+                : 'Map of allowlisted analogySafe slot keys from the [SIMULATION_READY] manifest to short plain-text captions.',
             },
           },
           required: ['labels'],
         },
-      },
-      {
+      }
+    );
+
+    if (hasManifest) {
+      declarations.push({
         name: 'lesson_find_step',
         behavior: 'NON_BLOCKING',
         description:
-          'Fast local search over the loaded lesson manifest by Uzbek/English concept keyword to find the best checkpoint stepId for Phase 3 recall.',
+          'Fast local search over the loaded lesson manifest by concept keywords to find the best checkpoint stepId.',
         parameters: {
           type: 'OBJECT',
           properties: {
             query: {
               type: 'STRING',
-              description: 'Concept or student question keywords (e.g. "qarshilik oshsa", "grafik qiyaligi").',
+              description: 'Concept or question keywords.',
             },
           },
           required: ['query'],
         },
+      });
+    }
+  }
+
+  if (!opts || opts.includeUtilityTools !== false) {
+    declarations.push(
+      {
+        name: 'verify_calculation',
+        behavior: 'NON_BLOCKING',
+        description:
+          'Deterministic local math/physics calculator and student answer verifier (±0.01 tolerance). NEVER check student math in your head — always call verify_calculation first, then respond using its exactResult and hintForMirvik.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            topicId: {
+              type: 'STRING',
+              description: 'Topic key or "expression" for arbitrary formulas.',
+            },
+            inputs: {
+              type: 'OBJECT',
+              description: 'Optional numeric variables; omitted fields fall back to active visual params.',
+            },
+            expression: {
+              type: 'STRING',
+              description: 'Optional formula string when topicId="expression" (evaluated safely without eval).',
+            },
+            userAnswer: {
+              type: 'STRING',
+              description: 'Optional student answer to verify.',
+            },
+            targetVariable: {
+              type: 'STRING',
+              description: 'Optional variable to solve for.',
+            },
+            unit: {
+              type: 'STRING',
+              description: 'Optional expected base unit.',
+            },
+          },
+        },
+      },
+      {
+        name: 'session_get_context',
+        behavior: 'NON_BLOCKING',
+        description:
+          'Instant in-memory read of active personaCluster and usedAnalogies[] so you never repeat an already-used metaphor.',
+        parameters: {
+          type: 'OBJECT',
+          properties: {
+            candidateAnalogy: {
+              type: 'STRING',
+              description: 'Optional new analogy phrase to check against usedAnalogies[].',
+            },
+          },
+        },
       }
     );
   }
-
-  declarations.push(
-    {
-      name: 'verify_calculation',
-      behavior: 'NON_BLOCKING',
-      description:
-        'Deterministic local math/physics calculator and student answer verifier (±0.01 tolerance). NEVER check student math in your head — always call verify_calculation first, then respond using its exactResult and hintForMirvik. Automatically pulls live visual params (e.g. U, R) if omitted from inputs.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          topicId: {
-            type: 'STRING',
-            description: `STEM topic key ("${manifest?.topicKey || 'ohm-law'}", "free-fall", "expression", "two-trains", "uniform-motion", "pythagoras", "linear-function").`,
-          },
-          inputs: {
-            type: 'OBJECT',
-            description:
-              'Optional known variables (e.g. { "U": 12, "R": 8 } or { "t": 2 }). Omitted fields automatically fall back to current MirvoRuntime visual params.',
-          },
-          expression: {
-            type: 'STRING',
-            description:
-              'Optional formula string when topicId="expression" (e.g. "0.5 * m * v^2" or "(U^2) / R"). Evaluated safely without eval.',
-          },
-          userAnswer: {
-            type: 'STRING',
-            description:
-              'Student answer to verify (supports exact numbers, comma decimals "1,5", fractions "3/2", and units "1500 mA").',
-          },
-          targetVariable: {
-            type: 'STRING',
-            description: 'Optional variable to solve for (e.g. "I", "U", "R", "P", "h", "v", "t").',
-          },
-          unit: {
-            type: 'STRING',
-            description: 'Optional expected base unit when evaluating a custom expression (e.g. "A", "V", "m", "s").',
-          },
-        },
-      },
-    },
-    {
-      name: 'session_get_context',
-      behavior: 'NON_BLOCKING',
-      description:
-        'Instant in-memory read of active personaCluster and usedAnalogies[] so you never repeat an already-used metaphor, plus optional candidateAnalogy duplicate check.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          candidateAnalogy: {
-            type: 'STRING',
-            description: 'Optional new analogy phrase to check against usedAnalogies[] before speaking.',
-          },
-        },
-      },
-    }
-  );
 
   return [{ functionDeclarations: declarations }];
 }
 
 /**
  * Creates a unified `< 50 ms` zero-MCP runtime dispatcher wiring all 3 connectors together.
+ * Supports late visual attachment via `attachVisualTarget(manifest, controller)` once the
+ * hidden iframe emits `{ v: 1, type: "ready" }`.
  */
 export function createMirvoRuntimeRouter({
   manifest = null,
   controller = null,
   sessionContext = null,
   getVisualParams = null,
+  includeGenericVisualTools = false,
+  includeUtilityTools = true,
   onVisualMutation,
   onToolExecuted,
 } = {}) {
   const ctxStore = sessionContext || createSessionContext(manifest ? { manifest } : {});
-  const visual = manifest
+  let activeManifest = manifest;
+  let activeController = controller;
+  let visual = manifest
     ? createVisualConnector({
         manifest,
         controller,
@@ -257,21 +281,37 @@ export function createMirvoRuntimeRouter({
       })
     : null;
 
+  function attachVisualTarget(nextManifest, nextController) {
+    activeManifest = nextManifest;
+    activeController = nextController;
+    visual = nextManifest
+      ? createVisualConnector({
+          manifest: nextManifest,
+          controller: nextController,
+          onVisualMutation,
+        })
+      : null;
+  }
+
+  function detachVisualTarget() {
+    activeManifest = null;
+    activeController = null;
+    visual = null;
+  }
+
   function resolveLiveVisualParams() {
     const fromExternal =
       typeof getVisualParams === 'function' ? getVisualParams() || {} : {};
     const fromManifestDefaults = {};
-    if (manifest?.params) {
-      for (const [pk, spec] of Object.entries(manifest.params)) {
-        fromManifestDefaults[pk] = manifest.steps?.[0]?.params?.[pk] ?? spec.default;
+    if (activeManifest?.params) {
+      for (const [pk, spec] of Object.entries(activeManifest.params)) {
+        fromManifestDefaults[pk] = activeManifest.steps?.[0]?.params?.[pk] ?? spec.default;
       }
     }
     const fromLiveRuntime =
-      controller && typeof controller.getLatestState === 'function'
-        ? controller.getLatestState()?.params || {}
+      activeController && typeof activeController.getLatestState === 'function'
+        ? activeController.getLatestState()?.params || {}
         : {};
-    // `visual.getShadowState()` auto-syncs from live runtime after any 420ms host tween settles,
-    // while preserving immediate optimistic updates during batched non-blocking tool calls!
     const fromAuthoritativeVisual = visual ? visual.getShadowState().params : {};
 
     return {
@@ -285,44 +325,49 @@ export function createMirvoRuntimeRouter({
   function executeToolCall(toolName, rawArgs = {}) {
     const t0 = nowMs();
     const args = rawArgs && typeof rawArgs === 'object' ? rawArgs : {};
+    const isVisualTool = toolName.startsWith('visual_') || toolName === 'lesson_find_step';
+
+    // Safety Guard #1: Pre-mount tool guard — never crash or disrupt speech if visual_* arrives early!
+    if (isVisualTool && !visual) {
+      const earlyRes = {
+        ok: false,
+        error: 'not_ready_yet',
+        executionMs: Number(Math.max(0.01, nowMs() - t0).toFixed(3)),
+      };
+      ctxStore.recordToolCall(toolName, earlyRes.executionMs, false);
+      onToolExecuted?.({ toolName, args, response: earlyRes, totalMs: earlyRes.executionMs });
+      return {
+        scheduling: 'SILENT',
+        response: earlyRes,
+      };
+    }
+
     let response;
 
     switch (toolName) {
       case 'visual_goto':
-        response = visual
-          ? visual.visual_goto(args)
-          : { ok: false, error: 'visual_bundle_not_mounted', executionMs: 0.05 };
+        response = visual.visual_goto(args);
         break;
 
       case 'visual_highlight':
-        response = visual
-          ? visual.visual_highlight(args)
-          : { ok: false, error: 'visual_bundle_not_mounted', executionMs: 0.05 };
+        response = visual.visual_highlight(args);
         break;
 
       case 'visual_set_params':
-        response = visual
-          ? visual.visual_set_params(args)
-          : { ok: false, error: 'visual_bundle_not_mounted', executionMs: 0.05 };
+        response = visual.visual_set_params(args);
         break;
 
       case 'visual_set_labels':
-        if (!visual) {
-          response = { ok: false, error: 'visual_bundle_not_mounted', executionMs: 0.05 };
-        } else {
-          response = visual.visual_set_labels(args);
-          if (response.ok && response.updatedLabels) {
-            for (const caption of Object.values(response.updatedLabels)) {
-              ctxStore.recordAnalogyUsed(caption, 'visual_set_labels');
-            }
+        response = visual.visual_set_labels(args);
+        if (response.ok && response.updatedLabels) {
+          for (const caption of Object.values(response.updatedLabels)) {
+            ctxStore.recordAnalogyUsed(caption, 'visual_set_labels');
           }
         }
         break;
 
       case 'lesson_find_step':
-        response = visual
-          ? visual.lesson_find_step(args)
-          : { ok: false, error: 'visual_bundle_not_mounted', executionMs: 0.05 };
+        response = visual.lesson_find_step(args);
         break;
 
       case 'verify_calculation':
@@ -331,7 +376,7 @@ export function createMirvoRuntimeRouter({
             args.topicId ||
             (typeof args.expression === 'string' && args.expression.trim()
               ? 'expression'
-              : manifest?.topicKey || 'ohm-law'),
+              : activeManifest?.topicKey || 'expression'),
           inputs: args.inputs || {},
           fallbackParams: resolveLiveVisualParams(),
           expression: args.expression,
@@ -386,9 +431,17 @@ export function createMirvoRuntimeRouter({
   }
 
   return {
-    toolsSchema: buildNonBlockingLiveToolsSchema(manifest),
+    toolsSchema: buildNonBlockingLiveToolsSchema(manifest, {
+      includeGenericVisualTools,
+      includeUtilityTools,
+    }),
     executeToolCall,
-    visual,
+    attachVisualTarget,
+    detachVisualTarget,
+    isVisualReady: () => Boolean(visual),
+    get visual() {
+      return visual;
+    },
     sessionContext: ctxStore,
     verify_calculation,
   };

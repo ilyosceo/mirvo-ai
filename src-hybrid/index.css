@@ -1,73 +1,137 @@
-/* Brilliant.org + Apple Light Studio Mafs Graph Paper + Mobile Touch-Action Shield */
-.mirvo-hybrid-root {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background-color: #F7F8FC;
-  color: #0F172A;
+/* Mirvo Mobile-Native 3-State Stage CSS (100dvh, GPU-composited transitions, zero tap flash) */
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  background-color: #FAF8F5;
+  color: #161615;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: auto;
 }
 
-.mirvo-hybrid-root h1,
-.mirvo-hybrid-root h2,
-.mirvo-hybrid-root .font-display {
-  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
+.mirvo-root {
+  font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background-color: #FAF8F5;
+  color: #161615;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.mirvo-hybrid-root .MafsView {
-  --mafs-bg: #FFFFFF !important;
-  --mafs-fg: #334155 !important;
-  --mafs-origin-color: rgba(51, 65, 85, 0.55) !important;
-  --mafs-line-color: rgba(148, 163, 184, 0.28) !important;
-  --mafs-line-stroke-dash-style: 3, 3;
-  --grid-line-subdivision-color: rgba(148, 163, 184, 0.14) !important;
-  touch-action: none !important;
-  user-select: none;
-  -webkit-user-select: none;
+.mirvo-entry-shell {
+  min-height: 100dvh;
+  overscroll-behavior-y: auto;
+  padding-top: max(20px, env(safe-area-inset-top));
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+  padding-left: max(18px, env(safe-area-inset-left));
+  padding-right: max(18px, env(safe-area-inset-right));
 }
 
-.mirvo-hybrid-root .MafsView svg text {
-  fill: #475569 !important;
-  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
+.mirvo-live-stage {
+  height: 100dvh;
+  width: 100%;
+  position: relative;
+  overflow: hidden;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  background: radial-gradient(circle at 50% 42%, #FFF9F2 0%, #FAF8F5 55%, #F2EDE4 100%);
 }
 
-/* Crisp Daylight KaTeX Colors + Strict Overflow Visible Shield (ZERO scrollbars!) */
-.mirvo-hybrid-root .katex,
-.mirvo-hybrid-root .katex-display,
-.mirvo-hybrid-root .katex-html {
-  color: #0F172A !important;
-  overflow: visible !important;
+/* Soft drifting ambient background orbs (GPU transform-only, zero repaint) */
+@keyframes mirvoAmbientDriftA {
+  0%, 100% {
+    transform: translate3d(-6%, -4%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6%, 5%, 0) scale(1.08);
+  }
 }
 
-.mirvo-hybrid-root .katex {
-  font-size: 1.03em;
+@keyframes mirvoAmbientDriftB {
+  0%, 100% {
+    transform: translate3d(5%, 6%, 0) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-5%, -5%, 0) scale(0.96);
+  }
 }
 
-.mirvo-hybrid-root .mirvo-katex-cyan .katex,
-.mirvo-hybrid-root .mirvo-katex-cyan .katex * {
-  color: #1D4ED8 !important;
+.mirvo-ambient-orb-a {
+  will-change: transform;
+  animation: mirvoAmbientDriftA 11s ease-in-out infinite;
 }
 
-.mirvo-hybrid-root .mirvo-katex-violet .katex,
-.mirvo-hybrid-root .mirvo-katex-violet .katex * {
-  color: #6D28D9 !important;
+.mirvo-ambient-orb-b {
+  will-change: transform;
+  animation: mirvoAmbientDriftB 14s ease-in-out infinite;
 }
 
-.mirvo-hybrid-root .mirvo-katex-green .katex,
-.mirvo-hybrid-root .mirvo-katex-green .katex * {
-  color: #047857 !important;
+/* Subtle alive breathing idle motion on ENTRY */
+@keyframes mirvoIdleBreathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0) scale(1.025);
+  }
 }
 
-.mirvo-hybrid-root .mirvo-katex-amber .katex,
-.mirvo-hybrid-root .mirvo-katex-amber .katex * {
-  color: #B45309 !important;
+.mirvo-idle-breathe {
+  will-change: transform;
+  animation: mirvoIdleBreathe 3.4s ease-in-out infinite;
 }
 
-.mirvo-hybrid-root .mirvo-katex-bright .katex,
-.mirvo-hybrid-root .mirvo-katex-bright .katex * {
-  color: #0F172A !important;
+/* 500ms GPU-composited transition for pre-mounted simulation reveal */
+.mirvo-sim-layer {
+  will-change: transform, opacity;
+  transition:
+    opacity 500ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.mirvo-hybrid-root .mirvo-katex-white .katex,
-.mirvo-hybrid-root .mirvo-katex-white .katex * {
-  color: #FFFFFF !important;
+.mirvo-sim-layer--hidden {
+  opacity: 0;
+  transform: translate3d(0, 12px, 0) scale(0.97);
+  pointer-events: none;
+}
+
+.mirvo-sim-layer--visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: none; /* View-only Mirvik-driven simulation */
+}
+
+/* 500ms GPU-composited glide from full-screen center to compact floating companion corner */
+.mirvo-companion-anchor {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  will-change: transform, opacity;
+  transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mirvo-companion-anchor--center {
+  transform: translate3d(-50%, -50%, 0) scale(1);
+}
+
+.mirvo-companion-anchor--corner {
+  transform: translate3d(
+      calc(-50% + 50vw - 68px - env(safe-area-inset-right)),
+      calc(-50% + 50dvh - 68px - env(safe-area-inset-bottom)),
+      0
+    )
+    scale(0.46);
+}
+
+@media (max-width: 640px) {
+  .mirvo-companion-anchor--corner {
+    transform: translate3d(
+        calc(-50% + 50vw - 54px - env(safe-area-inset-right)),
+        calc(-50% + 50dvh - 58px - env(safe-area-inset-bottom)),
+        0
+      )
+      scale(0.38);
+  }
 }

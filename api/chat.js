@@ -1,4 +1,239 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 export const maxDuration = 60;
+
+const LESSON_CACHE_FILE = path.join(os.tmpdir(), 'mirvo-lesson-bundle-cache-v1.json');
+const lessonMemoryCache = new Map();
+
+function normalizeLessonCacheKey(topic) {
+  return String(topic || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[‘’ʻʼ`']/g, '')
+    .replace(/[^a-z0-9а-яёўқғҳ]+/gi, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+}
+
+function readLessonCache(cacheKey) {
+  if (!cacheKey) return null;
+  if (lessonMemoryCache.has(cacheKey)) {
+    return lessonMemoryCache.get(cacheKey);
+  }
+  try {
+    if (fs.existsSync(LESSON_CACHE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LESSON_CACHE_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed[cacheKey]) {
+        lessonMemoryCache.set(cacheKey, parsed[cacheKey]);
+        return parsed[cacheKey];
+      }
+    }
+  } catch {
+    // ignore corrupt/unreadable tmp cache
+  }
+  return null;
+}
+
+function writeLessonCache(cacheKey, entry) {
+  if (!cacheKey || !entry) return;
+  lessonMemoryCache.set(cacheKey, entry);
+  try {
+    let store = {};
+    if (fs.existsSync(LESSON_CACHE_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(LESSON_CACHE_FILE, 'utf8'));
+      if (raw && typeof raw === 'object') store = raw;
+    }
+    store[cacheKey] = entry;
+    const keys = Object.keys(store);
+    if (keys.length > 40) {
+      for (const oldKey of keys.slice(0, keys.length - 40)) {
+        delete store[oldKey];
+      }
+    }
+    fs.writeFileSync(LESSON_CACHE_FILE, JSON.stringify(store), 'utf8');
+  } catch {
+    // ignore read-only fs errors; memory cache still serves warm hits
+  }
+}
+
+/**
+ * Safety Guard #4: Strictly validates Hydrogen output before caching or returning to client.
+ * Rejects any bundle missing `MirvoRuntime.define` or a valid `manifest.steps` array.
+ */
+function validatePreparedLessonBundle(html, manifest) {
+  if (typeof html !== 'string' || html.trim().length < 200) {
+    return { valid: false, reason: 'Empty or too-short HTML bundle.' };
+  }
+  if (!/MirvoRuntime\s*\.\s*define\s*\(/i.test(html)) {
+    return { valid: false, reason: 'HTML bundle missing MirvoRuntime.define(...) registration.' };
+  }
+  if (!/<html[\s>]/i.test(html) || !/<\/html>/i.test(html)) {
+    return { valid: false, reason: 'HTML bundle is truncated (missing <html>...</html>).' };
+  }
+  if (!manifest || typeof manifest !== 'object') {
+    return { valid: false, reason: 'Missing manifest JSON object.' };
+  }
+  if (!Array.isArray(manifest.steps) || manifest.steps.length < 2) {
+    return { valid: false, reason: 'manifest.steps must be an array with at least 2 steps.' };
+  }
+  for (const st of manifest.steps) {
+    if (!st || typeof st.id !== 'string' || !st.id.trim()) {
+      return { valid: false, reason: 'Every step in manifest.steps must have a valid id.' };
+    }
+  }
+  if (
+    !manifest.elements ||
+    typeof manifest.elements !== 'object' ||
+    Object.keys(manifest.elements).length < 1
+  ) {
+    return { valid: false, reason: 'manifest.elements must declare at least 1 data-m-id element.' };
+  }
+  return { valid: true };
+}
+
+function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
+  const m = rawManifest && typeof rawManifest === 'object' ? rawManifest : {};
+  const params = {};
+  if (m.params && typeof m.params === 'object') {
+    for (const [k, sp] of Object.entries(m.params)) {
+      if (!sp || typeof sp !== 'object') continue;
+      const min = Number.isFinite(Number(sp.min)) ? Number(sp.min) : 0;
+      const max = Number.isFinite(Number(sp.max)) ? Number(sp.max) : 100;
+      const def = Number.isFinite(Number(sp.default)) ? Number(sp.default) : min;
+      const step = Number.isFinite(Number(sp.step)) && Number(sp.step) > 0 ? Number(sp.step) : 1;
+      params[k] = {
+        labelUz: String(sp.labelUz || k).slice(0, 36),
+        min,
+        max: max > min ? max : min + 10,
+        step,
+        default: Math.min(Math.max(def, min), max > min ? max : min + 10),
+        unit: String(sp.unit || '').slice(0, 12),
+      };
+    }
+  }
+
+  const elements = {};
+  if (m.elements && typeof m.elements === 'object') {
+    for (const [elId, desc] of Object.entries(m.elements)) {
+      const cleanId = String(elId).trim();
+      if (cleanId) elements[cleanId] = String(desc || cleanId).slice(0, 80);
+    }
+  }
+
+  const slots = {};
+  if (m.slots && typeof m.slots === 'object') {
+    for (const [sk, sp] of Object.entries(m.slots)) {
+      if (!sp || typeof sp !== 'object') continue;
+      slots[sk] = {
+        default: String(sp.default || '').slice(0, 40),
+        analogySafe: Boolean(sp.analogySafe),
+        maxLen: Number.isFinite(Number(sp.maxLen)) ? Math.min(44, Math.max(12, Number(sp.maxLen))) : 28,
+      };
+    }
+  }
+
+  const validElIds = new Set(Object.keys(elements));
+  const steps = Array.isArray(m.steps)
+    ? m.steps
+        .filter((s) => s && typeof s === 'object' && typeof s.id === 'string' && s.id.trim())
+        .slice(0, 6)
+        .map((s, idx) => {
+          const stepParams = {};
+          if (s.params && typeof s.params === 'object') {
+            for (const [pk, pv] of Object.entries(s.params)) {
+              if (params[pk] && Number.isFinite(Number(pv))) {
+                stepParams[pk] = Number(pv);
+              }
+            }
+          }
+          const focus = Array.isArray(s.focus)
+            ? s.focus.map((f) => String(f)).filter((f) => validElIds.has(f))
+            : [];
+          return {
+            id: s.id.trim(),
+            titleUz: String(s.titleUz || `${idx + 1}-qadam`).slice(0, 80),
+            intent: String(s.intent || s.titleUz || '').slice(0, 140),
+            focus,
+            params: stepParams,
+          };
+        })
+    : [];
+
+  return {
+    protocol: 1,
+    bundleId: `${topicKey}@hydrogen-v1`,
+    topicKey,
+    titleUz: String(m.titleUz || topicTitle || 'Interaktiv vizual dars').slice(0, 80),
+    params,
+    derived: m.derived && typeof m.derived === 'object' ? m.derived : {},
+    elements,
+    slots,
+    steps,
+  };
+}
+
+function buildHydrogenVisualBundlePrompt() {
+  return `You are an elite zero-dependency SVG/Canvas interactive science & math visualizer engine for Mirvo.
+Generate a bespoke, topic-specific, VIEW-ONLY interactive visual bundle controlled exclusively by Mirvik via \`window.MirvoRuntime\`.
+
+OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
+1) <MANIFEST>
+{
+  "titleUz": "Short Uzbek topic title",
+  "params": {
+    "<paramKey>": { "labelUz": "...", "min": 0, "max": 100, "step": 1, "default": 50, "unit": "..." }
+  },
+  "derived": {
+    "<derivedKey>": { "labelUz": "...", "formula": "...", "unit": "..." }
+  },
+  "elements": {
+    "<el-id-1>": "Short description of SVG/DOM element with data-m-id",
+    "<el-id-2>": "..."
+  },
+  "slots": {
+    "<key>.term": { "default": "Scientific term in Uzbek", "analogySafe": false, "maxLen": 24 },
+    "<key>.caption": { "default": "Short everyday caption in Uzbek", "analogySafe": true, "maxLen": 28 }
+  },
+  "steps": [
+    {
+      "id": "s1-intro",
+      "titleUz": "1-qadam · ...",
+      "intent": "What this visual checkpoint demonstrates",
+      "focus": ["<el-id-1>"],
+      "params": { "<paramKey>": 50 }
+    }
+  ]
+}
+</MANIFEST>
+
+2) <BUNDLE>
+<!DOCTYPE html>
+<html lang="uz">
+...100% self-contained HTML5 + inline CSS + crisp responsive SVG + Vanilla JS...
+</html>
+</BUNDLE>
+
+HARD ARCHITECTURAL RULES:
+1. ZERO EXTERNAL DEPENDENCIES: No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
+2. VIEW-ONLY (NO USER CONTROLS): Do NOT render any <input>, slider, button, quiz, chat box, or control deck! Mirvik drives the entire simulation via \`MirvoRuntime\`.
+3. FULL-VIEWPORT VISUAL STAGE: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`. Keep the SVG clean, generous, modern, editorial, and readable on both mobile (390px) and desktop (1280px).
+4. MANDATORY \`MirvoRuntime.define\` CONTRACT:
+   - Every key in \`manifest.elements\` MUST exist in the SVG/DOM as \`data-m-id="<id>"\`.
+   - Every key in \`manifest.slots\` MUST exist in the SVG/DOM as \`data-m-slot="<slot>"\`.
+   - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
+     \`\`\`js
+     window.MirvoRuntime.define({
+       init: function(root, ctx) { /* optional rAF continuous ambient animation */ },
+       derive: function(params) { /* compute derived numeric values purely from params */ return {}; },
+       render: function(state) { /* update SVG geometry, positions, glow, text readouts purely from state.stepId, state.params, state.derived */ }
+     });
+     \`\`\`
+   - Provide 3 to 5 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` so Mirvik can choreograph the visual step-by-step via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
+5. All visible text inside the SVG must be in clean, natural Uzbek (short labels only, no paragraphs).
+6. ALWAYS close \`</html></BUNDLE>\` cleanly.`;
+}
 
 const DIGIT_WORDS_UZ = [
   'nol',
@@ -510,7 +745,12 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
  * If the current key hits quota (429), auth/billing (401/403), or upstream failure (5xx),
  * automatically cools it down, advances `activeKeyIndex` to the next key, and retries seamlessly!
  */
-async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, streamMode) {
+async function callGeminiHydrogenWithSequentialFailover(
+  modelName,
+  requestBody,
+  streamMode,
+  customTimeoutMs
+) {
   const keys = resolveSequentialGeminiKeys();
   if (keys.length === 0) {
     return { ok: false, missingKeys: true, status: 503, detail: 'No Gemini API keys configured.' };
@@ -526,7 +766,7 @@ async function callGeminiHydrogenWithSequentialFailover(modelName, requestBody, 
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
     const ac = new AbortController();
-    const timeoutMs = streamMode ? 15000 : 24000;
+    const timeoutMs = customTimeoutMs || (streamMode ? 15000 : 28000);
     const connectTimer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const resp = await fetch(url, {
@@ -604,7 +844,8 @@ async function callGeminiWithHighDemandFallback(
     const res = await callGeminiHydrogenWithSequentialFailover(
       candidateModel,
       payloadForModel,
-      streamMode
+      streamMode,
+      opts && opts.timeoutMs ? opts.timeoutMs : undefined
     );
     if (res.ok || res.missingKeys) {
       return res;
@@ -622,6 +863,7 @@ async function callGeminiWithHighDemandFallback(
 export default async function handler(req, res) {
   const urlStr = String(req.url || '');
   const isQueryLiveToken = /[?&]mode=live_token\b/i.test(urlStr);
+  const isQueryLessonPrepare = /[?&]mode=lesson_prepare\b/i.test(urlStr);
 
   if (req.method !== 'POST' && !(req.method === 'GET' && isQueryLiveToken)) {
     res.status(405).json({
@@ -643,6 +885,129 @@ export default async function handler(req, res) {
     }
   }
   body = body || {};
+
+  /* ==========================================================================
+     MODE F: BACKGROUND VISUAL BUNDLE PIPELINE (`POST /api/lesson/prepare`)
+     1) Check cache by normalized topic key (instant hit, zero regeneration).
+     2) On cache miss, invoke `gemini-4-hydrogen` to build a zero-dependency,
+        view-only `MirvoRuntime` HTML/SVG/JS bundle + `manifest.json`.
+     3) Safety Guard #4: ONLY write to cache after validating non-empty HTML
+        containing `MirvoRuntime.define` and a valid `manifest.steps` array.
+     ========================================================================== */
+  if (isQueryLessonPrepare || body.mode === 'lesson_prepare') {
+    const topic = String(body.topic || '').trim().slice(0, 220);
+    const userContext = String(body.userContext || '').trim().slice(0, 280);
+    if (!topic) {
+      res.status(400).json({ ok: false, error: 'Missing topic' });
+      return;
+    }
+
+    const cacheKey = normalizeLessonCacheKey(topic);
+    const cachedHit = readLessonCache(cacheKey);
+    if (cachedHit) {
+      const check = validatePreparedLessonBundle(cachedHit.html, cachedHit.manifest);
+      if (check.valid) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Mirvo-Cache', 'HIT');
+        res.status(200).json({
+          ok: true,
+          status: 'lesson_ready',
+          cached: true,
+          manifest: cachedHit.manifest,
+          html: cachedHit.html,
+        });
+        return;
+      }
+    }
+
+    const preparePayload = {
+      systemInstruction: {
+        parts: [{ text: buildHydrogenVisualBundlePrompt() }],
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Topic: "${topic}"${
+                userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
+              }\nBuild the bespoke, view-only MirvoRuntime SVG visual bundle and compact manifest now.`,
+            },
+          ],
+        },
+      ],
+    };
+
+    const genRes = await callGeminiWithHighDemandFallback(
+      modelName,
+      preparePayload,
+      0.3,
+      false,
+      { timeoutMs: 44000 }
+    );
+
+    if (!genRes.ok) {
+      res.status(genRes.status || 502).json({
+        ok: false,
+        error: genRes.detail || 'Visual generation failed',
+      });
+      return;
+    }
+
+    try {
+      const payload = await genRes.resp.json();
+      const rawText = extractTextFromGeminiCandidate(payload);
+      const manifestMatch = rawText.match(/<MANIFEST[^>]*>([\s\S]*?)<\/MANIFEST>/i);
+      const bundleMatch = rawText.match(/<BUNDLE[^>]*>([\s\S]*?)<\/BUNDLE>/i);
+      const fallbackHtmlMatch = rawText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
+
+      const parsedManifest = manifestMatch ? parseJsonSafe(manifestMatch[1]) : null;
+      const cleanHtml = extractCleanHtml(
+        bundleMatch ? bundleMatch[1] : fallbackHtmlMatch ? fallbackHtmlMatch[1] : ''
+      );
+      const normalizedManifest = normalizePreparedManifest(
+        parsedManifest,
+        cacheKey || 'lesson',
+        topic
+      );
+
+      // Safety Guard #4: strictly validate before caching or returning
+      const validation = validatePreparedLessonBundle(cleanHtml, normalizedManifest);
+      if (!validation.valid) {
+        res.status(502).json({
+          ok: false,
+          error: `Validation failed: ${validation.reason}`,
+        });
+        return;
+      }
+
+      const entry = {
+        manifest: normalizedManifest,
+        html: cleanHtml,
+        cachedAt: Date.now(),
+      };
+      writeLessonCache(cacheKey, entry);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Mirvo-Cache', 'MISS');
+      res.setHeader('X-LLM-Model', genRes.modelUsed || modelName);
+      res.setHeader('X-Key-Slot', `${genRes.keySlot}/${genRes.totalKeys}`);
+      res.status(200).json({
+        ok: true,
+        status: 'lesson_ready',
+        cached: false,
+        manifest: normalizedManifest,
+        html: cleanHtml,
+      });
+      return;
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
 
   /* ==========================================================================
      MODE C: GEMINI 4 LIVE EPHEMERAL AUTH TOKEN (`mode === "live_token"`)

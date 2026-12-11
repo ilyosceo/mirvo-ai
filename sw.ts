@@ -21,8 +21,8 @@ const LESSON_API_CACHE = 'mirvo-lesson-api-v1';
 const PRIMITIVES_3D_CACHE = 'mirvo-3d-primitives-v1';
 const LESSON_ASSETS_CACHE = 'mirvo-lesson-assets-v1';
 const FONTS_CACHE = 'mirvo-fonts-v1';
-const PAGES_CACHE = 'mirvo-pages-v2';
-const POC_ASSETS_CACHE = 'mirvo-poc-v2';
+const PAGES_CACHE = 'mirvo-pages-v3';
+const POC_ASSETS_CACHE = 'mirvo-poc-v3';
 
 // 1. Register NetworkFirst SPA Navigation BEFORE precacheAndRoute so online deploys never serve a stale cached index.html shell!
 const navigationHandler = new NetworkFirst({
@@ -81,11 +81,15 @@ const precacheManifest = self.__WB_MANIFEST || [];
 precacheAndRoute(precacheManifest);
 cleanupOutdatedCaches();
 
-// Clean legacy page cache & pre-warm offline 3D primitives catalog on activation
+// Clean legacy page caches & claim all open clients immediately on activation
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      await caches.delete('mirvo-pages-v1').catch(() => false);
+      await Promise.all([
+        caches.delete('mirvo-pages-v1').catch(() => false),
+        caches.delete('mirvo-pages-v2').catch(() => false),
+        caches.delete('mirvo-poc-v2').catch(() => false),
+      ]);
       await self.clients.claim();
       try {
         const cache = await caches.open(PRIMITIVES_3D_CACHE);

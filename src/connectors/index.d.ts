@@ -5,7 +5,11 @@ import type {
   VisualConnectorInstance,
   VisualMutationSummary,
 } from './visualConnector';
-import type { VerifyCalculationArgs, VerifyCalculationResult } from './mathEvaluator';
+import type {
+  ParsedStudentAnswer,
+  VerifyCalculationArgs,
+  VerifyCalculationResult,
+} from './mathEvaluator';
 import type { SessionContextInstance } from './sessionContext';
 
 export {
@@ -65,16 +69,23 @@ export interface MirvoRuntimeRouter {
     toolName: string,
     rawArgs?: Record<string, unknown>
   ): {
-    scheduling: 'WHEN_IDLE';
+    scheduling: 'WHEN_IDLE' | 'SILENT';
     response: Record<string, unknown>;
   };
-  visual: VisualConnectorInstance | null;
+  attachVisualTarget(
+    nextManifest: MirvoBundleManifest,
+    nextController: VisualHostController
+  ): void;
+  detachVisualTarget(): void;
+  isVisualReady(): boolean;
+  readonly visual: VisualConnectorInstance | null;
   sessionContext: SessionContextInstance;
   verify_calculation: (args: VerifyCalculationArgs) => VerifyCalculationResult;
 }
 
 export function buildNonBlockingLiveToolsSchema(
-  manifest?: MirvoBundleManifest | null
+  manifest?: MirvoBundleManifest | null,
+  opts?: { includeGenericVisualTools?: boolean; includeUtilityTools?: boolean }
 ): Array<{ functionDeclarations: NonBlockingFunctionDeclaration[] }>;
 
 export function createMirvoRuntimeRouter(opts?: {
@@ -82,6 +93,8 @@ export function createMirvoRuntimeRouter(opts?: {
   controller?: VisualHostController | null;
   sessionContext?: SessionContextInstance | null;
   getVisualParams?: () => Record<string, number | string> | null | undefined;
+  includeGenericVisualTools?: boolean;
+  includeUtilityTools?: boolean;
   onVisualMutation?: (mutation: VisualMutationSummary) => void;
   onToolExecuted?: (ev: MirvoToolExecutionEvent) => void;
 }): MirvoRuntimeRouter;

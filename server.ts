@@ -298,6 +298,14 @@ async function startServer() {
   app.post('/api/chat', (req, res) => {
     void chatProxyHandler(req, res);
   });
+  app.post('/api/lesson/prepare', (req, res) => {
+    req.body = { ...(req.body || {}), mode: 'lesson_prepare' };
+    void chatProxyHandler(req, res);
+  });
+  app.all('/api/live-token', (req, res) => {
+    req.body = { ...(req.body || {}), mode: 'live_token' };
+    void chatProxyHandler(req, res);
+  });
   app.post('/api/speak', (req, res) => {
     void speakProxyHandler(req, res);
   });
