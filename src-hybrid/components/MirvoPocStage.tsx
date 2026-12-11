@@ -18,9 +18,12 @@ import {
   Volume2,
   Wrench,
 } from 'lucide-react';
+import {
+  createMirvoRuntimeRouter,
+  createSessionContext,
+} from '../../src/connectors';
 import type {
   MirvoBundleManifest,
-  ParamMap,
   PersonaBeat,
   PersonaLessonScript,
   VisualRuntimeState,
@@ -68,7 +71,7 @@ const PRESET_SLUG_SET = new Set<string>([
 
 const LIVE_QA_SAMPLE_QUESTIONS_UZ = [
   'Qarshilik oshganda nega tok kamayib qolganini boshqacha misolda tushuntirib ber!',
-  'O‘ngdagi grafik chizig‘ining qiyaligi nimani bildiradi?',
+  'U = 12 volt va R = 8 om bo‘lganda tok kuchi 96 amper chiqadimi yoki 1500 mA?',
   'Kuchlanishni ikki baravar oshirsak lampochkaga nima bo‘ladi, doskada ko‘rsat!',
 ] as const;
 
@@ -159,6 +162,7 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const controller = useMemo(() => new VisualHostController(), []);
+  const sessionContext = useMemo(() => createSessionContext(), []);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const cueRafRef = useRef<number | null>(null);
@@ -293,9 +297,10 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
       unsubLive();
       stopAudioEngineOnly();
       geminiLiveController.disconnect();
+      void sessionContext.flushSessionSummary({ reason: 'poc_unmount' });
       controller.destroy();
     };
-  }, [controller, stopAudioEngineOnly]);
+  }, [controller, sessionContext, stopAudioEngineOnly]);
 
   const injectedSrcDoc = useMemo(() => {
     if (!assets) return '';
@@ -434,104 +439,66 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
     [controller]
   );
 
+  // Initialize in-memory sessionContext ONCE whenever active persona script or manifest starts
+  useEffect(() => {
+    if (!assets || !currentScript) return;
+    sessionContext.initSession({
+      manifest: assets.manifest,
+      personaCluster: String(currentScript.personaId),
+      personaLabelUz: currentScript.personaLabelUz,
+      analogySummaryUz: currentScript.analogySummaryUz,
+      initialLabels: currentScript.initialLabels,
+      playedBeats: currentScript.beats.map((b) => ({ stepId: b.stepId, sayUz: b.sayUz })),
+    });
+  }, [assets, currentScript, sessionContext]);
+
   /**
-   * Builds the Phase 2/3 `VisualLiveSessionConfig` binding `Gemini 4 Live` tool-calls
-   * (`visual_recall`, `visual_set_params`, `visual_set_labels`) directly to `VisualHostController`!
+   * Builds the Phase 2/3 `VisualLiveSessionConfig` binding all 3 zero-MCP Non-Blocking Runtime Connectors
+   * (`visualConnector`, `mathEvaluator`, `sessionContext`) in < 5 ms!
    */
   const buildLiveVisualSessionConfig = useCallback(
     (script: PersonaLessonScript): VisualLiveSessionConfig | undefined => {
       if (!assets) return undefined;
       const manifest = assets.manifest;
 
+      const runtimeRouter = createMirvoRuntimeRouter({
+        manifest,
+        controller,
+        sessionContext,
+        onVisualMutation: (mut) => {
+          setPhase('RECALL');
+          if (mut.tool === 'visual_goto') {
+            setRecalledStepLabelUz(`Doskada ochildi: ${mut.titleUz || mut.stepId}`);
+          } else if (mut.tool === 'visual_set_params' && mut.params) {
+            const uVal = mut.params.U ?? 12;
+            const rVal = mut.params.R ?? 4;
+            const iVal = mut.derived?.I ?? Number((uVal / Math.max(0.5, rVal)).toFixed(2));
+            setRecalledStepLabelUz(
+              `Mirvik ko‘rsatkichni o‘zgartirdi: U = ${uVal} V, R = ${rVal} Ω → I = ${iVal} A`
+            );
+          } else if (mut.tool === 'visual_set_labels' && mut.labels) {
+            const firstCap = Object.values(mut.labels)[0];
+            if (firstCap) {
+              setRecalledStepLabelUz(`Yangi o‘xshatish yorlig‘i: «${firstCap}»`);
+            }
+          }
+        },
+        onToolExecuted: ({ toolName, args, response, totalMs }) => {
+          setLastRecalledToolSummary(
+            `[NON_BLOCKING ${totalMs}ms] ${toolName}(${JSON.stringify(args)}) → ok=${String(response.ok)}`
+          );
+        },
+      });
+
       return {
         manifest,
         personaLabelUz: script.personaLabelUz,
         analogySummaryUz: script.analogySummaryUz,
         alreadyPlayedBeats: script.beats.map((b) => ({ stepId: b.stepId, sayUz: b.sayUz })),
-        onToolCommand: (toolName, args) => {
-          setPhase('RECALL');
-
-          if (toolName === 'visual_recall') {
-            const stepId = String(args.stepId || manifest.steps[0].id);
-            const stepSpec = manifest.steps.find((s) => s.id === stepId) || manifest.steps[0];
-            const paramOverrides: ParamMap = {};
-            for (const pk of Object.keys(manifest.params)) {
-              if (typeof args[pk] === 'number' && Number.isFinite(args[pk] as number)) {
-                paramOverrides[pk] = Number(args[pk]);
-              }
-            }
-            const hlIds = Array.isArray(args.highlightIds)
-              ? args.highlightIds.map((x) => String(x)).filter((id) => Boolean(manifest.elements[id]))
-              : stepSpec.focus;
-
-            void controller.goto(stepSpec.id, {
-              transition: 'animate',
-              params: Object.keys(paramOverrides).length > 0 ? paramOverrides : undefined,
-            });
-            if (hlIds.length > 0) {
-              void controller.highlight(hlIds, { style: 'dim-others', ttlMs: 5500 });
-            }
-
-            const finalU = paramOverrides.U ?? stepSpec.params.U ?? 12;
-            const finalR = Math.max(0.5, paramOverrides.R ?? stepSpec.params.R ?? 4);
-            const calcI = Number((finalU / finalR).toFixed(2));
-            const calcP = Number(((finalU * finalU) / finalR).toFixed(1));
-
-            setRecalledStepLabelUz(`Doskada ochildi: ${stepSpec.titleUz}`);
-            setLastRecalledToolSummary(
-              `visual_recall("${stepSpec.id}", [${hlIds.join(', ')}], U=${finalU}V, R=${finalR}Ω → I=${calcI}A)`
-            );
-
-            return {
-              ok: true,
-              stepId: stepSpec.id,
-              highlighted: hlIds,
-              params: { U: finalU, R: finalR },
-              derived: { I: calcI, P: calcP },
-            };
-          }
-
-          if (toolName === 'visual_set_params') {
-            const nextP: ParamMap = {};
-            for (const pk of Object.keys(manifest.params)) {
-              if (typeof args[pk] === 'number' && Number.isFinite(args[pk] as number)) {
-                nextP[pk] = Number(args[pk]);
-              }
-            }
-            void controller.setParams(nextP, 'animate');
-            const cur = controller.getLatestState();
-            const uVal = nextP.U ?? cur?.params.U ?? 12;
-            const rVal = Math.max(0.5, nextP.R ?? cur?.params.R ?? 4);
-            const iVal = Number((uVal / rVal).toFixed(2));
-            setRecalledStepLabelUz(
-              `Mirvik ko‘rsatkichni o‘zgartirdi: U = ${uVal} V, R = ${rVal} Ω → I = ${iVal} A`
-            );
-            setLastRecalledToolSummary(
-              `visual_set_params(U=${uVal}V, R=${rVal}Ω → I=${iVal}A)`
-            );
-            return {
-              ok: true,
-              params: { U: uVal, R: rVal },
-              derived: { I: iVal, P: Number(((uVal * uVal) / rVal).toFixed(1)) },
-            };
-          }
-
-          if (toolName === 'visual_set_labels') {
-            const slotKey = String(args.slotKey || '');
-            const captionUz = String(args.captionUz || '').trim();
-            if (slotKey && captionUz) {
-              void controller.setLabels({ [slotKey]: captionUz });
-              setRecalledStepLabelUz(`Yangi o‘xshatish yorlig‘i: «${captionUz}»`);
-              setLastRecalledToolSummary(`visual_set_labels("${slotKey}" = "${captionUz}")`);
-              return { ok: true, updatedSlot: slotKey, captionUz };
-            }
-          }
-
-          return { ok: true };
-        },
+        runtimeRouter,
       };
     },
-    [assets, controller]
+    [assets, controller, sessionContext]
   );
 
   const connectPhase2LiveVoice = useCallback(

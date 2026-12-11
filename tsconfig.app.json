@@ -23,7 +23,8 @@
     "lib/**/*.ts",
     "types/**/*.ts",
     "src-hybrid/**/*.ts",
-    "src-hybrid/**/*.tsx"
+    "src-hybrid/**/*.tsx",
+    "src/connectors/**/*.d.ts"
   ],
   "exclude": ["node_modules", "dist", "_archive"]
 }

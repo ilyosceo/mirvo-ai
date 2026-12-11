@@ -1,3 +1,7 @@
+import {
+  createMirvoRuntimeRouter,
+  type MirvoRuntimeRouter,
+} from '../../src/connectors';
 import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import type { MirvikMood } from '../types/board';
 
@@ -21,14 +25,14 @@ export interface VisualLiveSessionConfig {
   personaLabelUz: string;
   analogySummaryUz: string;
   alreadyPlayedBeats: Array<{ stepId: string; sayUz: string }>;
-  onToolCommand: (
-    toolName: string,
-    args: Record<string, unknown>
-  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  runtimeRouter: MirvoRuntimeRouter;
 }
 
 const CONSTRAINED_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
+
+export const LIVE_MATH_SYSTEM_RULE =
+  'NEVER check student math in your head — always call `verify_calculation` first, then respond using its `exactResult` and `hintForMirvik`.';
 
 const COLLOQUIAL_UZBEK_LIVE_PROMPT = `Sen MIRVIK — tirik insondek samimiy, jaydari va sodda O‘ZBEK tilida gaplashadigan jonli ustozsan!
 
@@ -42,76 +46,9 @@ ENG QAT'IY MULOQOT QOIDALARI:
 
 function buildVisualRecallToolsAndPrompt(cfg: VisualLiveSessionConfig) {
   const m = cfg.manifest;
-  const stepEnum = m.steps.map((s) => s.id);
   const elEnum = Object.keys(m.elements);
-  const safeSlotEnum = Object.entries(m.slots)
-    .filter(([, sp]) => sp.analogySafe)
-    .map(([k]) => k);
-
-  const paramProps: Record<string, unknown> = {};
-  for (const [pk, spec] of Object.entries(m.params)) {
-    paramProps[pk] = {
-      type: 'NUMBER',
-      description: `${spec.labelUz} (${spec.min}..${spec.max} ${spec.unit})`,
-    };
-  }
-
-  const tools = [
-    {
-      functionDeclarations: [
-        {
-          name: 'visual_recall',
-          description:
-            'Phase 3 Recall: Jump the already-loaded visual board to the relevant checkpoint stepId, highlight key elements, and optionally set parameters to demonstrate an example.',
-          parameters: {
-            type: 'OBJECT',
-            properties: {
-              stepId: {
-                type: 'STRING',
-                enum: stepEnum,
-                description: 'Target checkpoint stepId on the existing visual board.',
-              },
-              highlightIds: {
-                type: 'ARRAY',
-                items: { type: 'STRING', enum: elEnum },
-                description: '1 to 3 element IDs to spotlight while explaining.',
-              },
-              ...paramProps,
-            },
-            required: ['stepId'],
-          },
-        },
-        {
-          name: 'visual_set_params',
-          description: 'Adjust numeric simulation parameters live on the existing visual board.',
-          parameters: {
-            type: 'OBJECT',
-            properties: paramProps,
-          },
-        },
-        {
-          name: 'visual_set_labels',
-          description:
-            'Update a persona analogy caption slot on the visual board when introducing a fresh metaphor.',
-          parameters: {
-            type: 'OBJECT',
-            properties: {
-              slotKey: {
-                type: 'STRING',
-                enum: safeSlotEnum,
-                description: 'Analogy-safe caption slot key.',
-              },
-              captionUz: {
-                type: 'STRING',
-                description: 'Short Uzbek analogy caption (max 36 chars).',
-              },
-            },
-            required: ['slotKey', 'captionUz'],
-          },
-        },
-      ],
-    },
-  ];
+  const usedAnalogies = cfg.runtimeRouter.sessionContext.getUsedAnalogies();
+  const tools = cfg.runtimeRouter.toolsSchema;
 
   const stepsCompact = m.steps
     .map((s) => `- ${s.id}: ${s.titleUz} (${s.intent}) | focus=[${s.focus.join(',')}]`)
@@ -121,6 +58,11 @@ function buildVisualRecallToolsAndPrompt(cfg: VisualLiveSessionConfig) {
     .map((b, i) => `${i + 1}) [${b.stepId}]: "${b.sayUz}"`)
     .join('\n');
 
+  const usedAnalogiesCompact =
+    usedAnalogies.length > 0
+      ? usedAnalogies.map((a) => `• ${a}`).join('\n')
+      : '• (hali qo‘llanmagan)';
+
   const systemText = `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
 
 HOZIRGI DARS KONTEKSTI (2 va 3-FAZA — JONLI SAVOL-JAVOB VA SAHNA QAYTARISH):
@@ -129,12 +71,15 @@ HOZIRGI DARS KONTEKSTI (2 va 3-FAZA — JONLI SAVOL-JAVOB VA SAHNA QAYTARISH):
 - Mavjud doska qadamlari (stepId):
 ${stepsCompact}
 - Element IDlar: ${elEnum.join(', ')}.
-- 1-fazada aytib bo‘lingan gaplar (ularni so‘zma-so‘z QAYTARMA, yangi so‘z va yangi hayotiy o‘xshatish ishlat!):
+- Allaqachon ishlatilgan analogiyalar (BULARNI QAYTA ISHLATMA — yangi hayotiy misol top yoki \`session_get_context\` bilan tekshir!):
+${usedAnalogiesCompact}
+- 1-fazada aytib bo‘lingan gaplar (so‘zma-so‘z qaytarma!):
 ${priorBeatsCompact}
 
-3-FAZA QAT'IY QOIDASI:
-1. Foydalanuvchi biror qismni tushunmaganini aytsa yoki "nega/qanday" deb so‘rasa, DARHOL \`visual_recall\` toolini chaqirib doskani o‘sha \`stepId\` va \`highlightIds\` ga o‘tkaz!
-2. So‘ngra 1–2 ta qisqa, jaydari o‘zbekcha gapda AYNAN «${cfg.personaLabelUz}» hayotidan YANGI misol bilan tushuntir yoki pastdagi ochiq slayderni o‘zi surib ko‘rishga chorla!`;
+NON-BLOCKING RUNTIME KONNEKTOR QOIDALARI (< 50 ms):
+1. O‘quvchi tushunmagan qismni so‘rasa, \`lesson_find_step\` yoki to‘g‘ridan-to‘g‘ri \`visual_goto\` va \`visual_highlight\` toollarini chaqirib doskani kerakli sahnaga o‘tkaz (toollar NON_BLOCKING — ovozingni to‘xtatmasdan ravon gapiraver!).
+2. Parametrlarni o‘zgartirish kerak bo‘lsa \`visual_set_params\`, yangi o‘xshatish yozuvini qo‘yish kerak bo‘lsa \`visual_set_labels\` chaqir.
+3. ${LIVE_MATH_SYSTEM_RULE}`;
 
   return { tools, systemText };
 }
@@ -202,6 +147,7 @@ class GeminiFourLiveController {
   private callbacks: GeminiLiveCallbacks = {};
   private extraSubscribers = new Set<GeminiLiveCallbacks>();
   private activeVisualSession: VisualLiveSessionConfig | null = null;
+  private activeRuntimeRouter: MirvoRuntimeRouter | null = null;
   private state: GeminiLiveConnectionState = 'disconnected';
 
   // Playback WebAudio graph (24 kHz PCM16)
@@ -224,6 +170,7 @@ class GeminiFourLiveController {
   private userTurnTranscript = '';
   private modelTurnTranscript = '';
   private lastBoardTriggeredTopic = '';
+  private latestBoardParams: Record<string, number | string> = {};
   private prewarmedAuth: { token: string; model: string; expiresAt: number } | null = null;
   private prewarmPromise: Promise<void> | null = null;
 
@@ -525,6 +472,12 @@ class GeminiFourLiveController {
     }
 
     this.activeVisualSession = visualSession || null;
+    this.activeRuntimeRouter = visualSession
+      ? visualSession.runtimeRouter
+      : createMirvoRuntimeRouter({
+          manifest: null,
+          getVisualParams: () => this.latestBoardParams,
+        });
     this.ensurePlaybackContext();
     this.setState('connecting');
     this.micMuted = false;
@@ -575,6 +528,9 @@ class GeminiFourLiveController {
         const visualSetup = this.activeVisualSession
           ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
           : null;
+        const toolsToRegister = visualSetup
+          ? visualSetup.tools
+          : this.activeRuntimeRouter?.toolsSchema;
 
         ws.send(
           JSON.stringify({
@@ -590,11 +546,13 @@ class GeminiFourLiveController {
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              ...(visualSetup ? { tools: visualSetup.tools } : {}),
+              ...(toolsToRegister ? { tools: toolsToRegister } : {}),
               systemInstruction: {
                 parts: [
                   {
-                    text: visualSetup ? visualSetup.systemText : COLLOQUIAL_UZBEK_LIVE_PROMPT,
+                    text: visualSetup
+                      ? visualSetup.systemText
+                      : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
                   },
                 ],
               },
@@ -629,7 +587,7 @@ class GeminiFourLiveController {
             return;
           }
 
-          // Phase 3 Live Tool-Call Handler (`visual_recall`, `visual_set_params`, `visual_set_labels`)
+          // Zero-MCP Non-Blocking Runtime Connectors Handler (< 5 ms synchronous ack + `scheduling: "WHEN_IDLE"`)
           const tc = msg.toolCall as
             | {
                 functionCalls?: Array<{
@@ -639,27 +597,19 @@ class GeminiFourLiveController {
                 }>;
               }
             | undefined;
-          if (tc?.functionCalls && tc.functionCalls.length > 0 && this.activeVisualSession) {
-            const functionResponses = await Promise.all(
-              tc.functionCalls.map(async (fc) => {
-                const toolName = String(fc.name || '');
-                const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
-                let resultPayload: Record<string, unknown> = { ok: true };
-                try {
-                  resultPayload = await this.activeVisualSession!.onToolCommand(toolName, args);
-                } catch (e) {
-                  resultPayload = {
-                    ok: false,
-                    error: e instanceof Error ? e.message : String(e),
-                  };
-                }
-                return {
-                  id: fc.id,
-                  name: toolName,
-                  response: resultPayload,
-                };
-              })
-            );
+          if (tc?.functionCalls && tc.functionCalls.length > 0 && this.activeRuntimeRouter) {
+            const router = this.activeRuntimeRouter;
+            const functionResponses = tc.functionCalls.map((fc) => {
+              const toolName = String(fc.name || '');
+              const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+              const executed = router.executeToolCall(toolName, args);
+              return {
+                id: fc.id,
+                name: toolName,
+                scheduling: executed.scheduling,
+                response: executed.response,
+              };
+            });
 
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
               this.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
@@ -787,6 +737,15 @@ class GeminiFourLiveController {
    * so Mirvik sees what's on the board without interrupting!
    */
   sendBoardTelemetryContext(topic: string, payload: Record<string, unknown>) {
+    const numericSnap: Record<string, number | string> = {};
+    for (const [k, v] of Object.entries(payload || {})) {
+      if (typeof v === 'number' || typeof v === 'string') {
+        numericSnap[k] = v;
+      }
+    }
+    if (Object.keys(numericSnap).length > 0) {
+      this.latestBoardParams = { ...this.latestBoardParams, ...numericSnap };
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     this.ws.send(
       JSON.stringify({
@@ -821,6 +780,12 @@ class GeminiFourLiveController {
       } catch {
         // ignore
       }
+    }
+    if (this.activeRuntimeRouter) {
+      const routerToFlush = this.activeRuntimeRouter;
+      this.activeRuntimeRouter = null;
+      // Async post-Q&A flush — runs strictly AFTER live voice conversation ends
+      void routerToFlush.sessionContext.flushSessionSummary({ reason: 'live_qa_end' });
     }
     this.activeVisualSession = null;
     this.userTurnTranscript = '';

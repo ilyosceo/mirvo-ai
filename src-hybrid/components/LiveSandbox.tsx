@@ -1,6 +1,13 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { RefreshCw, Sparkles, Wrench } from 'lucide-react';
+import {
+  createMirvoRuntimeRouter,
+  type MirvoRuntimeRouter,
+} from '../../src/connectors';
+import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
+import { injectMirvoRuntimeSdk } from '../mirvo-runtime/runtimeSdkInline';
+import { VisualHostController } from '../mirvo-runtime/VisualHostController';
 import { requestSandboxAutoFix } from '../services/mirvikLlmService';
 import type { MirvikLookAt } from './MirvikMascot';
 
@@ -10,10 +17,12 @@ export interface LiveSandboxProps {
   title?: string;
   html: string | null;
   isStreaming: boolean;
+  manifest?: MirvoBundleManifest | null;
   lookAtRef?: React.MutableRefObject<MirvikLookAt>;
   onTelemetry?: (payload: Record<string, unknown>) => void;
   onHtmlRepaired?: (fixedHtml: string) => void;
   onRetryDraw?: () => void;
+  onRuntimeRouterReady?: (router: MirvoRuntimeRouter) => void;
 }
 
 const SKETCH_STAGES_UZ = [
@@ -220,12 +229,15 @@ export const LiveSandbox: React.FC<LiveSandboxProps> = ({
   title,
   html,
   isStreaming,
+  manifest = null,
   lookAtRef,
   onTelemetry,
   onHtmlRepaired,
   onRetryDraw,
+  onRuntimeRouterReady,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const hostControllerRef = useRef<VisualHostController | null>(null);
   const [activeHtml, setActiveHtml] = useState<string | null>(html);
   const [isRepairing, setIsRepairing] = useState<boolean>(false);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
@@ -235,10 +247,36 @@ export const LiveSandbox: React.FC<LiveSandboxProps> = ({
     setActiveHtml(html);
   }, [html]);
 
+  useEffect(() => {
+    return () => {
+      hostControllerRef.current?.destroy();
+      hostControllerRef.current = null;
+    };
+  }, []);
+
   const injectedHtml = useMemo(() => {
     if (!activeHtml) return '';
-    return injectSandboxErrorGuard(activeHtml, sessionId);
-  }, [activeHtml, sessionId]);
+    const withGuard = injectSandboxErrorGuard(activeHtml, sessionId);
+    return manifest ? injectMirvoRuntimeSdk(withGuard, manifest) : withGuard;
+  }, [activeHtml, manifest, sessionId]);
+
+  const handleSandboxIframeLoad = useCallback(async () => {
+    if (!manifest || !iframeRef.current) return;
+    hostControllerRef.current?.destroy();
+    const ctrl = new VisualHostController();
+    hostControllerRef.current = ctrl;
+    ctrl.onEvent((ev) => {
+      if (ev.type === 'paramChanged') {
+        onTelemetry?.({ ...ev.params, ...ev.derived });
+      }
+    });
+    await ctrl.connectToIframe(iframeRef.current);
+    const router = createMirvoRuntimeRouter({
+      manifest,
+      controller: ctrl,
+    });
+    onRuntimeRouterReady?.(router);
+  }, [manifest, onRuntimeRouterReady, onTelemetry]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -352,6 +390,7 @@ export const LiveSandbox: React.FC<LiveSandboxProps> = ({
         title={title || topicPrompt}
         sandbox="allow-scripts"
         srcDoc={injectedHtml}
+        onLoad={() => void handleSandboxIframeLoad()}
         className="w-full h-[520px] rounded-b-2xl border-0 bg-[#F8FAFC] block"
       />
 
