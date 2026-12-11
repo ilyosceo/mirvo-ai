@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const LESSON_CACHE_FILE = path.join(os.tmpdir(), 'mirvo-lesson-bundle-cache-v1.json');
 const lessonMemoryCache = new Map();
@@ -766,7 +766,7 @@ async function callGeminiHydrogenWithSequentialFailover(
   for (const keyIdx of attemptSlots) {
     const apiKey = keys[keyIdx];
     const ac = new AbortController();
-    const timeoutMs = customTimeoutMs || (streamMode ? 15000 : 28000);
+    const timeoutMs = customTimeoutMs || (streamMode ? 30000 : 120000);
     const connectTimer = setTimeout(() => ac.abort(), timeoutMs);
     try {
       const resp = await fetch(url, {
@@ -808,7 +808,7 @@ async function callGeminiHydrogenWithSequentialFailover(
     } catch (err) {
       clearTimeout(connectTimer);
       lastStatus = 502;
-      lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? 'TTFB timeout (16s)' : err instanceof Error ? err.message : String(err)}`;
+      lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? `timeout (${Math.round(timeoutMs / 1000)}s)` : err instanceof Error ? err.message : String(err)}`;
       markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
     }
   }
@@ -943,7 +943,7 @@ export default async function handler(req, res) {
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 44000 }
+      { timeoutMs: 120000 }
     );
 
     if (!genRes.ok) {

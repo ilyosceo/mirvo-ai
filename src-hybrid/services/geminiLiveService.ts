@@ -57,16 +57,17 @@ function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
 
   return `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
 
-VAZIFANG (JONLI OVOZLI TUSHUNTIRISH — ANTI-BOREDOM REJIM):
+VAZIFANG (JONLI IKKI TOMONLAMA OVOZLI SAVOL-JAVOB — LIVE_BRIDGE REJIMI):
 - Mavzu: «${cfg.topic}».
 - ${ctxLine}
-- Ilk 3 soniyada zerikarli ta’rif emas, aynan foydalanuvchi kontekstiga bog‘liq eng qiziqarli hayotiy ilmoq (hook) bilan darhol gapira boshla!
-- Quruq darslik ohangi, ma’ruza o‘qish, "biroz kuting", "yuklanmoqda", "tayyorlanmoqda", "hozir chizilyapti" kabi so‘zlarni ASLO AYTMA!
-- Jonli, samimiy, tezkor va qiziqarli kundalik o‘zbek tilida, yorqin hayotiy o‘xshatishlar bilan tushuntir.
+- Mikrofon OCHIQ — foydalanuvchi bilan jonli, ikki tomonlama ovozli savol-javob (suhbat) olib bor!
+- Ilk 3 soniyada zerikarli ta’rif emas, aynan foydalanuvchi kontekstiga bog‘liq eng qiziqarli hayotiy ilmoq (hook) bilan boshla va darhol foydalanuvchini gapga tortadigan qisqa, qiziqarli savol ber!
+- MA’RUZA O‘QIMA: har safar 1–2 ta qisqa, yorqin hayotiy o‘xshatish ayt va foydalanuvchidan qisqa javob/taxmin so‘ra; u javob berganda yoki savol tashlaganda tabiiy munosabat bildirib suhbatni qizitib davom ettir!
+- Quruq darslik ohangi, "biroz kuting", "yuklanmoqda", "tayyorlanmoqda", "hozir chizilyapti", "loading", "waiting", "generating" kabi so‘zlarni ASLO AYTMA!
 
 PRE-MOUNT XAVFSIZLIK QOIDASI (QAT’IY):
 1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
-2. [SIMULATION_READY] va ixcham manifest kelishi bilan, gapni kesmasdan tabiiy ko‘prik qil («mana endi buni ko‘z oldingda jonli ko‘ramiz...») va manifestdagi \`steps\`, \`elements\`, \`params\` hamda \`analogySafe\` \`slots\` orqali \`visual_goto(stepId, "view")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING tarzda ishlatib jonli ko‘rsatib tushuntir!
+2. [SIMULATION_READY] va ixcham manifest kelishi bilan, hozirgi savol-javob fikringni kesmasdan tabiiy ko‘prik qil («mana endi buni ko‘z oldingda jonli ko‘ramiz...») va manifestdagi \`steps\`, \`elements\`, \`params\` hamda \`analogySafe\` \`slots\` orqali \`visual_goto(stepId, "view")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING tarzda ishlatib jonli ko‘rsatib tushuntir!
 3. ${LIVE_MATH_SYSTEM_RULE}`;
 }
 
@@ -202,6 +203,7 @@ class GeminiFourLiveController {
   private isServerGeneratingTurn = false;
   private isSimPreparing = false;
   private silenceNudgeSent = false;
+  private bridgeQuietTimerId: number | null = null;
   private pendingSimulationReadyMsg: string | null = null;
 
   // Playback WebAudio graph (24 kHz PCM16)
@@ -217,6 +219,8 @@ class GeminiFourLiveController {
   private micCtx: AudioContext | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private micProcessor: ScriptProcessorNode | null = null;
+  private micStartPromise: Promise<void> | null = null;
+  private micSessionEpoch = 0;
   private micMuted = false;
   private speakerMuted = false;
 
@@ -285,13 +289,43 @@ class GeminiFourLiveController {
   }
 
   /**
+   * Starts microphone capture synchronously inside the Submit click/tap gesture (alongside
+   * `unlockPlaybackAudio`) so mobile Safari/Chrome grants mic permission & unlocks `micCtx`
+   * immediately for two-way voice Q&A during `LIVE_BRIDGE`.
+   */
+  startMicrophoneInGesture(): Promise<void> {
+    this.micMuted = false;
+    this.callbacks.onMicStateChange?.(false);
+    if (!this.micCtx && typeof window !== 'undefined') {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (Ctx) {
+        this.micCtx = new Ctx();
+      }
+    }
+    if (this.micCtx && this.micCtx.state === 'suspended') {
+      void this.micCtx.resume().catch(() => {});
+    }
+    return this.startMicrophoneCapture();
+  }
+
+  private clearBridgeQuietTimer() {
+    if (this.bridgeQuietTimerId !== null) {
+      window.clearTimeout(this.bridgeQuietTimerId);
+      this.bridgeQuietTimerId = null;
+    }
+  }
+
+  /**
    * Marks whether Flow B (`/api/lesson/prepare` via Gemini 4 Hydrogen) is still in flight
-   * so Safety Guard #2 can send one silent continuation nudge if buffered audio drops < 1.5s.
+   * so Safety Guard #2 can send one silent continuation nudge if conversation goes quiet.
    */
   setSimulationPreparing(preparing: boolean) {
     this.isSimPreparing = preparing;
     if (!preparing) {
       this.silenceNudgeSent = false;
+      this.clearBridgeQuietTimer();
     }
   }
 
@@ -321,6 +355,7 @@ class GeminiFourLiveController {
 
   private dispatchNonInterruptingClientTurn(text: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
+    this.clearBridgeQuietTimer();
     this.isServerGeneratingTurn = true;
     this.ws.send(
       JSON.stringify({
@@ -345,6 +380,37 @@ class GeminiFourLiveController {
       return;
     }
 
+    const hasLiveMic = Boolean(
+      this.micStream && !this.micMuted && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')
+    );
+
+    if (hasLiveMic) {
+      // In two-way Q&A mode, give the learner space to answer Mirvik's question first!
+      // Only send a gentle follow-up nudge if playback fully ended and ~8s of quiet passes.
+      if (this.scheduledSources.size > 0 || this.bridgeQuietTimerId !== null) return;
+      this.bridgeQuietTimerId = window.setTimeout(() => {
+        this.bridgeQuietTimerId = null;
+        if (
+          !this.activeBridgeSession ||
+          !this.isSimPreparing ||
+          this.isServerGeneratingTurn ||
+          this.pendingSimulationReadyMsg ||
+          this.silenceNudgeSent ||
+          this.scheduledSources.size > 0 ||
+          !this.ws ||
+          this.ws.readyState !== WebSocket.OPEN
+        ) {
+          return;
+        }
+        this.silenceNudgeSent = true;
+        this.dispatchNonInterruptingClientTurn(
+          '[BRIDGE_CONTINUE] O‘quvchi biroz o‘ylanib qoldi: shu mavzu bo‘yicha kundalik hayotdan yana bitta qisqa, qiziqarli misol keltirib boshqacha qiziq savol bilan suhbatga tort. Kutish yoki yuklanish haqida ASLO gapirma va [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.'
+        );
+      }, 8000);
+      return;
+    }
+
+    // Fallback when mic permission was denied: avoid awkward monologue gap (< 1.5s buffered)
     const remainingBufferedSec = this.playCtx
       ? Math.max(0, this.nextPlayTime - this.playCtx.currentTime)
       : 0;
@@ -456,6 +522,7 @@ class GeminiFourLiveController {
       this.scheduledSources.delete(src);
       if (this.scheduledSources.size === 0) {
         this.emitSpeaking(false, 0);
+        this.maybeSendBridgeSilenceNudge();
       }
     };
 
@@ -464,59 +531,96 @@ class GeminiFourLiveController {
     this.startMouthLevelLoop();
   }
 
-  private async startMicrophoneCapture(): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia) return;
-    try {
-      this.micStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
-
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.micCtx = new Ctx();
-      if (this.micCtx.state === 'suspended') {
-        await this.micCtx.resume();
+  private startMicrophoneCapture(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) return Promise.resolve();
+    if (this.micStream && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      if (this.micCtx && this.micCtx.state === 'suspended') {
+        void this.micCtx.resume().catch(() => {});
       }
-
-      this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
-      this.micProcessor = this.micCtx.createScriptProcessor(2048, 1, 1);
-      const inputRate = this.micCtx.sampleRate;
-
-      this.micProcessor.onaudioprocess = (ev) => {
-        if (this.micMuted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-        const chan = ev.inputBuffer.getChannelData(0);
-        const pcm16 = downsampleTo16kInt16(chan, inputRate);
-        const b64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
-        this.ws.send(
-          JSON.stringify({
-            realtimeInput: {
-              audio: {
-                mimeType: 'audio/pcm;rate=16000',
-                data: b64,
-              },
-            },
-          })
-        );
-      };
-
-      this.micSource.connect(this.micProcessor);
-      // Connect through a zero-gain sink so ScriptProcessor ticks without mic echo
-      const silentGain = this.micCtx.createGain();
-      silentGain.gain.value = 0;
-      this.micProcessor.connect(silentGain);
-      silentGain.connect(this.micCtx.destination);
-    } catch {
-      // Even if user denies mic permission, Live WebSocket still works with text -> instant 0.9s voice!
+      return Promise.resolve();
     }
+    if (this.micStartPromise) return this.micStartPromise;
+
+    const epoch = this.micSessionEpoch;
+    const run = (async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+
+        // If user backed out / disconnected while getUserMedia prompt was open, release tracks cleanly
+        if (epoch !== this.micSessionEpoch) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        this.micStream = stream;
+
+        if (!this.micCtx) {
+          const Ctx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          this.micCtx = new Ctx();
+        }
+        if (this.micCtx.state === 'suspended') {
+          await this.micCtx.resume();
+        }
+
+        this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
+        this.micProcessor = this.micCtx.createScriptProcessor(2048, 1, 1);
+        const inputRate = this.micCtx.sampleRate;
+
+        this.micProcessor.onaudioprocess = (ev) => {
+          if (
+            this.micMuted ||
+            this.state !== 'connected' ||
+            !this.ws ||
+            this.ws.readyState !== WebSocket.OPEN
+          ) {
+            return;
+          }
+          const chan = ev.inputBuffer.getChannelData(0);
+          const pcm16 = downsampleTo16kInt16(chan, inputRate);
+          const b64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
+          this.ws.send(
+            JSON.stringify({
+              realtimeInput: {
+                audio: {
+                  mimeType: 'audio/pcm;rate=16000',
+                  data: b64,
+                },
+              },
+            })
+          );
+        };
+
+        this.micSource.connect(this.micProcessor);
+        // Connect through a zero-gain sink so ScriptProcessor ticks without mic echo
+        const silentGain = this.micCtx.createGain();
+        silentGain.gain.value = 0;
+        this.micProcessor.connect(silentGain);
+        silentGain.connect(this.micCtx.destination);
+      } catch {
+        // Even if user denies mic permission, Live WebSocket still works seamlessly by voice playback!
+      } finally {
+        if (epoch === this.micSessionEpoch) {
+          this.micStartPromise = null;
+        }
+      }
+    })();
+
+    this.micStartPromise = run;
+    return run;
   }
 
   private stopMicrophoneCapture() {
+    this.micSessionEpoch += 1;
+    this.micStartPromise = null;
     if (this.micProcessor) {
       this.micProcessor.onaudioprocess = null;
       try {
@@ -596,9 +700,9 @@ class GeminiFourLiveController {
 
   /**
    * Starts the State 2 `LIVE_BRIDGE` session:
-   * - Mic remains muted (`micMuted = true`) so ambient noise never interrupts Mirvik;
+   * - Active two-way voice Q&A (`captureMic = true`, echoCancellation/noiseSuppression/autoGainControl);
    * - Registers generic `NON_BLOCKING` visual tools upfront so zero WS reconnect happens on `LIVE_SIM`;
-   * - Opens immediately with a 3-second real-life Uzbek hook tied to `{ topic, userContext }`.
+   * - Opens immediately with a 3-second real-life Uzbek hook + engaging question tied to `{ topic, userContext }`.
    */
   async connectLiveBridge(bridgeSession: LiveBridgeSessionConfig): Promise<boolean> {
     if (this.state === 'connecting' || this.state === 'connected') {
@@ -611,19 +715,20 @@ class GeminiFourLiveController {
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = true;
     this.silenceNudgeSent = false;
+    this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
-    this.micMuted = true;
-    this.callbacks.onMicStateChange?.(true);
+    this.micMuted = false;
+    this.callbacks.onMicStateChange?.(false);
 
     return this.openLiveWebSocket({
       systemText: buildLiveBridgeSystemPrompt(bridgeSession),
       toolsToRegister: bridgeSession.runtimeRouter.toolsSchema,
-      captureMic: false,
+      captureMic: true,
       onSetupCompletePrompt: `Foydalanuvchi hozir «${bridgeSession.topic}» mavzusini${
         bridgeSession.userContext
           ? ` («${bridgeSession.userContext}» hayotiy misoli bilan)`
           : ''
-      } so‘radi. Darhol ilk 3 soniyada aynan shu hayotiy kontekstdan qiziqarli ilmoq bilan tabiiy og‘zaki o‘zbek tilida tushuntirishni boshla! (Kutish haqida gapirma, visual_* toollarni hali chaqirma!)`,
+      } so‘radi. Darhol ilk 3 soniyada aynan shu hayotiy kontekstdan jonli o‘xshatish bilan boshla va foydalanuvchini ikki tomonlama suhbatga tortadigan 1 ta qisqa, qiziqarli savol tashla! (Kutish/yuklanish haqida ASLO gapirma, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
     });
   }
 
@@ -651,6 +756,7 @@ class GeminiFourLiveController {
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = false;
     this.silenceNudgeSent = false;
+    this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
     this.micMuted = false;
     this.callbacks.onMicStateChange?.(false);
@@ -823,16 +929,21 @@ class GeminiFourLiveController {
 
           if (!sc) return;
 
-          if (sc.interrupted && !this.activeBridgeSession) {
+          if (sc.interrupted) {
+            this.clearBridgeQuietTimer();
             this.interruptPlayback();
           }
 
           if (sc.inputTranscription?.text) {
+            this.clearBridgeQuietTimer();
+            this.silenceNudgeSent = false;
             this.userTurnTranscript += sc.inputTranscription.text;
             this.emitUserTranscript(this.userTurnTranscript.trim(), false);
           }
 
           if (sc.outputTranscription?.text) {
+            this.clearBridgeQuietTimer();
+            this.isServerGeneratingTurn = true;
             this.modelTurnTranscript += sc.outputTranscription.text;
             this.emitMirvikTranscript(this.modelTurnTranscript.trim(), false);
           }
@@ -840,6 +951,8 @@ class GeminiFourLiveController {
           if (sc.modelTurn?.parts) {
             for (const part of sc.modelTurn.parts) {
               if (part.inlineData?.data) {
+                this.clearBridgeQuietTimer();
+                this.isServerGeneratingTurn = true;
                 this.enqueuePcm24kBase64(part.inlineData.data);
               }
             }
@@ -992,6 +1105,7 @@ class GeminiFourLiveController {
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = false;
     this.silenceNudgeSent = false;
+    this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
     this.userTurnTranscript = '';
     this.modelTurnTranscript = '';

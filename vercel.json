@@ -1,5 +1,6 @@
 {
   "framework": "vite",
+  "fluid": true,
   "regions": ["iad1"],
   "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npm run build",
@@ -35,6 +36,9 @@
     }
   ],
   "functions": {
+    "api/chat.js": {
+      "maxDuration": 300
+    },
     "api/*.js": {
       "maxDuration": 60
     },

@@ -212,8 +212,9 @@ export const App: React.FC = () => {
       const trimmed = inputValue.trim();
       if (!trimmed) return;
 
-      // Mobile Audio Unlock synchronously inside Submit tap gesture
+      // Mobile Audio + Mic Gesture Unlock synchronously inside Submit tap handler
       geminiLiveController.unlockPlaybackAudio();
+      void geminiLiveController.startMicrophoneInGesture();
 
       const { topic, userContext } = parseTopicAndContext(trimmed);
       const runId = activeRunIdRef.current + 1;
