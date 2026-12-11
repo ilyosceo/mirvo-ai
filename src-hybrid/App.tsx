@@ -22,6 +22,29 @@ interface PreparedVisualBundle {
 }
 
 const IFRAME_READY_TIMEOUT_MS = 3000;
+const PREPARE_RETRY_DELAYS_MS = [1000, 2000] as const;
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function isAbortError(err: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true;
+  return err instanceof DOMException
+    ? err.name === 'AbortError'
+    : Boolean(err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError');
+}
 
 /**
  * Splits a single natural user input into `{ topic, userContext }` without hardcoding any domain.
@@ -182,6 +205,8 @@ export const App: React.FC = () => {
         if (activeRunIdRef.current !== runId) return;
 
         router.attachVisualTarget(bundle.manifest, controller);
+        const latestStepId = controller.getLatestState()?.stepId || bundle.manifest.steps?.[0]?.id || null;
+        geminiLiveController.setCurrentStepId(latestStepId);
         geminiLiveController.injectSimulationReady(bundle.manifest);
         setMirvikMood('eureka');
         setReactionNonce((n) => n + 1);
@@ -243,6 +268,10 @@ export const App: React.FC = () => {
         includeGenericVisualTools: true,
         includeUtilityTools: true,
         onVisualMutation: () => {
+          const stepId = hostControllerRef.current?.getLatestState()?.stepId || null;
+          if (stepId) {
+            geminiLiveController.setCurrentStepId(stepId);
+          }
           setMirvikMood('eureka');
           setReactionNonce((n) => n + 1);
         },
@@ -261,55 +290,80 @@ export const App: React.FC = () => {
         runtimeRouter: router,
       });
 
-      // FLOW B — Completely Decoupled Background Simulation Pipeline (Cache -> Gemini 4 Hydrogen)
+      // FLOW B — Completely Decoupled 100% Fresh From-Scratch Simulation Pipeline (Gemini 4 Hydrogen)
+      // Retries up to 2 times (1s, 2s) on transient network blips — never retries AbortError.
       const ac = new AbortController();
       prepareAbortRef.current = ac;
       geminiLiveController.setSimulationPreparing(true);
 
       void (async () => {
-        try {
-          const resp = await fetch('/api/lesson/prepare', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topic, userContext }),
-            signal: ac.signal,
-          });
-          if (!resp.ok) {
-            if (activeRunIdRef.current === runId) {
-              geminiLiveController.setSimulationPreparing(false);
+        for (let attempt = 0; attempt <= PREPARE_RETRY_DELAYS_MS.length; attempt++) {
+          if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
+          try {
+            const resp = await fetch('/api/lesson/prepare', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ topic, userContext }),
+              signal: ac.signal,
+            });
+            if (!resp.ok) {
+              // Retry transient 5xx responses if attempts remain; otherwise exit cleanly to voice mode
+              if (
+                resp.status >= 500 &&
+                attempt < PREPARE_RETRY_DELAYS_MS.length &&
+                !ac.signal.aborted &&
+                activeRunIdRef.current === runId
+              ) {
+                const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
+                if (okWait) continue;
+                return;
+              }
+              if (activeRunIdRef.current === runId) {
+                geminiLiveController.setSimulationPreparing(false);
+              }
+              return;
             }
-            return;
-          }
-          const data = (await resp.json()) as {
-            ok?: boolean;
-            status?: string;
-            manifest?: MirvoBundleManifest;
-            html?: string;
-          };
-          if (
-            activeRunIdRef.current !== runId ||
-            !data.ok ||
-            data.status !== 'lesson_ready' ||
-            !data.manifest ||
-            !data.html
-          ) {
-            if (activeRunIdRef.current === runId) {
-              geminiLiveController.setSimulationPreparing(false);
+            const data = (await resp.json()) as {
+              ok?: boolean;
+              status?: string;
+              manifest?: MirvoBundleManifest;
+              html?: string;
+            };
+            if (
+              activeRunIdRef.current !== runId ||
+              !data.ok ||
+              data.status !== 'lesson_ready' ||
+              !data.manifest ||
+              !data.html
+            ) {
+              if (activeRunIdRef.current === runId) {
+                geminiLiveController.setSimulationPreparing(false);
+              }
+              return;
             }
-            return;
-          }
 
-          // Mount hidden pre-warm iframe (`opacity: 0`) — layout transitions ONLY after `ready` ack!
-          const srcDoc = injectMirvoRuntimeSdk(data.html, data.manifest);
-          setPreparedBundle({
-            id: `sim-${runId}-${Date.now()}`,
-            manifest: data.manifest,
-            srcDoc,
-          });
-        } catch {
-          // Aborted or network failure: silently stay in LIVE_BRIDGE voice mode (never show broken UI)
-          if (activeRunIdRef.current === runId) {
-            geminiLiveController.setSimulationPreparing(false);
+            // Mount hidden pre-warm iframe (`opacity: 0`) — layout transitions ONLY after `ready` ack!
+            const srcDoc = injectMirvoRuntimeSdk(data.html, data.manifest);
+            setPreparedBundle({
+              id: `sim-${runId}-${Date.now()}`,
+              manifest: data.manifest,
+              srcDoc,
+            });
+            return;
+          } catch (err) {
+            if (isAbortError(err, ac.signal) || activeRunIdRef.current !== runId) {
+              return;
+            }
+            if (attempt < PREPARE_RETRY_DELAYS_MS.length) {
+              const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
+              if (okWait) continue;
+              return;
+            }
+            // Exhausted transient retries: silently stay in LIVE_BRIDGE voice mode (never show broken UI)
+            if (activeRunIdRef.current === runId) {
+              geminiLiveController.setSimulationPreparing(false);
+            }
+            return;
           }
         }
       })();

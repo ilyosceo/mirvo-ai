@@ -36,6 +36,14 @@ export interface LiveBridgeSessionConfig {
 
 const CONSTRAINED_WS_BASE =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
+const RECONNECT_BACKOFF_MS = [300, 800, 1500, 3000, 5000] as const;
+
+interface LiveWebSocketOpenOpts {
+  systemText: string;
+  toolsToRegister?: unknown;
+  captureMic: boolean;
+  onSetupCompletePrompt: string | null;
+}
 
 export const LIVE_MATH_SYSTEM_RULE =
   'NEVER check student math in your head — always call `verify_calculation` first, then respond using its `exactResult` and `hintForMirvik`.';
@@ -205,6 +213,25 @@ class GeminiFourLiveController {
   private silenceNudgeSent = false;
   private bridgeQuietTimerId: number | null = null;
   private pendingSimulationReadyMsg: string | null = null;
+  private simulationReadyManifest: MirvoBundleManifest | null = null;
+  private currentStepId: string | null = null;
+
+  // Bulletproof reconnect & sessionResumption state (zero MediaStream/AudioContext teardown on drop)
+  private intentionalClose = false;
+  private connectionEpoch = 0;
+  private isReconnecting = false;
+  private reconnectInFlight = false;
+  private reconnectAttempt = 0;
+  private reconnectTimerId: number | null = null;
+  private waitingForOnline = false;
+  private onlineListenerBound = false;
+  private lastOpenOpts: LiveWebSocketOpenOpts | null = null;
+  private resumptionHandle: string | null = null;
+  private lastConnectUsedHandle = false;
+  private hasCompletedInitialSetup = false;
+  private pendingGoAwayReconnect = false;
+  private goAwayFallbackTimerId: number | null = null;
+  private recentTranscriptLines: string[] = [];
 
   // Playback WebAudio graph (24 kHz PCM16)
   private playCtx: AudioContext | null = null;
@@ -330,16 +357,212 @@ class GeminiFourLiveController {
   }
 
   /**
+   * Keeps the active simulation checkpoint synced for graceful reconnect fallback context.
+   */
+  setCurrentStepId(stepId: string | null) {
+    if (stepId && stepId.trim()) {
+      this.currentStepId = stepId.trim();
+    }
+  }
+
+  private pushRecentTranscript(speaker: 'User' | 'Mirvik', text: string) {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 130);
+    if (!clean) return;
+    this.recentTranscriptLines.push(`${speaker}: ${clean}`);
+    if (this.recentTranscriptLines.length > 5) {
+      this.recentTranscriptLines = this.recentTranscriptLines.slice(-5);
+    }
+  }
+
+  private clearReconnectTimer() {
+    if (this.reconnectTimerId !== null) {
+      window.clearTimeout(this.reconnectTimerId);
+      this.reconnectTimerId = null;
+    }
+  }
+
+  private clearGoAwayFallbackTimer() {
+    if (this.goAwayFallbackTimerId !== null) {
+      window.clearTimeout(this.goAwayFallbackTimerId);
+      this.goAwayFallbackTimerId = null;
+    }
+  }
+
+  private bindOnlineListener() {
+    if (this.onlineListenerBound || typeof window === 'undefined') return;
+    window.addEventListener('online', this.handleWindowOnline);
+    this.onlineListenerBound = true;
+  }
+
+  private unbindOnlineListener() {
+    if (!this.onlineListenerBound || typeof window === 'undefined') return;
+    window.removeEventListener('online', this.handleWindowOnline);
+    this.onlineListenerBound = false;
+  }
+
+  private handleWindowOnline = () => {
+    if (this.intentionalClose || !this.lastOpenOpts) return;
+    if (this.waitingForOnline || this.reconnectTimerId !== null || this.state !== 'connected') {
+      this.waitingForOnline = false;
+      this.clearReconnectTimer();
+      if (!this.reconnectInFlight) {
+        void this.executeReconnectAttempt();
+      }
+    }
+  };
+
+  private parseDurationSeconds(raw?: string): number | null {
+    if (!raw) return null;
+    const m = String(raw).trim().match(/^(\d+(?:\.\d+)?)s$/i);
+    return m ? Number(m[1]) : null;
+  }
+
+  private buildGracefulRecoveryPrompt(): string {
+    const topic =
+      this.activeBridgeSession?.topic ||
+      this.activeVisualSession?.manifest?.titleUz ||
+      this.simulationReadyManifest?.titleUz ||
+      'joriy mavzu';
+    const userCtx =
+      this.activeBridgeSession?.userContext ||
+      this.activeVisualSession?.personaLabelUz ||
+      '';
+    const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
+    const stepStr = this.currentStepId || 'initial';
+    const transcriptTail =
+      this.recentTranscriptLines.length > 0
+        ? this.recentTranscriptLines.slice(-4).join(' | ')
+        : 'suhbat endigina boshlandi';
+
+    const line1 = `[SESSION_RECOVERED] Topic="${topic}" | Context="${userCtx}" | simulationReady=${simReady} | currentStepId="${stepStr}" | Recent="${transcriptTail}"`;
+    const line2 =
+      'Aloqa bir soniyaga uzilib qayta tiklandi: darsni ASLO boshidan boshlama va uzilish haqida gapirma — oxirgi fikring va savol-javobni tabiiy davom ettir!' +
+      (simReady && this.simulationReadyManifest
+        ? ` Active manifest: ${formatCompactManifestForBridge(this.simulationReadyManifest)}`
+        : '');
+    return `${line1}\n${line2}`;
+  }
+
+  private detachSocketQuietly(ws: WebSocket | null, closeCode?: number) {
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    if (this.ws === ws) {
+      this.ws = null;
+    }
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      try {
+        if (closeCode !== undefined) {
+          ws.close(closeCode);
+        } else {
+          ws.close();
+        }
+      } catch {
+        // ignore close errors on dying socket
+      }
+    }
+  }
+
+  private scheduleReconnect(reason: 'drop' | 'goAway') {
+    if (this.intentionalClose || !this.lastOpenOpts) return;
+
+    // Edge-case guard #2: single-flight guard — never schedule overlapping reconnects
+    if (this.reconnectInFlight || this.reconnectTimerId !== null) return;
+
+    this.isReconnecting = true;
+    this.pendingGoAwayReconnect = false;
+    this.clearGoAwayFallbackTimer();
+    this.isServerGeneratingTurn = false;
+    if (this.state !== 'connecting') {
+      this.setState('connecting');
+    }
+
+    // Edge-case guard #2: pause retries while offline; resume immediately on window 'online'
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.waitingForOnline = true;
+      return;
+    }
+
+    this.waitingForOnline = false;
+    const delayMs =
+      reason === 'goAway'
+        ? 50
+        : RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
+    if (reason === 'drop') {
+      this.reconnectAttempt += 1;
+    }
+
+    this.reconnectTimerId = window.setTimeout(() => {
+      this.reconnectTimerId = null;
+      void this.executeReconnectAttempt();
+    }, delayMs);
+  }
+
+  private async executeReconnectAttempt(): Promise<void> {
+    if (this.intentionalClose || !this.lastOpenOpts || this.reconnectInFlight) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.isReconnecting = true;
+      this.waitingForOnline = true;
+      return;
+    }
+
+    this.reconnectInFlight = true;
+    this.isReconnecting = true;
+    this.clearReconnectTimer();
+    this.clearGoAwayFallbackTimer();
+    this.pendingGoAwayReconnect = false;
+
+    // Quietly close any previous socket without touching MediaStream or AudioContext
+    this.detachSocketQuietly(this.ws, 1000);
+
+    let ok = false;
+    try {
+      ok = await this.openLiveWebSocket(this.lastOpenOpts, true);
+    } finally {
+      this.reconnectInFlight = false;
+    }
+
+    if (!ok && !this.intentionalClose && this.lastOpenOpts && this.state !== 'connected') {
+      this.scheduleReconnect('drop');
+    }
+  }
+
+  private handleUnexpectedSocketDrop(epoch: number, ws: WebSocket, settledBeforeDrop: boolean) {
+    // Stale socket guard: a replaced or intentionally closed socket NEVER disrupts a newer session
+    if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
+      return;
+    }
+
+    this.detachSocketQuietly(ws);
+
+    // If resumption with saved handle was rejected before setupComplete, drop the stale handle
+    // so the immediate next attempt reconnects fresh and injects the compact 2-line recovery context
+    if (!settledBeforeDrop && this.lastConnectUsedHandle) {
+      this.resumptionHandle = null;
+      this.lastConnectUsedHandle = false;
+      this.reconnectAttempt = 0;
+    }
+
+    this.scheduleReconnect('drop');
+  }
+
+  /**
    * Non-interrupting `[SIMULATION_READY]` + compact manifest injection.
    * NEVER calls `interruptPlayback()` — queues at the server turn boundary if Gemini is still
    * streaming a turn, so new PCM chunks append gaplessly onto `this.nextPlayTime`.
    */
   injectSimulationReady(manifest: MirvoBundleManifest) {
     this.isSimPreparing = false;
+    this.simulationReadyManifest = manifest;
+    if (!this.currentStepId && Array.isArray(manifest.steps) && manifest.steps[0]?.id) {
+      this.currentStepId = manifest.steps[0].id;
+    }
     const compactJson = formatCompactManifestForBridge(manifest);
     const msgText = `[SIMULATION_READY] Interaktiv vizual doska tayyor va ekranga chiqdi (view-only, faqat sen boshqarasan). Hozirgi fikringni uzmasdan tabiiy ravishda vizualga ko‘prik qil («mana endi buni ko‘z oldingda ko‘ramiz...») va quyidagi manifest asosida \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\` toollarini NON_BLOCKING ishlatib qadamma-qadam tushuntir:\n${compactJson}`;
 
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
       this.pendingSimulationReadyMsg = msgText;
       return;
     }
@@ -576,9 +799,12 @@ class GeminiFourLiveController {
         const inputRate = this.micCtx.sampleRate;
 
         this.micProcessor.onaudioprocess = (ev) => {
+          // Edge-case guard #1: keep MediaStream & AudioContext alive, but silently drop PCM chunks
+          // whenever the socket is reconnecting or not OPEN so stale audio never queues or throws.
           if (
             this.micMuted ||
             this.state !== 'connected' ||
+            this.isReconnecting ||
             !this.ws ||
             this.ws.readyState !== WebSocket.OPEN
           ) {
@@ -587,16 +813,20 @@ class GeminiFourLiveController {
           const chan = ev.inputBuffer.getChannelData(0);
           const pcm16 = downsampleTo16kInt16(chan, inputRate);
           const b64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
-          this.ws.send(
-            JSON.stringify({
-              realtimeInput: {
-                audio: {
-                  mimeType: 'audio/pcm;rate=16000',
-                  data: b64,
+          try {
+            this.ws.send(
+              JSON.stringify({
+                realtimeInput: {
+                  audio: {
+                    mimeType: 'audio/pcm;rate=16000',
+                    data: b64,
+                  },
                 },
-              },
-            })
-          );
+              })
+            );
+          } catch {
+            // Silently ignore transient send failure during a micro network drop
+          }
         };
 
         this.micSource.connect(this.micProcessor);
@@ -709,6 +939,22 @@ class GeminiFourLiveController {
       this.disconnect();
     }
 
+    this.intentionalClose = false;
+    this.isReconnecting = false;
+    this.reconnectInFlight = false;
+    this.reconnectAttempt = 0;
+    this.waitingForOnline = false;
+    this.clearReconnectTimer();
+    this.clearGoAwayFallbackTimer();
+    this.pendingGoAwayReconnect = false;
+    this.resumptionHandle = null;
+    this.lastConnectUsedHandle = false;
+    this.hasCompletedInitialSetup = false;
+    this.simulationReadyManifest = null;
+    this.currentStepId = null;
+    this.recentTranscriptLines = [];
+    this.bindOnlineListener();
+
     this.activeBridgeSession = bridgeSession;
     this.activeVisualSession = null;
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
@@ -720,7 +966,7 @@ class GeminiFourLiveController {
     this.micMuted = false;
     this.callbacks.onMicStateChange?.(false);
 
-    return this.openLiveWebSocket({
+    const openOpts: LiveWebSocketOpenOpts = {
       systemText: buildLiveBridgeSystemPrompt(bridgeSession),
       toolsToRegister: bridgeSession.runtimeRouter.toolsSchema,
       captureMic: true,
@@ -729,7 +975,9 @@ class GeminiFourLiveController {
           ? ` («${bridgeSession.userContext}» hayotiy misoli bilan)`
           : ''
       } so‘radi. Darhol ilk 3 soniyada aynan shu hayotiy kontekstdan jonli o‘xshatish bilan boshla va foydalanuvchini ikki tomonlama suhbatga tortadigan 1 ta qisqa, qiziqarli savol tashla! (Kutish/yuklanish haqida ASLO gapirma, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
-    });
+    };
+    this.lastOpenOpts = openOpts;
+    return this.openLiveWebSocket(openOpts, false);
   }
 
   async connect(
@@ -744,6 +992,22 @@ class GeminiFourLiveController {
         return true;
       }
     }
+
+    this.intentionalClose = false;
+    this.isReconnecting = false;
+    this.reconnectInFlight = false;
+    this.reconnectAttempt = 0;
+    this.waitingForOnline = false;
+    this.clearReconnectTimer();
+    this.clearGoAwayFallbackTimer();
+    this.pendingGoAwayReconnect = false;
+    this.resumptionHandle = null;
+    this.lastConnectUsedHandle = false;
+    this.hasCompletedInitialSetup = false;
+    this.simulationReadyManifest = visualSession ? visualSession.manifest : null;
+    this.currentStepId = visualSession?.manifest?.steps?.[0]?.id || null;
+    this.recentTranscriptLines = [];
+    this.bindOnlineListener();
 
     this.activeBridgeSession = null;
     this.activeVisualSession = visualSession || null;
@@ -773,28 +1037,29 @@ class GeminiFourLiveController {
           ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
           : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
 
-    return this.openLiveWebSocket({
+    const openOpts: LiveWebSocketOpenOpts = {
       systemText: visualSetup
         ? visualSetup.systemText
         : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
       toolsToRegister: visualSetup ? visualSetup.tools : this.activeRuntimeRouter?.toolsSchema,
       captureMic: true,
       onSetupCompletePrompt: firstPrompt,
-    });
+    };
+    this.lastOpenOpts = openOpts;
+    return this.openLiveWebSocket(openOpts, false);
   }
 
-  private async openLiveWebSocket(opts: {
-    systemText: string;
-    toolsToRegister?: unknown;
-    captureMic: boolean;
-    onSetupCompletePrompt: string | null;
-  }): Promise<boolean> {
+  private async openLiveWebSocket(
+    opts: LiveWebSocketOpenOpts,
+    isReconnect: boolean
+  ): Promise<boolean> {
+    const epoch = ++this.connectionEpoch;
     this.ensurePlaybackContext();
     this.setState('connecting');
 
     let token = '';
     let model = 'models/gemini-4-live';
-    if (this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
+    if (!isReconnect && this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
       token = this.prewarmedAuth.token;
       model = this.prewarmedAuth.model;
       this.prewarmedAuth = null;
@@ -805,6 +1070,9 @@ class GeminiFourLiveController {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'live_token' }),
         });
+        if (this.intentionalClose || epoch !== this.connectionEpoch) {
+          return false;
+        }
         const data = (await resp.json()) as {
           ok?: boolean;
           token?: string;
@@ -812,21 +1080,28 @@ class GeminiFourLiveController {
           studentMessage?: string;
         };
         if (!resp.ok || !data.ok || !data.token) {
-          this.setState(
-            'error',
-            data?.studentMessage || 'Gemini 4 Live tokenini olishda xatolik yuz berdi.'
-          );
+          if (!this.intentionalClose && epoch === this.connectionEpoch) {
+            this.scheduleReconnect('drop');
+          }
           return false;
         }
         token = data.token;
         if (data.model) model = data.model;
       } catch {
-        this.setState('error', 'Internet uzildi — Gemini 4 Live serveriga ulanib bo‘lmadi.');
+        if (!this.intentionalClose && epoch === this.connectionEpoch) {
+          this.scheduleReconnect('drop');
+        }
         return false;
       }
     }
 
+    if (this.intentionalClose || epoch !== this.connectionEpoch) {
+      return false;
+    }
+
     const wsUrl = `${CONSTRAINED_WS_BASE}?access_token=${encodeURIComponent(token)}`;
+    const resumeHandle = isReconnect ? this.resumptionHandle : null;
+    this.lastConnectUsedHandle = Boolean(resumeHandle);
 
     return new Promise<boolean>((resolve) => {
       let settled = false;
@@ -834,6 +1109,10 @@ class GeminiFourLiveController {
       this.ws = ws;
 
       ws.onopen = () => {
+        if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
+          this.detachSocketQuietly(ws, 1000);
+          return;
+        }
         ws.send(
           JSON.stringify({
             setup: {
@@ -846,6 +1125,7 @@ class GeminiFourLiveController {
                   },
                 },
               },
+              sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
               ...(opts.captureMic ? { inputAudioTranscription: {} } : {}),
               outputAudioTranscription: {},
               ...(opts.toolsToRegister ? { tools: opts.toolsToRegister } : {}),
@@ -858,15 +1138,62 @@ class GeminiFourLiveController {
       };
 
       ws.onmessage = async (ev) => {
+        if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
+          return;
+        }
         try {
           const raw =
             typeof ev.data === 'string'
               ? ev.data
               : new TextDecoder().decode(await (ev.data as Blob).arrayBuffer());
+          if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
+            return;
+          }
           const msg = JSON.parse(raw) as Record<string, unknown>;
 
+          // Track Gemini Live sessionResumptionUpdate handles (preserve last valid handle when resumable=false)
+          const sru = msg.sessionResumptionUpdate as
+            | { newHandle?: string; resumable?: boolean }
+            | undefined;
+          if (sru && sru.resumable && typeof sru.newHandle === 'string' && sru.newHandle.trim()) {
+            this.resumptionHandle = sru.newHandle.trim();
+          }
+
+          // Proactive goAway handling: cleanly reconnect before server terminates the socket
+          const goAway = msg.goAway as { timeLeft?: string } | undefined;
+          if (goAway) {
+            const secsLeft = this.parseDurationSeconds(goAway.timeLeft);
+            if (!this.isServerGeneratingTurn || (secsLeft !== null && secsLeft <= 5)) {
+              this.detachSocketQuietly(ws, 1000);
+              this.scheduleReconnect('goAway');
+              return;
+            }
+            this.pendingGoAwayReconnect = true;
+            this.clearGoAwayFallbackTimer();
+            const safeMs = secsLeft !== null ? Math.max(1000, (secsLeft - 3) * 1000) : 4000;
+            this.goAwayFallbackTimerId = window.setTimeout(() => {
+              this.goAwayFallbackTimerId = null;
+              if (
+                !this.intentionalClose &&
+                epoch === this.connectionEpoch &&
+                this.pendingGoAwayReconnect
+              ) {
+                this.detachSocketQuietly(this.ws, 1000);
+                this.scheduleReconnect('goAway');
+              }
+            }, safeMs);
+          }
+
           if (msg.setupComplete !== undefined) {
+            const wasResumedWithHandle = Boolean(resumeHandle);
+            const wasInitialConnect = !this.hasCompletedInitialSetup;
+            this.hasCompletedInitialSetup = true;
+            this.isReconnecting = false;
+            this.waitingForOnline = false;
+            this.reconnectAttempt = 0; // Edge-case guard #2: reset backoff on successful setupComplete
+            this.clearReconnectTimer();
             this.setState('connected');
+
             if (opts.captureMic) {
               void this.startMicrophoneCapture();
             }
@@ -875,8 +1202,25 @@ class GeminiFourLiveController {
               resolve(true);
             }
 
-            if (opts.onSetupCompletePrompt) {
-              this.dispatchNonInterruptingClientTurn(opts.onSetupCompletePrompt);
+            if (wasInitialConnect) {
+              if (opts.onSetupCompletePrompt) {
+                this.dispatchNonInterruptingClientTurn(opts.onSetupCompletePrompt);
+              }
+            } else if (wasResumedWithHandle) {
+              // Seamless handle resumption: Gemini kept exact state — only flush queued [SIMULATION_READY] if any
+              if (this.pendingSimulationReadyMsg) {
+                const queued = this.pendingSimulationReadyMsg;
+                this.pendingSimulationReadyMsg = null;
+                this.dispatchNonInterruptingClientTurn(queued);
+              }
+            } else {
+              // Graceful fallback after fresh reconnect: inject compact 2-line hidden recovery context
+              const queuedSim = this.pendingSimulationReadyMsg;
+              this.pendingSimulationReadyMsg = null;
+              const recovery = this.buildGracefulRecoveryPrompt();
+              this.dispatchNonInterruptingClientTurn(
+                queuedSim ? `${recovery}\n${queuedSim}` : recovery
+              );
             }
             return;
           }
@@ -896,6 +1240,9 @@ class GeminiFourLiveController {
             const functionResponses = tc.functionCalls.map((fc) => {
               const toolName = String(fc.name || '');
               const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+              if (toolName === 'visual_goto' && typeof args.stepId === 'string' && args.stepId.trim()) {
+                this.currentStepId = args.stepId.trim();
+              }
               const executed = router.executeToolCall(toolName, args);
               return {
                 id: fc.id,
@@ -905,8 +1252,8 @@ class GeminiFourLiveController {
               };
             });
 
-            if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-              this.ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
+            if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
             }
             return;
           }
@@ -963,16 +1310,25 @@ class GeminiFourLiveController {
             const finalUser = this.userTurnTranscript.trim();
             const finalModel = this.modelTurnTranscript.trim();
             if (finalUser) {
+              this.pushRecentTranscript('User', finalUser);
               this.emitUserTranscript(finalUser, true);
               if (!this.activeVisualSession && !this.activeBridgeSession) {
                 this.maybeAutoOpenBoardFromSpeech(finalUser);
               }
             }
             if (finalModel) {
+              this.pushRecentTranscript('Mirvik', finalModel);
               this.emitMirvikTranscript(finalModel, true);
             }
             this.userTurnTranscript = '';
             this.modelTurnTranscript = '';
+
+            // If server warned goAway mid-turn, now is the cleanest boundary to swap sockets!
+            if (this.pendingGoAwayReconnect) {
+              this.detachSocketQuietly(ws, 1000);
+              this.scheduleReconnect('goAway');
+              return;
+            }
 
             // Zero-cutoff handshake: if [SIMULATION_READY] arrived while server was mid-turn,
             // dispatch it now while WebAudio buffer is still playing so voice stitches gaplessly!
@@ -991,21 +1347,22 @@ class GeminiFourLiveController {
       };
 
       ws.onerror = () => {
+        const wasSettled = settled;
         if (!settled) {
           settled = true;
           resolve(false);
         }
-        this.disconnect('Gemini 4 Live WebSocket ulanishida xato yuz berdi.');
+        // Accidental drop: DO NOT kill AudioContext, MediaStream, or LIVE_SIM — trigger single-flight auto-reconnect
+        this.handleUnexpectedSocketDrop(epoch, ws, wasSettled);
       };
 
-      ws.onclose = (ev) => {
+      ws.onclose = () => {
+        const wasSettled = settled;
         if (!settled) {
           settled = true;
           resolve(false);
         }
-        if (this.state !== 'disconnected') {
-          this.disconnect(ev.code === 1000 ? undefined : 'Jonli ovozli aloqa yakunlandi.');
-        }
+        this.handleUnexpectedSocketDrop(epoch, ws, wasSettled);
       };
     });
   }
@@ -1080,20 +1437,27 @@ class GeminiFourLiveController {
   }
 
   disconnect(errorUz?: string) {
+    this.intentionalClose = true;
+    this.connectionEpoch += 1;
+    this.isReconnecting = false;
+    this.reconnectInFlight = false;
+    this.reconnectAttempt = 0;
+    this.waitingForOnline = false;
+    this.clearReconnectTimer();
+    this.clearGoAwayFallbackTimer();
+    this.pendingGoAwayReconnect = false;
+    this.unbindOnlineListener();
+    this.lastOpenOpts = null;
+    this.resumptionHandle = null;
+    this.lastConnectUsedHandle = false;
+    this.hasCompletedInitialSetup = false;
+    this.simulationReadyManifest = null;
+    this.currentStepId = null;
+    this.recentTranscriptLines = [];
+
     this.interruptPlayback();
     this.stopMicrophoneCapture();
-    if (this.ws) {
-      const ref = this.ws;
-      this.ws = null;
-      ref.onclose = null;
-      ref.onerror = null;
-      ref.onmessage = null;
-      try {
-        ref.close();
-      } catch {
-        // ignore
-      }
-    }
+    this.detachSocketQuietly(this.ws, 1000);
     if (this.activeRuntimeRouter) {
       const routerToFlush = this.activeRuntimeRouter;
       this.activeRuntimeRouter = null;

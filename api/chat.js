@@ -1,13 +1,6 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-
 export const maxDuration = 300;
 
-const LESSON_CACHE_FILE = path.join(os.tmpdir(), 'mirvo-lesson-bundle-cache-v1.json');
-const lessonMemoryCache = new Map();
-
-function normalizeLessonCacheKey(topic) {
+function normalizeLessonTopicKey(topic) {
   return String(topic || '')
     .trim()
     .toLowerCase()
@@ -17,50 +10,11 @@ function normalizeLessonCacheKey(topic) {
     .slice(0, 72);
 }
 
-function readLessonCache(cacheKey) {
-  if (!cacheKey) return null;
-  if (lessonMemoryCache.has(cacheKey)) {
-    return lessonMemoryCache.get(cacheKey);
-  }
-  try {
-    if (fs.existsSync(LESSON_CACHE_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(LESSON_CACHE_FILE, 'utf8'));
-      if (parsed && typeof parsed === 'object' && parsed[cacheKey]) {
-        lessonMemoryCache.set(cacheKey, parsed[cacheKey]);
-        return parsed[cacheKey];
-      }
-    }
-  } catch {
-    // ignore corrupt/unreadable tmp cache
-  }
-  return null;
-}
-
-function writeLessonCache(cacheKey, entry) {
-  if (!cacheKey || !entry) return;
-  lessonMemoryCache.set(cacheKey, entry);
-  try {
-    let store = {};
-    if (fs.existsSync(LESSON_CACHE_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(LESSON_CACHE_FILE, 'utf8'));
-      if (raw && typeof raw === 'object') store = raw;
-    }
-    store[cacheKey] = entry;
-    const keys = Object.keys(store);
-    if (keys.length > 40) {
-      for (const oldKey of keys.slice(0, keys.length - 40)) {
-        delete store[oldKey];
-      }
-    }
-    fs.writeFileSync(LESSON_CACHE_FILE, JSON.stringify(store), 'utf8');
-  } catch {
-    // ignore read-only fs errors; memory cache still serves warm hits
-  }
-}
-
 /**
- * Safety Guard #4: Strictly validates Hydrogen output before caching or returning to client.
- * Rejects any bundle missing `MirvoRuntime.define` or a valid `manifest.steps` array.
+ * Pragmatic Hydrogen Output Validation:
+ * Strictly validates non-empty HTML, `MirvoRuntime.define(...)`, `<html>...</html>`,
+ * valid `manifest.steps` (>= 2 steps with non-empty ids), and declared `manifest.elements`,
+ * without falsely rejecting dynamically created SVG `data-m-id` attributes.
  */
 function validatePreparedLessonBundle(html, manifest) {
   if (typeof html !== 'string' || html.trim().length < 200) {
@@ -71,6 +25,9 @@ function validatePreparedLessonBundle(html, manifest) {
   }
   if (!/<html[\s>]/i.test(html) || !/<\/html>/i.test(html)) {
     return { valid: false, reason: 'HTML bundle is truncated (missing <html>...</html>).' };
+  }
+  if (!/data-m-id/i.test(html)) {
+    return { valid: false, reason: 'HTML bundle declares zero data-m-id references in markup or script.' };
   }
   if (!manifest || typeof manifest !== 'object') {
     return { valid: false, reason: 'Missing manifest JSON object.' };
@@ -176,7 +133,7 @@ function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
 
 function buildHydrogenVisualBundlePrompt() {
   return `You are an elite zero-dependency SVG/Canvas interactive science & math visualizer engine for Mirvo.
-Generate a bespoke, topic-specific, VIEW-ONLY interactive visual bundle controlled exclusively by Mirvik via \`window.MirvoRuntime\`.
+Generate a 100% FRESH, FROM-SCRATCH, topic-specific, VIEW-ONLY interactive visual bundle controlled exclusively by Mirvik via \`window.MirvoRuntime\`. NEVER reuse generic visual templates or pre-built shells — design the exact geometry, topology, and animation specifically for the requested topic.
 
 OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 1) <MANIFEST>
@@ -215,24 +172,30 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 </html>
 </BUNDLE>
 
-HARD ARCHITECTURAL RULES:
-1. ZERO EXTERNAL DEPENDENCIES: No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
-2. VIEW-ONLY (NO USER CONTROLS): Do NOT render any <input>, slider, button, quiz, chat box, or control deck! Mirvik drives the entire simulation via \`MirvoRuntime\`.
-3. FULL-VIEWPORT VISUAL STAGE: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`. Keep the SVG clean, generous, modern, editorial, and readable on both mobile (390px) and desktop (1280px).
-4. MANDATORY \`MirvoRuntime.define\` CONTRACT:
-   - Every key in \`manifest.elements\` MUST exist in the SVG/DOM as \`data-m-id="<id>"\`.
-   - Every key in \`manifest.slots\` MUST exist in the SVG/DOM as \`data-m-slot="<slot>"\`.
+HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
+1. MANDATORY SCIENTIFIC & TOPOLOGY VERIFICATION BEFORE DRAWING:
+   - Before writing a single SVG path, verify the exact physical, biological, chemical, or mathematical flow direction, node connectivity, chamber/organ/circuit junctions, valve/arrow orientation, causal order, and equation/unit consistency.
+   - NEVER reverse inflows/outflows, skip required junctions, or distort real topology just to make a loop shorter or simpler.
+   - If the user's everyday metaphor/context is slightly loose, keep the relatable analogy flavor in \`analogySafe\` caption slots while keeping the underlying scientific mechanism, flow directions, and math 100% accurate.
+2. STRICT VISUAL GEOMETRY BOUNDARIES:
+   - Use an explicit responsive SVG \`viewBox\` (e.g. \`viewBox="0 0 960 560"\`) with generous safe margins (\`>= 40px\` inset on all 4 sides — keep all shapes and labels inside \`[40..920] × [40..520]\`) so nothing ever clips on mobile (390px) or desktop (1280px).
+   - ZERO text-over-shape or text-over-path overlap: place crisp label badges/callouts in clear open space with high-contrast typography on \`#FAF8F5\` background.
+   - PATH-BOUND MOTION: bind ALL moving flow particles, charges, fluid drops, blood cells, photons, or signals directly to real \`<path id="...">\` SVG trajectories using \`path.getTotalLength()\` and \`path.getPointAtLength(d)\` in \`requestAnimationFrame\` so nothing ever drifts outside walls, pipes, wires, or chambers.
+3. ZERO EXTERNAL DEPENDENCIES & VIEW-ONLY STAGE:
+   - No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
+   - VIEW-ONLY (NO USER CONTROLS): Do NOT render any \`<input>\`, slider, button, quiz, chat box, or control deck! Mirvik drives the entire simulation via \`MirvoRuntime\`.
+   - Full-viewport clean canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`.
+4. CLEAN UZBEK MICRO-LABELS & MANDATORY \`MirvoRuntime.define\` CONTRACT:
+   - All visible text inside the SVG MUST be concise Uzbek micro-labels only (1–4 words per badge, NO paragraphs or walls of text).
+   - Every key in \`manifest.elements\` MUST match an actual DOM/SVG element's \`data-m-id="<id>"\` (either in static SVG or created in \`init()\`), and every key in \`manifest.slots\` MUST match a \`data-m-slot="<slot>"\`.
    - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
-     \`\`\`js
      window.MirvoRuntime.define({
-       init: function(root, ctx) { /* optional rAF continuous ambient animation */ },
-       derive: function(params) { /* compute derived numeric values purely from params */ return {}; },
-       render: function(state) { /* update SVG geometry, positions, glow, text readouts purely from state.stepId, state.params, state.derived */ }
+       init: function(root, ctx) { /* path-bound rAF motion using getPointAtLength() */ },
+       derive: function(params) { /* compute accurate derived numeric values purely from params */ return {}; },
+       render: function(state) { /* update SVG geometry, highlights, values purely from state.stepId, state.params, state.derived */ }
      });
-     \`\`\`
-   - Provide 3 to 5 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` so Mirvik can choreograph the visual step-by-step via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
-5. All visible text inside the SVG must be in clean, natural Uzbek (short labels only, no paragraphs).
-6. ALWAYS close \`</html></BUNDLE>\` cleanly.`;
+   - Provide 3 to 5 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` arrays matching \`manifest.elements\` keys so Mirvik can choreograph via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
+5. ALWAYS close \`</html></BUNDLE>\` cleanly.`;
 }
 
 const DIGIT_WORDS_UZ = [
@@ -887,12 +850,11 @@ export default async function handler(req, res) {
   body = body || {};
 
   /* ==========================================================================
-     MODE F: BACKGROUND VISUAL BUNDLE PIPELINE (`POST /api/lesson/prepare`)
-     1) Check cache by normalized topic key (instant hit, zero regeneration).
-     2) On cache miss, invoke `gemini-4-hydrogen` to build a zero-dependency,
-        view-only `MirvoRuntime` HTML/SVG/JS bundle + `manifest.json`.
-     3) Safety Guard #4: ONLY write to cache after validating non-empty HTML
-        containing `MirvoRuntime.define` and a valid `manifest.steps` array.
+     MODE F: 100% FRESH FROM-SCRATCH VISUAL PIPELINE (`POST /api/lesson/prepare`)
+     STRICT NO-CACHE / NO-TEMPLATE RULE:
+     1) Every single request invokes `gemini-4-hydrogen` fresh from scratch.
+     2) Strictly validates `MirvoRuntime.define`, `<html>...</html>`, and
+        `manifest.steps` before returning to the client.
      ========================================================================== */
   if (isQueryLessonPrepare || body.mode === 'lesson_prepare') {
     const topic = String(body.topic || '').trim().slice(0, 220);
@@ -902,23 +864,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const cacheKey = normalizeLessonCacheKey(topic);
-    const cachedHit = readLessonCache(cacheKey);
-    if (cachedHit) {
-      const check = validatePreparedLessonBundle(cachedHit.html, cachedHit.manifest);
-      if (check.valid) {
-        res.setHeader('Cache-Control', 'no-store');
-        res.setHeader('X-Mirvo-Cache', 'HIT');
-        res.status(200).json({
-          ok: true,
-          status: 'lesson_ready',
-          cached: true,
-          manifest: cachedHit.manifest,
-          html: cachedHit.html,
-        });
-        return;
-      }
-    }
+    const topicKey = normalizeLessonTopicKey(topic) || 'lesson';
 
     const preparePayload = {
       systemInstruction: {
@@ -931,7 +877,7 @@ export default async function handler(req, res) {
             {
               text: `Topic: "${topic}"${
                 userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
-              }\nBuild the bespoke, view-only MirvoRuntime SVG visual bundle and compact manifest now.`,
+              }\nFirst verify exact scientific topology, flow direction, and formulas; then write a 100% fresh from-scratch view-only MirvoRuntime SVG visual bundle (with >=40px safe viewBox margins and path-bound getPointAtLength motion) plus its compact manifest now.`,
             },
           ],
         },
@@ -967,11 +913,11 @@ export default async function handler(req, res) {
       );
       const normalizedManifest = normalizePreparedManifest(
         parsedManifest,
-        cacheKey || 'lesson',
+        topicKey,
         topic
       );
 
-      // Safety Guard #4: strictly validate before caching or returning
+      // Strictly validate before returning (never cache)
       const validation = validatePreparedLessonBundle(cleanHtml, normalizedManifest);
       if (!validation.valid) {
         res.status(502).json({
@@ -981,15 +927,8 @@ export default async function handler(req, res) {
         return;
       }
 
-      const entry = {
-        manifest: normalizedManifest,
-        html: cleanHtml,
-        cachedAt: Date.now(),
-      };
-      writeLessonCache(cacheKey, entry);
-
       res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Mirvo-Cache', 'MISS');
+      res.setHeader('X-Mirvo-Cache', 'BYPASS');
       res.setHeader('X-LLM-Model', genRes.modelUsed || modelName);
       res.setHeader('X-Key-Slot', `${genRes.keySlot}/${genRes.totalKeys}`);
       res.status(200).json({
