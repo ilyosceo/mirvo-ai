@@ -484,8 +484,26 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
           }
         },
         onToolExecuted: ({ toolName, args, response, totalMs }) => {
-          setLastRecalledToolSummary(
-            `[NON_BLOCKING ${totalMs}ms] ${toolName}(${JSON.stringify(args)}) → ok=${String(response.ok)}`
+          const badgeLine =
+            toolName === 'verify_calculation'
+              ? `[NON_BLOCKING ${totalMs}ms] verify_calculation → exact=${String(response.exactResult)}${String(response.unit || '')}, correct=${String(response.isCorrect)}${response.mistakeType ? `, mistake=${String(response.mistakeType)}` : ''}`
+              : `[NON_BLOCKING ${totalMs}ms] ${toolName}(${JSON.stringify(args)}) → ok=${String(response.ok)}`;
+          setLastRecalledToolSummary((prev) =>
+            prev && !prev.includes(toolName) ? `${badgeLine} · ${prev}` : badgeLine
+          );
+          setTraces((prev) =>
+            [
+              {
+                id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                timestamp: Date.now(),
+                direction: 'ack' as const,
+                summary: badgeLine,
+                ok: Boolean(response.ok),
+                latencyMs: totalMs,
+                payload: { toolName, args, response },
+              },
+              ...prev,
+            ].slice(0, 60)
           );
         },
       });
@@ -502,14 +520,17 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
   );
 
   const connectPhase2LiveVoice = useCallback(
-    async (scriptOverride?: PersonaLessonScript): Promise<boolean> => {
+    async (
+      scriptOverride?: PersonaLessonScript,
+      suppressAutoGreeting = false
+    ): Promise<boolean> => {
       const script = scriptOverride || currentScript;
       if (!script) return false;
       await controller.setMode('interact');
       setLiveUserTranscript('');
       setLiveMirvikTranscript('');
       const cfg = buildLiveVisualSessionConfig(script);
-      return geminiLiveController.connect(undefined, cfg);
+      return geminiLiveController.connect(undefined, cfg, suppressAutoGreeting);
     },
     [buildLiveVisualSessionConfig, controller, currentScript]
   );
@@ -717,11 +738,11 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
         setPhase('QA');
       }
       if (geminiLiveController.getState() !== 'connected') {
-        const ok = await connectPhase2LiveVoice();
+        const ok = await connectPhase2LiveVoice(undefined, true);
         if (!ok) return;
-        await new Promise((r) => window.setTimeout(r, 350));
       }
       setLiveUserTranscript(q);
+      setLiveMirvikTranscript('');
       geminiLiveController.sendTextTurn(q, false);
     },
     [connectPhase2LiveVoice, isPlayingLesson, phase]
@@ -979,7 +1000,7 @@ export const MirvoPocStage: React.FC<MirvoPocStageProps> = ({
                   </div>
                 )}
 
-                {liveConnState === 'connected' && (liveMirvikTranscript || liveUserTranscript) ? (
+                {phase !== 'LESSON' && (liveMirvikTranscript || liveUserTranscript) ? (
                   <div className="rounded-lg bg-[#F0FDFA] border border-[#99F6E4] px-2.5 py-1 text-xs text-[#134E4A] leading-snug">
                     {liveUserTranscript && (
                       <span className="text-[11px] text-[#0F766E] font-semibold mr-2">

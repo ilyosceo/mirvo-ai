@@ -77,9 +77,9 @@ ${usedAnalogiesCompact}
 ${priorBeatsCompact}
 
 NON-BLOCKING RUNTIME KONNEKTOR QOIDALARI (< 50 ms):
-1. O‘quvchi tushunmagan qismni so‘rasa, \`lesson_find_step\` yoki to‘g‘ridan-to‘g‘ri \`visual_goto\` va \`visual_highlight\` toollarini chaqirib doskani kerakli sahnaga o‘tkaz (toollar NON_BLOCKING — ovozingni to‘xtatmasdan ravon gapiraver!).
-2. Parametrlarni o‘zgartirish kerak bo‘lsa \`visual_set_params\`, yangi o‘xshatish yozuvini qo‘yish kerak bo‘lsa \`visual_set_labels\` chaqir.
-3. ${LIVE_MATH_SYSTEM_RULE}`;
+1. ${LIVE_MATH_SYSTEM_RULE} (O‘quvchi savolida BIRORTA SON, HISOB-KITOB yoki BIRLIK — volt, om, amper, mA, metr, soniya — qatnashsa, ALBATTA \`verify_calculation\` toolini chaqir!)
+2. O‘quvchi tushunmagan qismni so‘rasa, \`verify_calculation\` bilan birga \`visual_goto\` yoki \`lesson_find_step\` va \`visual_highlight\` toollarini chaqirib doskani kerakli sahnaga o‘tkaz (barcha toollar NON_BLOCKING — ovozingni uzmasdan ravon gapiraver!).
+3. Parametrlarni o‘zgartirish kerak bo‘lsa \`visual_set_params\`, yangi o‘xshatish yozuvini qo‘yish kerak bo‘lsa \`visual_set_labels\` chaqir.`;
 
   return { tools, systemText };
 }
@@ -460,7 +460,8 @@ class GeminiFourLiveController {
 
   async connect(
     initialGreetingTopic?: string,
-    visualSession?: VisualLiveSessionConfig
+    visualSession?: VisualLiveSessionConfig,
+    suppressAutoGreeting = false
   ): Promise<boolean> {
     if (this.state === 'connecting' || this.state === 'connected') {
       if (visualSession) {
@@ -577,13 +578,15 @@ class GeminiFourLiveController {
               resolve(true);
             }
 
-            // Warm human greeting or Phase 2 Q&A opener!
-            const firstPrompt = this.activeVisualSession
-              ? `1-fazadagi qisqa dars tugadi va mikrofon ochildi! O‘quvchiga (${this.activeVisualSession.personaLabelUz}) 1 ta juda qisqa, samimiy o‘zbekcha gap bilan: "Qaysi joyi mavhum qoldi, bemalol so‘rayver — o‘sha sahnani ochib boshqacha tushuntirib beraman!" deb ayt!`
-              : initialGreetingTopic
-                ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
-                : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
-            this.sendTextTurn(firstPrompt, true);
+            if (!suppressAutoGreeting) {
+              // Warm human greeting or Phase 2 Q&A opener!
+              const firstPrompt = this.activeVisualSession
+                ? `1-fazadagi qisqa dars tugadi va mikrofon ochildi! O‘quvchiga (${this.activeVisualSession.personaLabelUz}) 1 ta juda qisqa, samimiy o‘zbekcha gap bilan: "Qaysi joyi mavhum qoldi, bemalol so‘rayver — o‘sha sahnani ochib boshqacha tushuntirib beraman!" deb ayt!`
+                : initialGreetingTopic
+                  ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
+                  : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
+              this.sendTextTurn(firstPrompt, true);
+            }
             return;
           }
 
