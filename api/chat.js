@@ -188,14 +188,17 @@ HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
 4. CLEAN UZBEK MICRO-LABELS & MANDATORY \`MirvoRuntime.define\` CONTRACT:
    - All visible text inside the SVG MUST be concise Uzbek micro-labels only (1–4 words per badge, NO paragraphs or walls of text).
    - Every key in \`manifest.elements\` MUST match an actual DOM/SVG element's \`data-m-id="<id>"\` (either in static SVG or created in \`init()\`), and every key in \`manifest.slots\` MUST match a \`data-m-slot="<slot>"\`.
-   - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
+  - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
      window.MirvoRuntime.define({
-       init: function(root, ctx) { /* path-bound rAF motion using getPointAtLength() */ },
-       derive: function(params) { /* compute accurate derived numeric values purely from params */ return {}; },
-       render: function(state) { /* update SVG geometry, highlights, values purely from state.stepId, state.params, state.derived */ }
+       init: function(root, ctx) {},
+       derive: function(params) { return {}; },
+       render: function(state) {}
      });
-   - Provide 3 to 5 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` arrays matching \`manifest.elements\` keys so Mirvik can choreograph via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
-5. ALWAYS close \`</html></BUNDLE>\` cleanly.`;
+   - Provide 3 to 4 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` arrays matching \`manifest.elements\` keys so Mirvik can choreograph via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
+5. STRICT COMPACT CODE DISCIPLINE (SPEED-CRITICAL, <= 220 LINES TOTAL):
+   - ZERO comments anywhere: NO HTML \`<!-- -->\`, NO CSS \`/* */\`, NO JS \`//\` comments.
+   - Write compact single-line CSS rules and concise SVG/JS (use small JS loops/helpers instead of repeating dozens of identical static SVG tags; keep manifest to 2–3 params, 4–6 elements, 2–4 slots, 3–4 steps).
+   - ALWAYS close \`</html></BUNDLE>\` cleanly.`;
 }
 
 const DIGIT_WORDS_UZ = [
@@ -686,7 +689,26 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       responseMimeType: 'application/json',
       thinkingConfig: {
         thinkingLevel: supportsMinimal ? 'MINIMAL' : 'LOW',
+        includeThoughts: false,
       },
+    };
+  }
+  if (opts && opts.fastVisualBundle) {
+    const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
+    if (/^gemini-[34]/i.test(modelName)) {
+      return {
+        temperature,
+        maxOutputTokens: 8192,
+        thinkingConfig: {
+          thinkingLevel: supportsMinimal ? 'MINIMAL' : 'LOW',
+          includeThoughts: false,
+        },
+      };
+    }
+    return {
+      temperature,
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingBudget: 0, includeThoughts: false },
     };
   }
   if (/^gemini-[34]/i.test(modelName)) {
@@ -877,7 +899,7 @@ export default async function handler(req, res) {
             {
               text: `Topic: "${topic}"${
                 userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
-              }\nFirst verify exact scientific topology, flow direction, and formulas; then write a 100% fresh from-scratch view-only MirvoRuntime SVG visual bundle (with >=40px safe viewBox margins and path-bound getPointAtLength motion) plus its compact manifest now.`,
+              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, >=40px safe viewBox margins, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],
         },
@@ -889,7 +911,7 @@ export default async function handler(req, res) {
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 120000 }
+      { timeoutMs: 120000, fastVisualBundle: true }
     );
 
     if (!genRes.ok) {
