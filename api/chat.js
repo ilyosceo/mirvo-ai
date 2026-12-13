@@ -177,16 +177,22 @@ HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
    - Before writing a single SVG path, verify the exact physical, biological, chemical, or mathematical flow direction, node connectivity, chamber/organ/circuit junctions, valve/arrow orientation, causal order, and equation/unit consistency.
    - NEVER reverse inflows/outflows, skip required junctions, or distort real topology just to make a loop shorter or simpler.
    - If the user's everyday metaphor/context is slightly loose, keep the relatable analogy flavor in \`analogySafe\` caption slots while keeping the underlying scientific mechanism, flow directions, and math 100% accurate.
-2. STRICT VISUAL GEOMETRY BOUNDARIES:
-   - Use an explicit responsive SVG \`viewBox\` (e.g. \`viewBox="0 0 960 560"\`) with generous safe margins (\`>= 40px\` inset on all 4 sides — keep all shapes and labels inside \`[40..920] × [40..520]\`) so nothing ever clips on mobile (390px) or desktop (1280px).
-   - ZERO text-over-shape or text-over-path overlap: place crisp label badges/callouts in clear open space with high-contrast typography on \`#FAF8F5\` background.
+2. STRICT VISUAL GEOMETRY, VECTOR & SAFE-ZONE BOUNDARIES:
+   - Use an explicit responsive SVG \`viewBox="0 0 960 560"\` with generous safe margins (\`>= 48px\` inset on all 4 sides — keep all shapes and labels inside \`[48..912] × [48..512]\`) so nothing ever clips on mobile (390px) or desktop (1280px).
+   - MIRVIK MASCOT SAFE ZONE (BOTTOM-RIGHT 140×140px): NEVER place any \`<text>\`, readout card, legend, or label inside the bottom-right corner (\`x > 790\` and \`y > 390\` in \`960×560\` viewBox). Place readout cards and labels in top-right (\`y <= 360\`), top-left, or bottom-left.
+   - ARROWHEAD & VECTOR CLAMPING RULES (NO \`<marker orient="auto">\`!):
+     * NEVER use SVG \`<marker>\`, \`orient="auto"\`, \`marker-end\`, or \`marker-start\` (they rotate sideways on vertical/dynamic lines). Always draw arrowheads explicitly with \`<polygon>\` computed from the shaft tip \`(x2, y2)\` and unit vector \`(ux, uy)\` (e.g. down arrow at \`(x, y2)\`: \`points="x,y2 x-6,y2-11 x+6,y2-11"\`; up arrow at \`(x, y2)\`: \`points="x,y2 x-6,y2+11 x+6,y2+11"\`).
+     * Strictly clamp EVERY dynamic vector length, arrow tip, bar, and moving body with \`Math.min\` / \`Math.max\` inside its container walls and inside \`[48..912] × [48..512]\` — NO vector or arrow may ever pierce tank/floor walls or cross over text labels.
+     * Keep active marker dots (\`<circle>\`) computed directly from the live curve/surface coordinate in \`render()\`.
+   - ZERO text-over-shape or text-over-path overlap: place crisp label badges/callouts in clear open space outside motion/vector corridors with high-contrast typography on \`#FAF8F5\` background.
    - PATH-BOUND MOTION: bind ALL moving flow particles, charges, fluid drops, blood cells, photons, or signals directly to real \`<path id="...">\` SVG trajectories using \`path.getTotalLength()\` and \`path.getPointAtLength(d)\` in \`requestAnimationFrame\` so nothing ever drifts outside walls, pipes, wires, or chambers.
 3. ZERO EXTERNAL DEPENDENCIES & VIEW-ONLY STAGE:
    - No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
    - VIEW-ONLY (NO USER CONTROLS): Do NOT render any \`<input>\`, slider, button, quiz, chat box, or control deck! Mirvik drives the entire simulation via \`MirvoRuntime\`.
    - Full-viewport clean canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`.
-4. CLEAN UZBEK MICRO-LABELS & MANDATORY \`MirvoRuntime.define\` CONTRACT:
+4. CLEAN UZBEK MICRO-LABELS, TYPOGRAPHY & MANDATORY \`MirvoRuntime.define\` CONTRACT:
    - All visible text inside the SVG MUST be concise Uzbek micro-labels only (1–4 words per badge, NO paragraphs or walls of text).
+   - CLEAN MATH TYPOGRAPHY: NEVER output raw ASCII \`^\` or \`_\` in any visible SVG \`<text>\`, \`<tspan>\`, or slot default (e.g. NEVER write \`F_A\`, \`V_botgan\`, \`m/s^2\`, \`10^3\`). Always use clean Unicode (\`²\`, \`³\`, \`₀\`, \`₁\`, \`₂\`, \`·\`, \`ρ\`) or \`<tspan baseline-shift="sub" font-size="75%">...</tspan>\`.
    - Every key in \`manifest.elements\` MUST match an actual DOM/SVG element's \`data-m-id="<id>"\` (either in static SVG or created in \`init()\`), and every key in \`manifest.slots\` MUST match a \`data-m-slot="<slot>"\`.
   - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
      window.MirvoRuntime.define({
@@ -899,7 +905,7 @@ export default async function handler(req, res) {
             {
               text: `Topic: "${topic}"${
                 userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
-              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, >=40px safe viewBox margins, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
+              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, bottom-right 140x140 mascot corner clear of text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],
         },

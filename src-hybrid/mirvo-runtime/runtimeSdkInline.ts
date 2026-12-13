@@ -15,6 +15,14 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   const safeManifestJson = JSON.stringify(manifest).replace(/<\//g, '<\\/');
 
   const headPayload = `<style id="mirvo-runtime-styles">
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+  svg {
+    max-width: 100%;
+    max-height: 100%;
+    overflow: hidden;
+  }
   [data-m-id] {
     transition: opacity 220ms ease, filter 220ms ease, transform 220ms ease;
   }
@@ -82,6 +90,124 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     });
   });
 
+  var SAFE_BOUNDS = {
+    minX: 48,
+    maxX: 912,
+    minY: 48,
+    maxY: 512,
+    mascotSafePx: 140
+  };
+
+  function clampNum(val, lo, hi) {
+    var n = Number(val);
+    if (!Number.isFinite(n)) return lo;
+    return Math.min(hi, Math.max(lo, n));
+  }
+
+  function computeArrowPoints(x1, y1, x2, y2, size) {
+    var s = Number(size) > 0 ? Number(size) : 11;
+    var dx = Number(x2) - Number(x1);
+    var dy = Number(y2) - Number(y1);
+    var len = Math.hypot(dx, dy) || 1;
+    var ux = dx / len;
+    var uy = dy / len;
+    var px = -uy;
+    var py = ux;
+    var bx = Number(x2) - ux * s;
+    var by = Number(y2) - uy * s;
+    var hw = s * 0.54;
+    return (
+      Number(x2).toFixed(1) + ',' + Number(y2).toFixed(1) + ' ' +
+      (bx + px * hw).toFixed(1) + ',' + (by + py * hw).toFixed(1) + ' ' +
+      (bx - px * hw).toFixed(1) + ',' + (by - py * hw).toFixed(1)
+    );
+  }
+
+  var SUPERSCRIPT_DIGITS = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻' };
+  var SUBSCRIPT_CHARS = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', 'a': 'ₐ', 'e': 'ₑ', 'o': 'ₒ', 'x': 'ₓ', 'i': 'ᵢ', 'r': 'ᵣ', 'u': 'ᵤ', 'v': 'ᵥ' };
+
+  function cleanVisibleMathString(raw) {
+    if (typeof raw !== 'string' || (raw.indexOf('^') === -1 && raw.indexOf('_') === -1)) {
+      return raw;
+    }
+    var out = raw.replace(/\^([+-]?\d+)/g, function (_m, exp) {
+      var res = '';
+      for (var i = 0; i < exp.length; i++) {
+        res += SUPERSCRIPT_DIGITS[exp.charAt(i)] || exp.charAt(i);
+      }
+      return res;
+    });
+    out = out.replace(/\^([a-zA-Z])/g, '$1');
+    out = out.replace(/([A-Za-zΑ-Ωα-ω])_([0-9]+)\b/g, function (_m, base, sub) {
+      var res = '';
+      for (var j = 0; j < sub.length; j++) {
+        res += SUBSCRIPT_CHARS[sub.charAt(j)] || sub.charAt(j);
+      }
+      return base + res;
+    });
+    out = out.replace(/([A-Za-zΑ-Ωα-ω])_([A-Za-z]{1,2})\b/g, function (_m, base, sub) {
+      var lower = sub.toLowerCase();
+      if (sub.length === 1 && SUBSCRIPT_CHARS[lower]) {
+        return base + SUBSCRIPT_CHARS[lower];
+      }
+      return base + '(' + sub + ')';
+    });
+    out = out.replace(/([A-Za-zΑ-Ωα-ω])_([A-Za-z0-9ʻʼ']+)/g, '$1 ($2)');
+    return out.replace(/_/g, ' ').replace(/\^/g, '');
+  }
+
+  function sanitizeSvgTypography() {
+    var nodes = document.querySelectorAll('svg text, svg tspan');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      for (var c = 0; c < el.childNodes.length; c++) {
+        var child = el.childNodes[c];
+        if (child && child.nodeType === 3 && child.nodeValue) {
+          var cleaned = cleanVisibleMathString(child.nodeValue);
+          if (cleaned !== child.nodeValue) {
+            child.nodeValue = cleaned;
+          }
+        }
+      }
+    }
+  }
+
+  function guardBottomRightMascotZone() {
+    var svg = document.querySelector('svg');
+    if (!svg || !svg.viewBox || !svg.viewBox.baseVal) return;
+    var vb = svg.viewBox.baseVal;
+    var vbW = vb.width || 960;
+    var vbH = vb.height || 560;
+    var rect = svg.getBoundingClientRect();
+    var scaleX = rect.width > 0 ? vbW / rect.width : 1;
+    var scaleY = rect.height > 0 ? vbH / rect.height : 1;
+    var safeW = Math.max(150, SAFE_BOUNDS.mascotSafePx * scaleX);
+    var safeH = Math.max(150, SAFE_BOUNDS.mascotSafePx * scaleY);
+    var zoneX = vb.x + vbW - safeW;
+    var zoneY = vb.y + vbH - safeH;
+
+    var texts = svg.querySelectorAll('text');
+    for (var i = 0; i < texts.length; i++) {
+      var t = texts[i];
+      try {
+        var ctm = t.getCTM();
+        var svgCtm = svg.getCTM();
+        var b = t.getBBox();
+        if (!b || b.width <= 0) continue;
+        var tx = ctm && svgCtm ? b.x + (ctm.e - svgCtm.e) / (svgCtm.a || 1) : b.x;
+        var ty = ctm && svgCtm ? b.y + (ctm.f - svgCtm.f) / (svgCtm.d || 1) : b.y;
+        if (tx + b.width > zoneX && ty + b.height > zoneY) {
+          var dy = (ty + b.height) - (zoneY - 12);
+          if (dy > 0 && dy < vbH * 0.45) {
+            var curY = Number(t.getAttribute('y'));
+            if (Number.isFinite(curY) && (!t.parentElement || t.parentElement === svg)) {
+              t.setAttribute('y', String((curY - dy).toFixed(1)));
+            }
+          }
+        }
+      } catch (e) {}
+    }
+  }
   function cloneState() {
     return {
       stepId: state.stepId,
@@ -185,6 +311,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     if (bundleDef && typeof bundleDef.render === 'function') {
       bundleDef.render(cloneState());
     }
+    sanitizeSvgTypography();
   }
 
   function cancelActiveTween() {
@@ -535,7 +662,10 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
           }
         });
       },
-      getState: cloneState
+      getState: cloneState,
+      clamp: clampNum,
+      arrowPoints: computeArrowPoints,
+      safeBounds: SAFE_BOUNDS
     };
 
     var rootEl = document.getElementById('mirvo-root') || document.body;
@@ -543,6 +673,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       bundleDef.init(rootEl, ctx);
     }
     flushRender();
+    guardBottomRightMascotZone();
 
     if (port) {
       postEvt({
@@ -557,7 +688,10 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     define: function (definition) {
       bundleDef = definition || {};
       tryBoot();
-    }
+    },
+    clamp: clampNum,
+    arrowPoints: computeArrowPoints,
+    safeBounds: SAFE_BOUNDS
   };
 
   if (document.readyState === 'loading') {
