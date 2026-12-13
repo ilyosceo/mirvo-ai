@@ -91,7 +91,7 @@ export class VisualHostController {
             timestamp: Date.now(),
             direction: 'ack',
             summary: msg.ok
-              ? `ack ${msg.cmdId} OK (${latencyMs ?? 0}ms) · I=${msg.state.derived.I ?? '-'}A`
+              ? `ack ${msg.cmdId} OK (${latencyMs ?? 0}ms) · step=${msg.state.stepId} · derived=${JSON.stringify(msg.state.derived)}`
               : `ack ${msg.cmdId} ERR [${msg.error}]: ${msg.detail}`,
             ok: msg.ok,
             latencyMs,
@@ -111,7 +111,7 @@ export class VisualHostController {
           direction: 'evt',
           summary:
             msg.type === 'paramChanged'
-              ? `paramChanged (${msg.by}) · U=${msg.params.U}V, R=${msg.params.R}Ω → I=${msg.derived.I}A`
+              ? `paramChanged (${msg.by}) · params=${JSON.stringify(msg.params)} → derived=${JSON.stringify(msg.derived)}`
               : msg.type === 'stepEntered'
                 ? `stepEntered → ${msg.stepId}`
                 : `error → ${msg.message}`,

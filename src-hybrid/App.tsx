@@ -88,6 +88,7 @@ export const App: React.FC = () => {
   const prepareAbortRef = useRef<AbortController | null>(null);
   const readyTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<number>(0);
+  const prewarmTriggeredRef = useRef<boolean>(false);
 
   const sessionContext = useMemo(() => createSessionContext(), []);
 
@@ -119,6 +120,7 @@ export const App: React.FC = () => {
     setIsSpeaking(false);
     setAudioLevel(0);
     setMirvikMood('friendly');
+    prewarmTriggeredRef.current = false;
     setStage('ENTRY');
   }, [clearReadyTimer]);
 
@@ -220,7 +222,8 @@ export const App: React.FC = () => {
 
   const handleInputChange = useCallback((val: string) => {
     setInputValue(val);
-    if (val.trim().length >= 3) {
+    if (!prewarmTriggeredRef.current && val.trim().length >= 3) {
+      prewarmTriggeredRef.current = true;
       void geminiLiveController.prewarmToken();
     }
   }, []);

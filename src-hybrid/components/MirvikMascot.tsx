@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import gsap from 'gsap';
 import type { BoardTelemetry, MirvikMood } from '../types/board';
 
@@ -52,13 +52,17 @@ export function resolveMirvikPose(mood: MirvikMood): CanonicalPose {
   return 'friendly';
 }
 
+const PRELOADED_SPRITE_CACHE: HTMLImageElement[] = [];
 let spritesPreloaded = false;
 function preloadMirvikSpritesOnce() {
   if (spritesPreloaded || typeof window === 'undefined') return;
   spritesPreloaded = true;
   for (const pose of ALL_TEN_POSES) {
     const img = new Image();
+    img.decoding = 'async';
     img.src = `/mirvik/${pose}.webp`;
+    // Keep persistent strong reference in memory so V8 GC never aborts in-flight .webp fetches
+    PRELOADED_SPRITE_CACHE.push(img);
   }
 }
 
@@ -73,7 +77,38 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
     lookAt,
     size = 98,
   }) => {
-    const pose = resolveMirvikPose(mood);
+    const rawPose = resolveMirvikPose(mood);
+    const [pose, setPose] = useState<CanonicalPose>(rawPose);
+    const [mountedPoses, setMountedPoses] = useState<CanonicalPose[]>(() => [rawPose]);
+    const pauseTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      if (pauseTimerRef.current !== null) {
+        window.clearTimeout(pauseTimerRef.current);
+        pauseTimerRef.current = null;
+      }
+
+      // Hold active expression across brief (<350ms) inter-chunk speech pauses so sprites never flicker/abort
+      if (!isSpeaking && rawPose === 'friendly' && pose !== 'friendly') {
+        pauseTimerRef.current = window.setTimeout(() => {
+          pauseTimerRef.current = null;
+          setPose('friendly');
+        }, 350);
+      } else if (rawPose !== pose) {
+        setPose(rawPose);
+      }
+
+      return () => {
+        if (pauseTimerRef.current !== null) {
+          window.clearTimeout(pauseTimerRef.current);
+          pauseTimerRef.current = null;
+        }
+      };
+    }, [rawPose, isSpeaking, pose]);
+
+    useEffect(() => {
+      setMountedPoses((prev) => (prev.includes(pose) ? prev : [...prev, pose]));
+    }, [pose]);
 
     const rootRef = useRef<HTMLDivElement | null>(null);
     const gazeWrapRef = useRef<HTMLDivElement | null>(null);
@@ -230,14 +265,18 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
               <div
                 ref={talkWrapRef}
                 style={{ willChange: 'transform' }}
-                className="w-full h-full flex items-center justify-center"
+                className="relative w-full h-full flex items-center justify-center"
               >
-                <img
-                  src={`/mirvik/${pose}.webp`}
-                  alt={`Mirvik — ${pose}`}
-                  draggable={false}
-                  className="w-full h-full object-contain pointer-events-none select-none"
-                />
+                {mountedPoses.map((p) => (
+                  <img
+                    key={p}
+                    src={`/mirvik/${p}.webp`}
+                    alt={p === pose ? `Mirvik — ${p}` : ''}
+                    draggable={false}
+                    style={{ opacity: p === pose ? 1 : 0 }}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
+                  />
+                ))}
               </div>
             </div>
           </div>
