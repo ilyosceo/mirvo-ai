@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './index.css';
-import { ArrowLeft, ArrowUp } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, RefreshCw, Sparkles } from 'lucide-react';
 import {
   createMirvoRuntimeRouter,
   createSessionContext,
@@ -23,6 +23,25 @@ interface PreparedVisualBundle {
 
 const IFRAME_READY_TIMEOUT_MS = 3000;
 const PREPARE_RETRY_DELAYS_MS = [1000, 2000] as const;
+
+const SIM_BUILD_STAGES = [
+  {
+    titleUz: 'Kundalik hayotdagi eng tanish misol tanlanmoqda',
+    subUz: 'Mavzuni quruq qoida emas, real hayotiy sahnaga bog‘layapmiz',
+  },
+  {
+    titleUz: 'Ilmiy qonuniyat va formulalar hisoblanmoqda',
+    subUz: 'Aniq bog‘lanishlar, birliklar va harakat yo‘nalishi tekshirilmoqda',
+  },
+  {
+    titleUz: 'Qo‘l bilan suriladigan interaktiv obyektlar chizilmoqda',
+    subUz: 'Barmoq yoki sichqoncha bilan o‘ynab ko‘radigan detallar yig‘ilmoqda',
+  },
+  {
+    titleUz: 'Jonli simulyatsiya katta oynaga ulanmoqda',
+    subUz: 'Tayyor bo‘lishi bilan aynan shu oynada ochiladi',
+  },
+] as const;
 
 function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
@@ -82,7 +101,10 @@ export const App: React.FC = () => {
   const [reactionNonce, setReactionNonce] = useState<number>(1);
   const [preparedBundle, setPreparedBundle] = useState<PreparedVisualBundle | null>(null);
   const [mirvikCaption, setMirvikCaption] = useState<string>('');
-  const captionHideTimerRef = useRef<number | null>(null);
+  const [activeTopic, setActiveTopic] = useState<string>('');
+  const [activeUserContext, setActiveUserContext] = useState<string>('');
+  const [buildElapsedSec, setBuildElapsedSec] = useState<number>(0);
+  const [simBuildFailed, setSimBuildFailed] = useState<boolean>(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostControllerRef = useRef<VisualHostController | null>(null);
@@ -132,11 +154,25 @@ export const App: React.FC = () => {
     setAudioLevel(0);
     setMirvikMood('friendly');
     setMirvikCaption('');
+    setActiveTopic('');
+    setActiveUserContext('');
+    setBuildElapsedSec(0);
+    setSimBuildFailed(false);
     prewarmTriggeredRef.current = false;
     setStage('ENTRY');
   }, [clearReadyTimer, clearUserTouchTimer]);
 
-  // Subscribe to 60fps AnalyserNode speaking energy from Gemini 4 Live
+  // Smooth live progress ticker while Gemini 4 Hydrogen (MEDIUM) builds the simulation
+  useEffect(() => {
+    if (stage !== 'LIVE_BRIDGE' || simBuildFailed) return;
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setBuildElapsedSec((Date.now() - startedAt) / 1000);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [stage, simBuildFailed]);
+
+  // Subscribe to 60fps AnalyserNode speaking energy & live speech text from Gemini 4 Live
   useEffect(() => {
     const unsub = geminiLiveController.subscribe({
       onSpeakingChange: (speaking, level) => {
@@ -149,28 +185,14 @@ export const App: React.FC = () => {
           setAudioLevel(0);
         }
       },
-      onMirvikTranscript: (text, isFinal) => {
-        if (captionHideTimerRef.current !== null) {
-          window.clearTimeout(captionHideTimerRef.current);
-          captionHideTimerRef.current = null;
-        }
+      onMirvikTranscript: (text) => {
         const clean = String(text || '').replace(/\s+/g, ' ').trim();
         if (!clean) return;
-        setMirvikCaption(clean.length > 240 ? `…${clean.slice(-240)}` : clean);
-        if (isFinal) {
-          captionHideTimerRef.current = window.setTimeout(() => {
-            captionHideTimerRef.current = null;
-            setMirvikCaption('');
-          }, 7000);
-        }
+        setMirvikCaption(clean.length > 280 ? `…${clean.slice(-280)}` : clean);
       },
     });
     return () => {
       unsub();
-      if (captionHideTimerRef.current !== null) {
-        window.clearTimeout(captionHideTimerRef.current);
-        captionHideTimerRef.current = null;
-      }
       teardownActiveSession();
     };
   }, [teardownActiveSession]);
@@ -206,6 +228,7 @@ export const App: React.FC = () => {
       }
       if (activeRunIdRef.current === runId) {
         setPreparedBundle(null);
+        setSimBuildFailed(true);
         geminiLiveController.setSimulationPreparing(false);
       }
     };
@@ -277,11 +300,99 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const launchSimulationPrepare = useCallback((runId: number, topic: string, userContext: string) => {
+    if (prepareAbortRef.current) {
+      prepareAbortRef.current.abort();
+    }
+    const ac = new AbortController();
+    prepareAbortRef.current = ac;
+    setSimBuildFailed(false);
+    setBuildElapsedSec(0);
+    geminiLiveController.setSimulationPreparing(true);
+
+    void (async () => {
+      for (let attempt = 0; attempt <= PREPARE_RETRY_DELAYS_MS.length; attempt++) {
+        if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
+        try {
+          const resp = await fetch('/api/lesson/prepare', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topic, userContext }),
+            signal: ac.signal,
+          });
+          if (!resp.ok) {
+            if (
+              resp.status >= 500 &&
+              attempt < PREPARE_RETRY_DELAYS_MS.length &&
+              !ac.signal.aborted &&
+              activeRunIdRef.current === runId
+            ) {
+              const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
+              if (okWait) continue;
+              return;
+            }
+            if (activeRunIdRef.current === runId) {
+              setSimBuildFailed(true);
+              geminiLiveController.setSimulationPreparing(false);
+            }
+            return;
+          }
+          const data = (await resp.json()) as {
+            ok?: boolean;
+            status?: string;
+            manifest?: MirvoBundleManifest;
+            html?: string;
+          };
+          if (
+            activeRunIdRef.current !== runId ||
+            !data.ok ||
+            data.status !== 'lesson_ready' ||
+            !data.manifest ||
+            !data.html
+          ) {
+            if (activeRunIdRef.current === runId) {
+              setSimBuildFailed(true);
+              geminiLiveController.setSimulationPreparing(false);
+            }
+            return;
+          }
+
+          const srcDoc = injectMirvoRuntimeSdk(data.html, data.manifest);
+          setPreparedBundle({
+            id: `sim-${runId}-${Date.now()}`,
+            manifest: data.manifest,
+            srcDoc,
+          });
+          return;
+        } catch (err) {
+          if (isAbortError(err, ac.signal) || activeRunIdRef.current !== runId) {
+            return;
+          }
+          if (attempt < PREPARE_RETRY_DELAYS_MS.length) {
+            const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
+            if (okWait) continue;
+            return;
+          }
+          if (activeRunIdRef.current === runId) {
+            setSimBuildFailed(true);
+            geminiLiveController.setSimulationPreparing(false);
+          }
+          return;
+        }
+      }
+    })();
+  }, []);
+
+  const handleRetrySimulation = useCallback(() => {
+    if (!activeTopic) return;
+    launchSimulationPrepare(activeRunIdRef.current, activeTopic, activeUserContext);
+  }, [activeTopic, activeUserContext, launchSimulationPrepare]);
+
   /**
    * Launches State 2 (`LIVE_BRIDGE`) with completely decoupled parallel Flow A + Flow B:
-   * - Synchronously unlocks mobile Web Audio inside the Submit click gesture;
-   * - Flow A: Gemini 4 Live muted-mic voice hook (< 2s);
-   * - Flow B: `/api/lesson/prepare` (Cache -> Gemini 4 Hydrogen) with AbortController.
+   * - Synchronously unlocks mobile Web Audio + Mic inside the Submit click gesture;
+   * - Flow A: Gemini 4 Live engaging paradox & Q&A on the Right Panel (< 2s);
+   * - Flow B: `/api/lesson/prepare` (`gemini-4-hydrogen` MEDIUM) building live in the Left Big Window.
    */
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -298,6 +409,7 @@ export const App: React.FC = () => {
       activeRunIdRef.current = runId;
 
       clearReadyTimer();
+      clearUserTouchTimer();
       if (prepareAbortRef.current) {
         prepareAbortRef.current.abort();
       }
@@ -330,97 +442,25 @@ export const App: React.FC = () => {
       });
       runtimeRouterRef.current = router;
 
+      setActiveTopic(topic);
+      setActiveUserContext(userContext);
       setPreparedBundle(null);
+      setMirvikCaption('');
       setMirvikMood('teacher');
       setReactionNonce((n) => n + 1);
       setStage('LIVE_BRIDGE');
 
-      // FLOW A — Instant Engaging Voice (Gemini 4 Live, mic muted, zero reconnect)
+      // FLOW A — Right Panel Live Voice + Text Dialogue (Gemini 4 Live)
       void geminiLiveController.connectLiveBridge({
         topic,
         userContext,
         runtimeRouter: router,
       });
 
-      // FLOW B — Completely Decoupled 100% Fresh From-Scratch Simulation Pipeline (Gemini 4 Hydrogen)
-      // Retries up to 2 times (1s, 2s) on transient network blips — never retries AbortError.
-      const ac = new AbortController();
-      prepareAbortRef.current = ac;
-      geminiLiveController.setSimulationPreparing(true);
-
-      void (async () => {
-        for (let attempt = 0; attempt <= PREPARE_RETRY_DELAYS_MS.length; attempt++) {
-          if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
-          try {
-            const resp = await fetch('/api/lesson/prepare', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ topic, userContext }),
-              signal: ac.signal,
-            });
-            if (!resp.ok) {
-              // Retry transient 5xx responses if attempts remain; otherwise exit cleanly to voice mode
-              if (
-                resp.status >= 500 &&
-                attempt < PREPARE_RETRY_DELAYS_MS.length &&
-                !ac.signal.aborted &&
-                activeRunIdRef.current === runId
-              ) {
-                const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
-                if (okWait) continue;
-                return;
-              }
-              if (activeRunIdRef.current === runId) {
-                geminiLiveController.setSimulationPreparing(false);
-              }
-              return;
-            }
-            const data = (await resp.json()) as {
-              ok?: boolean;
-              status?: string;
-              manifest?: MirvoBundleManifest;
-              html?: string;
-            };
-            if (
-              activeRunIdRef.current !== runId ||
-              !data.ok ||
-              data.status !== 'lesson_ready' ||
-              !data.manifest ||
-              !data.html
-            ) {
-              if (activeRunIdRef.current === runId) {
-                geminiLiveController.setSimulationPreparing(false);
-              }
-              return;
-            }
-
-            // Mount hidden pre-warm iframe (`opacity: 0`) — layout transitions ONLY after `ready` ack!
-            const srcDoc = injectMirvoRuntimeSdk(data.html, data.manifest);
-            setPreparedBundle({
-              id: `sim-${runId}-${Date.now()}`,
-              manifest: data.manifest,
-              srcDoc,
-            });
-            return;
-          } catch (err) {
-            if (isAbortError(err, ac.signal) || activeRunIdRef.current !== runId) {
-              return;
-            }
-            if (attempt < PREPARE_RETRY_DELAYS_MS.length) {
-              const okWait = await waitWithAbort(PREPARE_RETRY_DELAYS_MS[attempt], ac.signal);
-              if (okWait) continue;
-              return;
-            }
-            // Exhausted transient retries: silently stay in LIVE_BRIDGE voice mode (never show broken UI)
-            if (activeRunIdRef.current === runId) {
-              geminiLiveController.setSimulationPreparing(false);
-            }
-            return;
-          }
-        }
-      })();
+      // FLOW B — Left Big Window High-Craft Simulation Pipeline (Gemini 4 Hydrogen MEDIUM)
+      launchSimulationPrepare(runId, topic, userContext);
     },
-    [clearReadyTimer, inputValue, sessionContext]
+    [clearReadyTimer, clearUserTouchTimer, inputValue, launchSimulationPrepare, sessionContext]
   );
 
   // =========================================================================
@@ -467,55 +507,170 @@ export const App: React.FC = () => {
 
   // =========================================================================
   // STATE 2 (`LIVE_BRIDGE`) & STATE 3 (`LIVE_SIM`):
-  // Text-free 100dvh visual stage, audio-reactive Mirvik, silent pre-mount,
-  // 500ms GPU-composited reveal, subtle Back/Close button.
+  // Split Stage:
+  // - Left / Main Big Window: Trustworthy Live Simulation Creation Blueprint -> Interactive Simulation
+  // - Right Companion Panel: Mirvik Mascot + Live Streaming Speech Text & Active Dialogue
   // =========================================================================
-  const auraScaleOuter = 1 + (isSpeaking ? audioLevel * 0.42 : 0.04);
-  const auraScaleInner = 1 + (isSpeaking ? audioLevel * 0.24 : 0.02);
-  const bounceY = isSpeaking ? -(audioLevel * 10) : 0;
-  const mascotScale = 1 + (isSpeaking ? audioLevel * 0.06 : 0);
+  const auraScaleOuter = 1 + (isSpeaking ? audioLevel * 0.36 : 0.04);
+  const auraScaleInner = 1 + (isSpeaking ? audioLevel * 0.2 : 0.02);
+  const bounceY = isSpeaking ? -(audioLevel * 8) : 0;
+  const mascotScale = 1 + (isSpeaking ? audioLevel * 0.05 : 0);
   const isSimRevealed = stage === 'LIVE_SIM';
 
+  const activeBuildStageIdx = preparedBundle
+    ? 3
+    : buildElapsedSec < 8
+      ? 0
+      : buildElapsedSec < 19
+        ? 1
+        : buildElapsedSec < 32
+          ? 2
+          : 3;
+
+  const smoothProgressPct = isSimRevealed
+    ? 100
+    : preparedBundle
+      ? 96
+      : Math.min(93, Math.round(94 * (1 - Math.exp(-buildElapsedSec / 18))));
+
   return (
-    <main className="mirvo-root mirvo-live-stage select-none">
-      {/* Subtle Ambient Background Motion (zero text, alive presence) */}
+    <main className="mirvo-root mirvo-live-stage select-none flex flex-col lg:flex-row gap-3 sm:gap-4 p-3 sm:p-5">
+      {/* Subtle Ambient Background Motion */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
-          className="mirvo-ambient-orb-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-55"
+          className="mirvo-ambient-orb-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-50"
           style={{
-            background: 'radial-gradient(circle, rgba(224,86,43,0.16) 0%, rgba(224,86,43,0) 72%)',
+            background: 'radial-gradient(circle, rgba(224,86,43,0.14) 0%, rgba(224,86,43,0) 72%)',
           }}
         />
         <div
-          className="mirvo-ambient-orb-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full opacity-55"
+          className="mirvo-ambient-orb-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full opacity-50"
           style={{
-            background: 'radial-gradient(circle, rgba(27,77,255,0.14) 0%, rgba(27,77,255,0) 72%)',
+            background: 'radial-gradient(circle, rgba(27,77,255,0.12) 0%, rgba(27,77,255,0) 72%)',
           }}
         />
       </div>
 
-      {/* Subtle Top-Corner Back/Close Button (clean abort of Hydrogen + Live WS + AudioContext) */}
-      <button
-        type="button"
-        onClick={teardownActiveSession}
-        aria-label="Orqaga"
-        className="absolute z-30 w-10 h-10 rounded-full bg-white/80 hover:bg-white border border-[#E3DFD7] text-[#161615] flex items-center justify-center shadow-xs active:scale-95 transition-transform cursor-pointer"
-        style={{
-          top: 'max(14px, env(safe-area-inset-top))',
-          left: 'max(14px, env(safe-area-inset-left))',
-        }}
-      >
-        <ArrowLeft className="w-4 h-4" />
-      </button>
-
-      {/* Pre-Mounted Sandboxed View-Only Simulation Layer (invisible until `ready` ack!) */}
-      {preparedBundle && (
-        <div
-          className={`mirvo-sim-layer absolute inset-0 z-10 flex items-center justify-center p-3 sm:p-6 ${
-            isSimRevealed ? 'mirvo-sim-layer--visible' : 'mirvo-sim-layer--hidden'
-          }`}
+      {/* =====================================================================
+          LEFT / MAIN BIG SIMULATION WINDOW (Creation Blueprint -> Live SVG)
+          ===================================================================== */}
+      <section className="relative z-10 flex-1 min-w-0 min-h-0 rounded-[28px] overflow-hidden border border-[#E3DFD7] bg-[#FAF8F5] shadow-[0_22px_60px_rgba(22,22,21,0.07)] flex items-center justify-center">
+        {/* Top-Left Back Button */}
+        <button
+          type="button"
+          onClick={teardownActiveSession}
+          aria-label="Orqaga"
+          className="absolute top-3.5 left-3.5 z-30 w-10 h-10 rounded-full bg-white/90 hover:bg-white border border-[#E3DFD7] text-[#161615] flex items-center justify-center shadow-xs active:scale-95 transition-transform cursor-pointer"
         >
-          <div className="w-full h-full max-w-6xl max-h-[88dvh] rounded-[28px] overflow-hidden border border-[#E3DFD7] bg-[#FAF8F5] shadow-[0_24px_64px_rgba(22,22,21,0.08)]">
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+
+        {/* Live Creation Blueprint View (visible while Hydrogen MEDIUM builds the simulation) */}
+        {!isSimRevealed && (
+          <div
+            className="w-full h-full flex flex-col items-center justify-center px-5 py-8 sm:px-10 relative overflow-hidden"
+            style={{
+              backgroundImage:
+                'radial-gradient(rgba(22, 22, 21, 0.07) 1px, transparent 1px)',
+              backgroundSize: '24px 24px',
+            }}
+          >
+            <div className="w-full max-w-xl rounded-[24px] bg-white/92 backdrop-blur-sm border border-[#E3DFD7] shadow-[0_16px_44px_rgba(22,22,21,0.06)] p-5 sm:p-7">
+              {!simBuildFailed ? (
+                <>
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF3ED] border border-[#F5D0BE] text-[#C8431B] text-[12px] font-semibold tracking-wide">
+                      <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                      Interaktiv simulyatsiya yaratilmoqda
+                    </span>
+                    <span className="text-[12px] font-semibold text-[#78716C] tabular-nums">
+                      {smoothProgressPct}%
+                    </span>
+                  </div>
+
+                  <h2 className="text-[19px] sm:text-[22px] font-bold text-[#161615] leading-snug mb-4 line-clamp-2">
+                    {activeTopic}
+                  </h2>
+
+                  {/* Smooth Progress Bar */}
+                  <div className="w-full h-2 rounded-full bg-[#EFECE6] overflow-hidden mb-5">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#E0562B] to-[#0F766E] transition-all duration-300 ease-out"
+                      style={{ width: `${Math.max(6, smoothProgressPct)}%` }}
+                    />
+                  </div>
+
+                  {/* Step-by-Step Live Creation Stages */}
+                  <div className="space-y-2.5">
+                    {SIM_BUILD_STAGES.map((step, idx) => {
+                      const isDone = idx < activeBuildStageIdx;
+                      const isCurrent = idx === activeBuildStageIdx;
+                      return (
+                        <div
+                          key={step.titleUz}
+                          className={`flex items-start gap-3 rounded-2xl px-3.5 py-2.5 transition-all duration-300 ${
+                            isCurrent
+                              ? 'bg-[#FAF8F5] border border-[#E3DFD7]'
+                              : 'border border-transparent'
+                          } ${idx > activeBuildStageIdx ? 'opacity-45' : 'opacity-100'}`}
+                        >
+                          <div
+                            className={`mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold ${
+                              isDone
+                                ? 'bg-[#0F766E] text-white'
+                                : isCurrent
+                                  ? 'bg-[#E0562B] text-white animate-pulse'
+                                  : 'bg-[#E7E5E4] text-[#78716C]'
+                            }`}
+                          >
+                            {isDone ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[13.5px] sm:text-[14px] font-semibold text-[#161615] leading-snug">
+                              {step.titleUz}
+                            </p>
+                            {isCurrent && (
+                              <p className="text-[12px] text-[#6B665E] mt-0.5 leading-snug">
+                                {step.subUz}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="text-center py-3">
+                  <p className="text-[16px] font-bold text-[#161615] mb-1.5">
+                    Simulyatsiya serverida yuklama yuqori bo‘ldi
+                  </p>
+                  <p className="text-[13.5px] text-[#6B665E] mb-4">
+                    Mirvik bilan suhbat uzilmadi — simulyatsiyani bir tugma bilan qayta ishga tushiring.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRetrySimulation}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#161615] hover:bg-[#2B2A28] text-[#FAF8F5] text-[13.5px] font-semibold cursor-pointer active:scale-95 transition-all"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    Simulyatsiyani qayta yaratish
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Pre-Mounted & Revealed Interactive Co-Playable Simulation Iframe */}
+        {preparedBundle && (
+          <div
+            className={`absolute inset-0 z-20 transition-all duration-500 ease-out ${
+              isSimRevealed
+                ? 'opacity-100 scale-100 pointer-events-auto'
+                : 'opacity-0 scale-[0.985] pointer-events-none'
+            }`}
+          >
             <iframe
               key={preparedBundle.id}
               ref={iframeRef}
@@ -528,19 +683,29 @@ export const App: React.FC = () => {
               }`}
             />
           </div>
-        </div>
-      )}
+        )}
+      </section>
 
-      {/* Audio-Reactive Mirvik Companion (Glides smoothly via GPU transform from Center -> Corner) */}
-      <div
-        className={`mirvo-companion-anchor pointer-events-none z-20 ${
-          isSimRevealed ? 'mirvo-companion-anchor--corner' : 'mirvo-companion-anchor--center'
-        }`}
-      >
-        <div className="relative flex items-center justify-center w-[220px] h-[220px]">
-          {/* Outer Organic Audio Aura */}
+      {/* =====================================================================
+          RIGHT COMPANION PANEL (Mirvik Mascot + Live Speaking & Writing Dialogue)
+          ===================================================================== */}
+      <aside className="relative z-10 w-full lg:w-[340px] xl:w-[376px] shrink-0 rounded-[28px] border border-[#E3DFD7] bg-white/86 backdrop-blur-md shadow-[0_18px_48px_rgba(22,22,21,0.06)] px-4 py-3.5 sm:p-6 flex flex-row lg:flex-col items-center lg:justify-between gap-3.5 lg:gap-5 overflow-hidden">
+        {/* Top Live Status Badge (Desktop) */}
+        <div className="hidden lg:flex w-full items-center justify-between">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FAF8F5] border border-[#E3DFD7] text-[12px] font-semibold text-[#44403C]">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isSpeaking ? 'bg-[#E0562B] animate-ping' : 'bg-[#0F766E] animate-pulse'
+              }`}
+            />
+            {isSpeaking ? 'Mirvik gapiryapti' : 'Mirvik sizni tinglayapti'}
+          </span>
+        </div>
+
+        {/* Audio-Reactive Mirvik Mascot */}
+        <div className="relative shrink-0 flex items-center justify-center w-[88px] h-[88px] lg:w-[196px] lg:h-[196px]">
           <div
-            className="absolute inset-0 rounded-full transition-transform duration-75"
+            className="absolute inset-0 rounded-full transition-transform duration-75 pointer-events-none"
             style={{
               transform: `scale(${auraScaleOuter.toFixed(3)})`,
               background:
@@ -548,21 +713,33 @@ export const App: React.FC = () => {
               opacity: isSpeaking ? 0.95 : 0.45,
             }}
           />
-          {/* Inner Warm Voice Pulse Ring */}
           <div
-            className="absolute inset-5 rounded-full transition-transform duration-75"
+            className="absolute inset-3 lg:inset-4 rounded-full transition-transform duration-75 pointer-events-none"
             style={{
               transform: `scale(${auraScaleInner.toFixed(3)})`,
               background:
-                'radial-gradient(circle, rgba(255,255,255,0.92) 45%, rgba(224,86,43,0.16) 100%)',
+                'radial-gradient(circle, rgba(255,255,255,0.94) 45%, rgba(224,86,43,0.15) 100%)',
               boxShadow: isSpeaking
-                ? '0 14px 40px rgba(224, 86, 43, 0.18)'
-                : '0 10px 28px rgba(22, 22, 21, 0.08)',
+                ? '0 14px 36px rgba(224, 86, 43, 0.18)'
+                : '0 8px 24px rgba(22, 22, 21, 0.07)',
             }}
           />
-          {/* Lively 60fps Audio-Driven Mirvik */}
           <div
-            className="relative z-10 transition-transform duration-75"
+            className="relative z-10 transition-transform duration-75 pointer-events-none lg:hidden"
+            style={{
+              transform: `translate3d(0, ${(bounceY * 0.5).toFixed(1)}px, 0) scale(${mascotScale.toFixed(3)})`,
+            }}
+          >
+            <MirvikMascot
+              mood={isSpeaking ? mirvikMood : 'friendly'}
+              reactionNonce={reactionNonce}
+              isSpeaking={isSpeaking}
+              mouthLevel={audioLevel}
+              size={72}
+            />
+          </div>
+          <div
+            className="relative z-10 transition-transform duration-75 pointer-events-none hidden lg:block"
             style={{
               transform: `translate3d(0, ${bounceY.toFixed(1)}px, 0) scale(${mascotScale.toFixed(3)})`,
             }}
@@ -572,32 +749,34 @@ export const App: React.FC = () => {
               reactionNonce={reactionNonce}
               isSpeaking={isSpeaking}
               mouthLevel={audioLevel}
-              size={156}
+              size={146}
             />
           </div>
         </div>
-      </div>
 
-      {/* Live Mirvik caption: text appears while he speaks (talking + writing AI tutor feel) */}
-      {mirvikCaption && (
+        {/* Live Writing + Speaking Tutor Box */}
         <div
           aria-live="polite"
-          className="absolute z-30 pointer-events-none flex justify-center"
-          style={{
-            left: 'max(16px, env(safe-area-inset-left))',
-            right: isSimRevealed
-              ? 'max(156px, calc(env(safe-area-inset-right) + 150px))'
-              : 'max(16px, env(safe-area-inset-right))',
-            bottom: isSimRevealed
-              ? 'max(18px, env(safe-area-inset-bottom))'
-              : 'max(18vh, env(safe-area-inset-bottom))',
-          }}
+          className="flex-1 lg:flex-none lg:w-full rounded-2xl bg-[#FAF8F5] border border-[#E7E3DC] px-4 py-3 lg:p-4 min-h-[72px] lg:min-h-[156px] flex flex-col justify-center"
         >
-          <p className="max-w-[640px] rounded-2xl bg-white/92 border border-[#E3DFD7] shadow-[0_10px_30px_rgba(22,22,21,0.08)] px-4 py-3 text-[15px] leading-snug text-[#161615] text-center">
-            {mirvikCaption}
+          <div className="flex lg:hidden items-center gap-1.5 mb-1">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isSpeaking ? 'bg-[#E0562B] animate-ping' : 'bg-[#0F766E] animate-pulse'
+              }`}
+            />
+            <span className="text-[11px] font-semibold text-[#57534E]">
+              {isSpeaking ? 'Mirvik gapiryapti' : 'Mirvik sizni tinglayapti'}
+            </span>
+          </div>
+          <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#161615] font-medium">
+            {mirvikCaption ||
+              (isSimRevealed
+                ? 'Simulyatsiyadagi obyektni barmog‘ingiz yoki sichqoncha bilan surib ko‘ring — birga sinaymiz!'
+                : 'Ovozda bemalol javob bering yoki savol so‘rang — Mirvik siz bilan jonli muloqotda...')}
           </p>
         </div>
-      )}
+      </aside>
     </main>
   );
 };

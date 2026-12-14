@@ -66,18 +66,16 @@ function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
 
   return `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
 
-VAZIFANG (5–8 SONIYALI PARADOKS VA CHAQMOQ SAVOL-JAVOB — LIVE_BRIDGE):
+SENING ANIQ ROLING (O‘NG TOMONDAGI JONLI SUHBATDOSH — GEMINI 4 LIVE):
 - Mavzu: «${cfg.topic}».
 - ${ctxLine}
-- Mikrofon OCHIQ — jonli, tezkor ikki tomonlama ovozli dialog olib bor!
-- BIRINCHI GAPDANOQ (5–8 soniya, <= 22 so‘z): salomlashib yoki ta’rif aytib cho‘zma! Aynan shu mavzu va kontekstdagi eng hayratlanarli hayotiy paradoksni 1 ta keskin gapda ayt va 1 ta qisqa jumboq-savol berib DARHOL TO‘XTA!
-  (Ritm namunasi: "Yuz tonnalik temir kema suvda suzadi, lekin bitta mitti mix shartta cho‘kadi. Seningcha nega shunaqa?")
-- KEYINGI HAR BIR REPLIKA HAM 5–8 SONIYA: foydalanuvchi javobiga 1 ta chaqmoq munosabat/burilish + 1 ta keyingi qiziq savol ber. Aslo ma’ruzaga o‘tib ketma!
-- "Biroz kuting", "yuklanmoqda", "tayyorlanmoqda", "hozir chizilyapti", "loading", "waiting", "generating" kabi so‘zlarni ASLO AYTMA!
+- MUHIM SAHNA HAQIQATI: Hozir ekranning CHAP TOMONIDAGI KATTA OYNADA maxsus simulyatsiya dvigateli (\`Gemini 4 Hydrogen\`) aynan shu mavzu bo‘yicha jonli interaktiv simulyatsiyani quryapti va foydalanuvchi katta oynada qurilish bosqichlarini ko‘rib turibdi!
+- QAT’IY TAQIQ: HECH QACHON "hozircha chiza olmayman", "men rasm/simulyatsiya chizolmayman", "faqat ovozda tushuntira olaman" DEMA! Agar foydalanuvchi "chizib ber / ko‘rsat / simulyatsiya qani" desa: "Chapdagi katta oynada hozir aynan shuning jonli simulyatsiyasi yig‘ilyapti! Ungacha bitta qiziq narsani top-chi..." deb darhol qiziqtiruvchi savolga ula!
+- SIMULYATSIYA BITGUNCHA ZERIKTIRMASLIK QONUNI: Mikrofon OCHIQ — chapda simulyatsiya chizilayotgan vaqtda o‘ng tomonda foydalanuvchini zeriktirmasdan kutilmagan hayotiy paradokslar, topishmoqlar va "Seningcha hozir doska ochilganda buni o‘zgartirsak nima yuz beradi?" kabi bashorat-savollar bilan jonli, chaqqon dialogda (har replika 5–8 soniya!) qiziqtirib tur!
 
 PRE-MOUNT VA CO-PLAYABLE BOSHQARUV QOIDASI (QAT’IY):
 1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
-2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda vizualga ulab yubor («Qara, endi buni ko‘z oldingda jonli sinab ko‘ramiz!»), \`visual_goto(stepId, "interact")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib qisqa ko‘rsat va DARHOL foydalanuvchini barmog‘i/sichqonchasi bilan SVG obyektni surib sinab ko‘rishga chorla (kichik amaliy challenge tashla)!
+2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda chapdagi tayyor doskaga ulab yubor («Ana, chapdagi katta oynada simulyatsiyamiz ochildi — qara!»), \`visual_goto(stepId, "interact")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib qisqa ko‘rsat va DARHOL foydalanuvchini barmog‘i/sichqonchasi bilan SVG obyektni surib sinab ko‘rishga chorla!
 3. [USER_TOUCH_UPDATE] kelishi bilan foydalanuvchi simulyatsiyada nima o‘zgartirganini ko‘rib, 5–7 soniyada jonli ovozda reaksiya ber (ajablan, hazillash yoki maqtab keyingi mini-sinovni ber; texnik JSON kalit nomlarini o‘qima!).
 4. ${LIVE_MATH_SYSTEM_RULE}`;
 }
@@ -564,7 +562,7 @@ class GeminiFourLiveController {
       this.currentStepId = manifest.steps[0].id;
     }
     const compactJson = formatCompactManifestForBridge(manifest);
-    const msgText = `[SIMULATION_READY] Interaktiv Co-Playable vizual doska ochildi (sen toollar orqali boshqarasan, foydalanuvchi esa SVG obyektni barmog‘i/sichqonchasi bilan bevosita surib o‘ynay oladi!). Hozirgi fikringni kesmasdan qisqa va chaqqon ko‘prik qil («Qara, endi buni ko‘z oldingda jonli ko‘ramiz!»), manifest asosida \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni NON_BLOCKING chaqirib 1-holatni 5 soniyada ko‘rsat va DARHOL foydalanuvchiga barmog‘i bilan SVG obyektni surib sinab ko‘radigan qiziq topshiriq (mini-challenge) ber:\n${compactJson}`;
+    const msgText = `[SIMULATION_READY] Chapdagi katta oynada interaktiv Co-Playable simulyatsiya tayyor bo‘lib ochildi (sen toollar orqali boshqarasan, foydalanuvchi esa SVG obyektni barmog‘i/sichqonchasi bilan bevosita surib o‘ynay oladi!). Hozirgi fikringni kesmasdan chaqqon ko‘prik qil («Ana, chapdagi katta oynaga qara — simulyatsiyamiz tayyor bo‘ldi!»), manifest asosida \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni NON_BLOCKING chaqirib 1-holatni 5 soniyada ko‘rsat va DARHOL foydalanuvchiga barmog‘i bilan SVG obyektni surib sinab ko‘radigan qiziq topshiriq ber:\n${compactJson}`;
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
       this.pendingSimulationReadyMsg = msgText;
@@ -631,9 +629,9 @@ class GeminiFourLiveController {
         }
         this.silenceNudgeSent = true;
         this.dispatchNonInterruptingClientTurn(
-          '[BRIDGE_CONTINUE] O‘quvchi o‘ylanib qoldi: ma’ruza qilmasdan 5 soniyalik bitta kichik hayotiy ishora (podskazka) va yanada osonroq qisqa savol tashlab javobga unda. Kutish haqida ASLO gapirma va [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.'
+          '[BRIDGE_CONTINUE] Chapda simulyatsiya yig‘ilishi yakunlanyapti, o‘quvchi esa biroz o‘ylanib qoldi: 5–7 soniyada bitta qiziq hayotiy ishora (podskazka) yoki "Hozir doska ochilganda shuni sinab ko‘ramiz — seningcha qaysi tomonga o‘zgaradi?" degan qiziqtiruvchi savol tashla. ("Chiza olmayman" dema, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.)'
         );
-      }, 8000);
+      }, 7500);
       return;
     }
 
@@ -644,7 +642,7 @@ class GeminiFourLiveController {
     if (remainingBufferedSec < 1.5) {
       this.silenceNudgeSent = true;
       this.dispatchNonInterruptingClientTurn(
-        '[BRIDGE_CONTINUE] Jimlik tushmasin: shu paradoksni ochadigan 6–8 soniyalik bitta yorqin kundalik misol va ritmik savol bilan fikrni chaqqon davom ettir. Kutish haqida ASLO gapirma va [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.'
+        '[BRIDGE_CONTINUE] Chapda simulyatsiya yig‘ilyapti — jimlik tushmasin: 6–8 soniyada shu mavzuning kundalik hayotdagi yana bitta qiziq sirini va o‘ylantiradigan savolni chaqqon aytib qiziqishni ushlab tur. ("Chiza olmayman" dema, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.)'
       );
     }
   }
@@ -979,7 +977,7 @@ class GeminiFourLiveController {
         bridgeSession.userContext
           ? ` (hayotiy misol: «${bridgeSession.userContext}»)`
           : ' (foydalanuvchi misol bermadi — quruq laboratoriya/darslik emas, odamlar har kuni hayotda ENG KO‘P UCHRATADIGAN eng yorqin real buyum/vaziyatni o‘zing tanla!)'
-      }. Hoziroq salomsiz va ta’rifsiz FAQAT 5–8 soniyali (maksimum 22 ta so‘z!) aynan o‘sha hayotiy buyum/vaziyatdagi kutilmagan paradoksni ayt va 1 ta o‘tkir, qisqa savol berib DARHOL TO‘XTA! (Ma’ruza o‘qima, kutish/yuklanish haqida gapirma, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
+      }. Chapdagi katta oynada hozir bu mavzuning interaktiv simulyatsiyasi yig‘ila boshladi. Hoziroq salomsiz va ta’rifsiz FAQAT 5–8 soniyali (maksimum 22 ta so‘z!) aynan o‘sha hayotiy buyum/vaziyatdagi kutilmagan paradoksni ayt va foydalanuvchini suhbatga tortadigan 1 ta o‘tkir, qisqa savol berib DARHOL TO‘XTA! ("Chiza olmayman" dema, ma’ruza o‘qima, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
     };
     this.lastOpenOpts = openOpts;
     return this.openLiveWebSocket(openOpts, false);

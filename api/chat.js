@@ -203,9 +203,9 @@ HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
        render: function(state) {}
      });
    - Provide 3 to 4 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` arrays matching \`manifest.elements\` keys so Mirvik can choreograph via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
-5. STRICT COMPACT CODE DISCIPLINE (SPEED-CRITICAL, <= 220 LINES TOTAL):
+5. HIGH-CRAFT COMPACT CODE DISCIPLINE (<= 260 LINES TOTAL):
    - ZERO comments anywhere: NO HTML \`<!-- -->\`, NO CSS \`/* */\`, NO JS \`//\` comments.
-   - Write compact single-line CSS rules and concise SVG/JS (use small JS loops/helpers instead of repeating dozens of identical static SVG tags; keep manifest to 2–3 params, 4–6 elements, 2–4 slots, 3–4 steps).
+   - Craft crisp, recognizable, high-aesthetic SVG silhouettes of the real-life everyday object (clean gradients, clear moving parts, tactile grab handle ring, accurate live gauges/vectors) using concise single-line CSS and clean JS helpers; keep manifest to 2–3 params, 4–6 elements, 2–4 slots, 3–4 steps.
    - ALWAYS close \`</html></BUNDLE>\` cleanly.`;
 }
 
@@ -701,6 +701,24 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       },
     };
   }
+  if (opts && opts.mediumVisualBundle) {
+    if (/^gemini-4-hydrogen/i.test(modelName) || /^gemini-[34]/i.test(modelName)) {
+      const supportsMedium = !/^gemini-3\.[15]-flash-lite/i.test(modelName);
+      return {
+        temperature,
+        maxOutputTokens: 8192,
+        thinkingConfig: {
+          thinkingLevel: supportsMedium ? 'MEDIUM' : 'LOW',
+          includeThoughts: false,
+        },
+      };
+    }
+    return {
+      temperature,
+      maxOutputTokens: 8192,
+      thinkingConfig: { thinkingBudget: 1024, includeThoughts: false },
+    };
+  }
   if (opts && opts.fastVisualBundle) {
     const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
     if (/^gemini-[34]/i.test(modelName)) {
@@ -828,24 +846,38 @@ async function callGeminiWithHighDemandFallback(
     ...fallbackPool.filter((m) => m.toLowerCase() !== primaryModel.toLowerCase()),
   ];
 
+  const primaryPasses = opts && opts.primaryRetryPasses ? Number(opts.primaryRetryPasses) : 1;
+
   let lastResult = null;
-  for (const candidateModel of candidateModels) {
-    const payloadForModel = {
-      ...basePayload,
-      generationConfig: buildGenerationConfigForModel(candidateModel, temperature, opts),
-    };
-    const res = await callGeminiHydrogenWithSequentialFailover(
-      candidateModel,
-      payloadForModel,
-      streamMode,
-      opts && opts.timeoutMs ? opts.timeoutMs : undefined
-    );
-    if (res.ok || res.missingKeys) {
-      return res;
+  for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
+    const candidateModel = candidateModels[mIdx];
+    const passes = mIdx === 0 ? Math.max(1, primaryPasses) : 1;
+
+    for (let pass = 0; pass < passes; pass++) {
+      if (pass > 0) {
+        await new Promise((r) => setTimeout(r, 1500 * pass));
+      }
+      const payloadForModel = {
+        ...basePayload,
+        generationConfig: buildGenerationConfigForModel(candidateModel, temperature, opts),
+      };
+      const res = await callGeminiHydrogenWithSequentialFailover(
+        candidateModel,
+        payloadForModel,
+        streamMode,
+        opts && opts.timeoutMs ? opts.timeoutMs : undefined
+      );
+      if (res.ok || res.missingKeys) {
+        return res;
+      }
+      lastResult = res;
+      if (![429, 500, 502, 503, 504].includes(res.status)) {
+        break;
+      }
     }
-    lastResult = res;
-    // Cascade to backup model on 404 deprecated model or overload/timeout/rate-limit (429 / 5xx)
-    if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
+
+    // Cascade to backup model only if all passes across all 3 keys on primaryModel were overloaded
+    if (!lastResult || ![404, 429, 500, 502, 503, 504].includes(lastResult.status)) {
       break;
     }
   }
@@ -909,7 +941,7 @@ export default async function handler(req, res) {
                 userContext
                   ? `User-requested real-life scene/example: "${userContext}"`
                   : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
-              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, bottom-right 140x140 mascot corner clear of text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
+              }\nLock exact scientific topology, flow direction, and formulas with high visual craft, then output zero-comment <MANIFEST> and <BUNDLE> (<=260 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],
         },
@@ -921,7 +953,7 @@ export default async function handler(req, res) {
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 120000, fastVisualBundle: true }
+      { timeoutMs: 140000, mediumVisualBundle: true, primaryRetryPasses: 2 }
     );
 
     if (!genRes.ok) {
