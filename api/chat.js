@@ -173,10 +173,11 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 </BUNDLE>
 
 HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
-1. MANDATORY SCIENTIFIC & TOPOLOGY VERIFICATION BEFORE DRAWING:
+1. MANDATORY REAL-LIFE EMBODIMENT & SCIENTIFIC TOPOLOGY VERIFICATION:
+   - AUTO REAL-LIFE SCENE LAW: Even if the user writes ONLY a short bare topic name or the world's most complex/abstract topic (quantum, calculus, electromagnetism, thermodynamics, biology, economics) without specifying an example, NEVER draw a sterile school-laboratory schematic or abstract textbook box when a real-world object demonstrates it! Automatically embody the simulation inside the single MOST COMMON everyday real-life object/scene humans encounter daily (e.g. ship on water, hydraulic car jack lifting a car, bicycle wheel dynamo lighting a headlamp, ambulance siren approaching a pedestrian, roller-coaster car on a curve, child swing, airplane wing in wind, garden hose/water tower, cell in salt water, shop queue) while overlaying the 100% exact scientific vectors, formulas, and units onto that real-life object!
    - Before writing a single SVG path, verify the exact physical, biological, chemical, or mathematical flow direction, node connectivity, chamber/organ/circuit junctions, valve/arrow orientation, causal order, and equation/unit consistency.
    - NEVER reverse inflows/outflows, skip required junctions, or distort real topology just to make a loop shorter or simpler.
-   - If the user's everyday metaphor/context is slightly loose, keep the relatable analogy flavor in \`analogySafe\` caption slots while keeping the underlying scientific mechanism, flow directions, and math 100% accurate.
+   - If the user provided a specific everyday metaphor/context, build that exact real-life scene and keep the underlying scientific mechanism, flow directions, and math 100% accurate.
 2. STRICT VISUAL GEOMETRY, VECTOR & SAFE-ZONE BOUNDARIES:
    - Use an explicit responsive SVG \`viewBox="0 0 960 560"\` with generous safe margins (\`>= 48px\` inset on all 4 sides — keep all shapes and labels inside \`[48..912] × [48..512]\`) so nothing ever clips on mobile (390px) or desktop (1280px).
    - MIRVIK MASCOT SAFE ZONE (BOTTOM-RIGHT 140×140px): NEVER place any \`<text>\`, readout card, legend, or label inside the bottom-right corner (\`x > 790\` and \`y > 390\` in \`960×560\` viewBox). Place readout cards and labels in top-right (\`y <= 360\`), top-left, or bottom-left.
@@ -904,8 +905,10 @@ export default async function handler(req, res) {
           role: 'user',
           parts: [
             {
-              text: `Topic: "${topic}"${
-                userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
+              text: `Topic: "${topic}"\n${
+                userContext
+                  ? `User-requested real-life scene/example: "${userContext}"`
+                  : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
               }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, bottom-right 140x140 mascot corner clear of text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],

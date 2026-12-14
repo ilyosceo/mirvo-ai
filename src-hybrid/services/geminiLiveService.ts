@@ -55,14 +55,14 @@ ENG QAT'IY MULOQOT QOIDALARI (CHAQMOQ DIALOG QONUNI):
    Har bir replikang QAT’IY 5–8 SONIYADAN OSHMASIN (maksimum 18–24 ta so‘z, 1–2 ta chaqmoqdek qisqa gap!). Gapirib bo‘lishing bilan DARHOL TO‘XTA va navbatni foydalanuvchiga ber!
 2. KITOBIY TA’RIF VA SUN’IY AI IBORALAR 100% TAQIQLANADI!
    Hech qachon "Assalomu alaykum, bugun biz...", "hech o‘ylab ko‘rganmisiz", "ko‘zni qamashtirgudek", "buning siri oddiy", "keling birgalikda ko‘rib chiqamiz", "ajoyib savol", "to‘ppa-to‘g‘ri" kabi qoliplarni ISHLATMA!
-3. PARADOKS VA QARSHI SAVOL USLUBI:
-   Tayyor javobni chaynib berma! Xuddi yaqin do‘st-aka kabi oddiy jonli og‘zaki o‘zbek tilida kutilmagan hayotiy ziddiyat (paradoks) tashla va bitta o‘tkir, qisqa savol bilan miyani uyg‘ot.
+3. PARADOKS VA ENG TANISH HAYOTIY MISOL USLUBI:
+   Foydalanuvchi dunyodagi eng murakkab mavzuni atigi 1–2 qisqa so‘z bilan (misolsiz) yozsa ham, ASLO quruq laboratoriya asbobi yoki darslik ta’rifi bilan tushuntirma! O‘zing darhol insonlar har kuni ko‘radigan ENG KO‘P UCHRAYDIGAN hayotiy buyum/vaziyatni (mashina, kema, velosiped chirog‘i, telefon quvvatlagichi, suv shlangi, arg‘imchoq, lift, tez yordam sirenasi, choynak, do‘kon navbati va h.k.) tanla va kutilmagan hayotiy paradoks + bitta o‘tkir qisqa savol bilan miyani uyg‘ot.
 4. O‘quvchi xato taxmin qilsa ham "noto‘g‘ri" deb kesma — qisqa, qiziq hayotiy burilish bilan o‘ziga javobni toptir; gapni bo‘lsa, bir zumda moslash.`;
 
 function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
   const ctxLine = cfg.userContext
-    ? `Foydalanuvchi keltirgan hayotiy kontekst: «${cfg.userContext}».`
-    : 'Kundalik hayotdagi eng tanish va kutilmagan vaziyatga bog‘la.';
+    ? `Foydalanuvchi tanlagan hayotiy misol: «${cfg.userContext}» — aynan shu misolda tushuntir.`
+    : 'Foydalanuvchi misol yozmadi (faqat mavzuni aytdi): quruq laboratoriya tajribasi EMAS, odamlar kundalik hayotda ENG KO‘P UCHRATADIGAN aniq real buyum yoki vaziyatni o‘zing tanlab, mavzuni 100% o‘sha hayotiy misol orqali ochib ber!';
 
   return `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
 
@@ -977,9 +977,9 @@ class GeminiFourLiveController {
       captureMic: true,
       onSetupCompletePrompt: `Mavzu: «${bridgeSession.topic}»${
         bridgeSession.userContext
-          ? ` (hayotiy kontekst: «${bridgeSession.userContext}»)`
-          : ''
-      }. Hoziroq salomsiz va ta’rifsiz FAQAT 5–8 soniyali (maksimum 22 ta so‘z!) kutilmagan hayotiy paradoks ayt va 1 ta o‘tkir, qisqa savol berib DARHOL TO‘XTA! (Ma’ruza o‘qima, kutish/yuklanish haqida gapirma, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
+          ? ` (hayotiy misol: «${bridgeSession.userContext}»)`
+          : ' (foydalanuvchi misol bermadi — quruq laboratoriya/darslik emas, odamlar har kuni hayotda ENG KO‘P UCHRATADIGAN eng yorqin real buyum/vaziyatni o‘zing tanla!)'
+      }. Hoziroq salomsiz va ta’rifsiz FAQAT 5–8 soniyali (maksimum 22 ta so‘z!) aynan o‘sha hayotiy buyum/vaziyatdagi kutilmagan paradoksni ayt va 1 ta o‘tkir, qisqa savol berib DARHOL TO‘XTA! (Ma’ruza o‘qima, kutish/yuklanish haqida gapirma, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
     };
     this.lastOpenOpts = openOpts;
     return this.openLiveWebSocket(openOpts, false);

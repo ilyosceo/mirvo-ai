@@ -60,7 +60,7 @@ function parseTopicAndContext(rawInput: string): { topic: string; userContext: s
   }
   return {
     topic: clean,
-    userContext: clean,
+    userContext: '',
   };
 }
 
@@ -287,8 +287,8 @@ export const App: React.FC = () => {
       sessionContext.initSession({
         manifest: null,
         personaCluster: 'everyday',
-        personaLabelUz: userContext,
-        analogySummaryUz: userContext,
+        personaLabelUz: userContext || 'kundalik hayot',
+        analogySummaryUz: userContext || 'kundalik hayotiy misol',
       });
 
       const router = createMirvoRuntimeRouter({
