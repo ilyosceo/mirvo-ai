@@ -81,6 +81,8 @@ export const App: React.FC = () => {
   const [mirvikMood, setMirvikMood] = useState<MirvikMood>('friendly');
   const [reactionNonce, setReactionNonce] = useState<number>(1);
   const [preparedBundle, setPreparedBundle] = useState<PreparedVisualBundle | null>(null);
+  const [mirvikCaption, setMirvikCaption] = useState<string>('');
+  const captionHideTimerRef = useRef<number | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostControllerRef = useRef<VisualHostController | null>(null);
@@ -129,6 +131,7 @@ export const App: React.FC = () => {
     setIsSpeaking(false);
     setAudioLevel(0);
     setMirvikMood('friendly');
+    setMirvikCaption('');
     prewarmTriggeredRef.current = false;
     setStage('ENTRY');
   }, [clearReadyTimer, clearUserTouchTimer]);
@@ -146,9 +149,28 @@ export const App: React.FC = () => {
           setAudioLevel(0);
         }
       },
+      onMirvikTranscript: (text, isFinal) => {
+        if (captionHideTimerRef.current !== null) {
+          window.clearTimeout(captionHideTimerRef.current);
+          captionHideTimerRef.current = null;
+        }
+        const clean = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        setMirvikCaption(clean.length > 240 ? `…${clean.slice(-240)}` : clean);
+        if (isFinal) {
+          captionHideTimerRef.current = window.setTimeout(() => {
+            captionHideTimerRef.current = null;
+            setMirvikCaption('');
+          }, 7000);
+        }
+      },
     });
     return () => {
       unsub();
+      if (captionHideTimerRef.current !== null) {
+        window.clearTimeout(captionHideTimerRef.current);
+        captionHideTimerRef.current = null;
+      }
       teardownActiveSession();
     };
   }, [teardownActiveSession]);
@@ -555,6 +577,27 @@ export const App: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Live Mirvik caption: text appears while he speaks (talking + writing AI tutor feel) */}
+      {mirvikCaption && (
+        <div
+          aria-live="polite"
+          className="absolute z-30 pointer-events-none flex justify-center"
+          style={{
+            left: 'max(16px, env(safe-area-inset-left))',
+            right: isSimRevealed
+              ? 'max(156px, calc(env(safe-area-inset-right) + 150px))'
+              : 'max(16px, env(safe-area-inset-right))',
+            bottom: isSimRevealed
+              ? 'max(18px, env(safe-area-inset-bottom))'
+              : 'max(18vh, env(safe-area-inset-bottom))',
+          }}
+        >
+          <p className="max-w-[640px] rounded-2xl bg-white/92 border border-[#E3DFD7] shadow-[0_10px_30px_rgba(22,22,21,0.08)] px-4 py-3 text-[15px] leading-snug text-[#161615] text-center">
+            {mirvikCaption}
+          </p>
+        </div>
+      )}
     </main>
   );
 };
