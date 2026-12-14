@@ -87,6 +87,7 @@ export const App: React.FC = () => {
   const runtimeRouterRef = useRef<MirvoRuntimeRouter | null>(null);
   const prepareAbortRef = useRef<AbortController | null>(null);
   const readyTimeoutRef = useRef<number | null>(null);
+  const userTouchTimerRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<number>(0);
   const prewarmTriggeredRef = useRef<boolean>(false);
 
@@ -99,9 +100,17 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const clearUserTouchTimer = useCallback(() => {
+    if (userTouchTimerRef.current !== null) {
+      window.clearTimeout(userTouchTimerRef.current);
+      userTouchTimerRef.current = null;
+    }
+  }, []);
+
   const teardownActiveSession = useCallback(() => {
     activeRunIdRef.current += 1;
     clearReadyTimer();
+    clearUserTouchTimer();
     if (prepareAbortRef.current) {
       prepareAbortRef.current.abort();
       prepareAbortRef.current = null;
@@ -122,7 +131,7 @@ export const App: React.FC = () => {
     setMirvikMood('friendly');
     prewarmTriggeredRef.current = false;
     setStage('ENTRY');
-  }, [clearReadyTimer]);
+  }, [clearReadyTimer, clearUserTouchTimer]);
 
   // Subscribe to 60fps AnalyserNode speaking energy from Gemini 4 Live
   useEffect(() => {
@@ -207,6 +216,24 @@ export const App: React.FC = () => {
         if (activeRunIdRef.current !== runId) return;
 
         router.attachVisualTarget(bundle.manifest, controller);
+        controller.onEvent((ev) => {
+          if (activeRunIdRef.current !== runId) return;
+          if (ev.type === 'stepEntered' && ev.stepId) {
+            geminiLiveController.setCurrentStepId(ev.stepId);
+          } else if (ev.type === 'paramChanged' && ev.by === 'user') {
+            clearUserTouchTimer();
+            const nextParams = { ...ev.params };
+            const nextDerived = { ...ev.derived };
+            userTouchTimerRef.current = window.setTimeout(() => {
+              userTouchTimerRef.current = null;
+              if (activeRunIdRef.current !== runId) return;
+              setMirvikMood('shocked');
+              setReactionNonce((n) => n + 1);
+              geminiLiveController.notifyUserTouchAction(nextParams, nextDerived);
+            }, 420);
+          }
+        });
+
         const latestStepId = controller.getLatestState()?.stepId || bundle.manifest.steps?.[0]?.id || null;
         geminiLiveController.setCurrentStepId(latestStepId);
         geminiLiveController.injectSimulationReady(bundle.manifest);
@@ -218,7 +245,7 @@ export const App: React.FC = () => {
         unsubErr();
         failSilentlyToVoice();
       });
-  }, [clearReadyTimer, preparedBundle]);
+  }, [clearReadyTimer, clearUserTouchTimer, preparedBundle]);
 
   const handleInputChange = useCallback((val: string) => {
     setInputValue(val);

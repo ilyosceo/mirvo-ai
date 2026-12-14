@@ -75,10 +75,11 @@ VAZIFANG (5–8 SONIYALI PARADOKS VA CHAQMOQ SAVOL-JAVOB — LIVE_BRIDGE):
 - KEYINGI HAR BIR REPLIKA HAM 5–8 SONIYA: foydalanuvchi javobiga 1 ta chaqmoq munosabat/burilish + 1 ta keyingi qiziq savol ber. Aslo ma’ruzaga o‘tib ketma!
 - "Biroz kuting", "yuklanmoqda", "tayyorlanmoqda", "hozir chizilyapti", "loading", "waiting", "generating" kabi so‘zlarni ASLO AYTMA!
 
-PRE-MOUNT XAVFSIZLIK QOIDASI (QAT’IY):
+PRE-MOUNT VA CO-PLAYABLE BOSHQARUV QOIDASI (QAT’IY):
 1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
-2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda vizualga ulab yubor («Qara, endi buni ko‘z oldingda jonli sinab ko‘ramiz!») va manifestdagi \`steps\`, \`elements\`, \`params\`, \`analogySafe\` \`slots\` orqali \`visual_goto(stepId, "view")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib, har qadamni qisqa va jonli savol-javob bilan ko‘rsat!
-3. ${LIVE_MATH_SYSTEM_RULE}`;
+2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda vizualga ulab yubor («Qara, endi buni ko‘z oldingda jonli sinab ko‘ramiz!»), \`visual_goto(stepId, "interact")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib qisqa ko‘rsat va DARHOL foydalanuvchini barmog‘i/sichqonchasi bilan SVG obyektni surib sinab ko‘rishga chorla (kichik amaliy challenge tashla)!
+3. [USER_TOUCH_UPDATE] kelishi bilan foydalanuvchi simulyatsiyada nima o‘zgartirganini ko‘rib, 5–7 soniyada jonli ovozda reaksiya ber (ajablan, hazillash yoki maqtab keyingi mini-sinovni ber; texnik JSON kalit nomlarini o‘qima!).
+4. ${LIVE_MATH_SYSTEM_RULE}`;
 }
 
 function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
@@ -258,6 +259,7 @@ class GeminiFourLiveController {
   private modelTurnTranscript = '';
   private lastBoardTriggeredTopic = '';
   private latestBoardParams: Record<string, number | string> = {};
+  private lastNotifiedTouchSignature = '';
   private prewarmedAuth: { token: string; model: string; expiresAt: number } | null = null;
   private prewarmPromise: Promise<void> | null = null;
 
@@ -562,7 +564,7 @@ class GeminiFourLiveController {
       this.currentStepId = manifest.steps[0].id;
     }
     const compactJson = formatCompactManifestForBridge(manifest);
-    const msgText = `[SIMULATION_READY] Interaktiv vizual doska ekranga chiqdi (view-only, faqat sen boshqarasan). Hozirgi fikringni kesmasdan qisqa va chaqqon ko‘prik qil («Qara, endi buni ko‘z oldingda jonli ko‘ramiz!») va quyidagi manifest asosida \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\` toollarini NON_BLOCKING chaqirib, ma’ruza o‘qimasdan qisqa-qisqa jonli dialog bilan ko‘rsat:\n${compactJson}`;
+    const msgText = `[SIMULATION_READY] Interaktiv Co-Playable vizual doska ochildi (sen toollar orqali boshqarasan, foydalanuvchi esa SVG obyektni barmog‘i/sichqonchasi bilan bevosita surib o‘ynay oladi!). Hozirgi fikringni kesmasdan qisqa va chaqqon ko‘prik qil («Qara, endi buni ko‘z oldingda jonli ko‘ramiz!»), manifest asosida \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni NON_BLOCKING chaqirib 1-holatni 5 soniyada ko‘rsat va DARHOL foydalanuvchiga barmog‘i bilan SVG obyektni surib sinab ko‘radigan qiziq topshiriq (mini-challenge) ber:\n${compactJson}`;
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
       this.pendingSimulationReadyMsg = msgText;
@@ -955,6 +957,7 @@ class GeminiFourLiveController {
     this.simulationReadyManifest = null;
     this.currentStepId = null;
     this.recentTranscriptLines = [];
+    this.lastNotifiedTouchSignature = '';
     this.bindOnlineListener();
 
     this.activeBridgeSession = bridgeSession;
@@ -1009,6 +1012,7 @@ class GeminiFourLiveController {
     this.simulationReadyManifest = visualSession ? visualSession.manifest : null;
     this.currentStepId = visualSession?.manifest?.steps?.[0]?.id || null;
     this.recentTranscriptLines = [];
+    this.lastNotifiedTouchSignature = '';
     this.bindOnlineListener();
 
     this.activeBridgeSession = null;
@@ -1405,6 +1409,53 @@ class GeminiFourLiveController {
   }
 
   /**
+   * Co-Playable Unicorn Loop (< 0.5s Live Voice Reaction):
+   * Triggered ~420ms after the learner drags/releases an interactive SVG element on canvas.
+   * Flushes any outdated playback and dispatches `[USER_TOUCH_UPDATE]` so Mirvik immediately
+   * sees the new physical state & reacts in natural, playful Uzbek voice.
+   */
+  notifyUserTouchAction(
+    params: Record<string, number>,
+    derived: Record<string, number | string | boolean>
+  ) {
+    const numericSnap: Record<string, number | string> = {};
+    for (const [k, v] of Object.entries(params || {})) {
+      if (typeof v === 'number' || typeof v === 'string') {
+        numericSnap[k] = v;
+      }
+    }
+    if (Object.keys(numericSnap).length > 0) {
+      this.latestBoardParams = { ...this.latestBoardParams, ...numericSnap };
+    }
+
+    const signature = JSON.stringify(params || {});
+    if (signature === this.lastNotifiedTouchSignature) return;
+    this.lastNotifiedTouchSignature = signature;
+
+    this.clearBridgeQuietTimer();
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
+      return;
+    }
+
+    this.interruptPlayback();
+    this.isServerGeneratingTurn = true;
+    const cue = `[USER_TOUCH_UPDATE] Foydalanuvchi hozir barmog‘i bilan SVG simulyatsiyani surib o‘zgartirdi! Yangi parametrlar: ${JSON.stringify(
+      params
+    )}, natija: ${JSON.stringify(
+      derived
+    )}. Darhol 5–7 soniyada (1–2 qisqa, jonli o‘zbekcha gapda) aynan shu o‘zgarish va natijaga jonli reaksiya ber — hayratlan, hazillash yoki maqtab keyingi mini-sinovni tashla! (JSON kalit nomlarini robotdek o‘qima!)`;
+
+    this.ws.send(
+      JSON.stringify({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: cue }] }],
+          turnComplete: true,
+        },
+      })
+    );
+  }
+
+  /**
    * Silently updates Mirvik with the student's live slider/simulation values (`turnComplete: false`)
    * so Mirvik sees what's on the board without interrupting!
    */
@@ -1456,6 +1507,7 @@ class GeminiFourLiveController {
     this.simulationReadyManifest = null;
     this.currentStepId = null;
     this.recentTranscriptLines = [];
+    this.lastNotifiedTouchSignature = '';
 
     this.interruptPlayback();
     this.stopMicrophoneCapture();

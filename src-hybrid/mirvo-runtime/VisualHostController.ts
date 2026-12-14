@@ -103,6 +103,14 @@ export class VisualHostController {
 
         if (msg.type === 'stepEntered') {
           this.latestState = msg.state;
+        } else if (msg.type === 'paramChanged') {
+          this.latestState = {
+            stepId: this.latestState?.stepId || '',
+            params: { ...msg.params },
+            derived: { ...msg.derived },
+            labels: this.latestState?.labels || {},
+            mode: this.latestState?.mode || 'interact',
+          };
         }
 
         this.emitTrace({
