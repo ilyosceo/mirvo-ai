@@ -202,8 +202,8 @@ export const App: React.FC = () => {
         clearReadyTimer();
         unsubErr();
 
-        // Enforce view-only mode (no user sliders/controls), hot-bind visual target, reveal & inject context!
-        await controller.setMode('view');
+        // Unlock direct-touch SVG interaction ('interact' mode, zero HTML sliders), hot-bind visual target, reveal & inject context!
+        await controller.setMode('interact');
         if (activeRunIdRef.current !== runId) return;
 
         router.attachVisualTarget(bundle.manifest, controller);
@@ -474,7 +474,9 @@ export const App: React.FC = () => {
               sandbox="allow-scripts"
               srcDoc={preparedBundle.srcDoc}
               onLoad={handleHiddenIframeLoad}
-              className="w-full h-full border-0 block bg-[#FAF8F5] pointer-events-none"
+              className={`w-full h-full border-0 block bg-[#FAF8F5] ${
+                isSimRevealed ? 'pointer-events-auto' : 'pointer-events-none'
+              }`}
             />
           </div>
         </div>

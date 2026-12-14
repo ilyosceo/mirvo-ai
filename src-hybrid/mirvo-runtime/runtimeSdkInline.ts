@@ -48,6 +48,23 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     opacity: 0.52;
     cursor: not-allowed !important;
   }
+  [data-m-drag] {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [data-m-drag]:hover {
+    filter: drop-shadow(0 0 8px rgba(224, 86, 43, 0.38));
+  }
+  [data-m-drag][data-m-dragging="1"] {
+    cursor: grabbing !important;
+    filter: drop-shadow(0 0 12px rgba(224, 86, 43, 0.62));
+  }
+  html[data-m-mode="view"] [data-m-drag] {
+    cursor: default;
+    pointer-events: none;
+  }
 </style>
 <script id="mirvo-runtime-sdk">
 (function () {
@@ -305,6 +322,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   }
 
   function flushRender() {
+    if (document.documentElement) {
+      document.documentElement.setAttribute('data-m-mode', state.mode);
+    }
     recomputeDerived();
     syncSlotsToDom();
     syncSlidersToDom();
@@ -312,6 +332,149 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       bundleDef.render(cloneState());
     }
     sanitizeSvgTypography();
+  }
+
+  function clientToSvgPoint(targetEl, clientX, clientY) {
+    var svg = (targetEl && targetEl.ownerSVGElement) || document.querySelector('svg');
+    if (!svg) return { x: clientX, y: clientY };
+    try {
+      if (typeof svg.createSVGPoint === 'function' && typeof svg.getScreenCTM === 'function') {
+        var ctm = svg.getScreenCTM();
+        if (ctm) {
+          var pt = svg.createSVGPoint();
+          pt.x = clientX;
+          pt.y = clientY;
+          var transformed = pt.matrixTransform(ctm.inverse());
+          return { x: transformed.x, y: transformed.y };
+        }
+      }
+    } catch (e) {}
+    var rect = svg.getBoundingClientRect();
+    var vb = (svg.viewBox && svg.viewBox.baseVal) || { x: 0, y: 0, width: 960, height: 560 };
+    var rx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+    var ry = rect.height > 0 ? (clientY - rect.top) / rect.height : 0;
+    return {
+      x: (vb.x || 0) + rx * (vb.width || 960),
+      y: (vb.y || 0) + ry * (vb.height || 560)
+    };
+  }
+
+  function setUserParam(paramKey, rawVal, forceEmit) {
+    if (state.mode === 'view') return;
+    var m = getManifest();
+    if (!m || !m.params || !m.params[paramKey]) return;
+    cancelActiveTween();
+    var nextVal = clampParam(paramKey, rawVal);
+    var changed = Math.abs(Number(state.params[paramKey]) - Number(nextVal)) > 1e-6;
+    if (changed) {
+      state.params[paramKey] = nextVal;
+      flushRender();
+    }
+    var now = performance.now();
+    if (forceEmit || (changed && now - lastUserEmitAt > 60)) {
+      lastUserEmitAt = now;
+      postEvt({
+        type: 'paramChanged',
+        params: Object.assign({}, state.params),
+        derived: Object.assign({}, state.derived),
+        by: 'user'
+      });
+    }
+  }
+
+  function bindDrag(targetOrSelector, opts) {
+    var el =
+      typeof targetOrSelector === 'string'
+        ? document.querySelector(targetOrSelector)
+        : targetOrSelector;
+    if (!el || !opts) return;
+
+    var isFn = typeof opts === 'function';
+    var paramKey = !isFn && opts.paramKey ? String(opts.paramKey) : '';
+    el.setAttribute('data-m-drag', paramKey || 'custom');
+
+    var activePointerId = null;
+    var startPt = null;
+    var startVal = 0;
+    var didMove = false;
+
+    function applyDragPoint(pt, isFinal) {
+      if (isFn) {
+        opts(pt, cloneState(), Boolean(isFinal));
+        return;
+      }
+      if (typeof opts.mapPoint === 'function' && paramKey) {
+        var mapped = opts.mapPoint(pt, cloneState());
+        setUserParam(paramKey, mapped, Boolean(isFinal));
+        return;
+      }
+      if (!paramKey) return;
+      var m = getManifest();
+      var spec = m && m.params && m.params[paramKey];
+      if (!spec || !startPt) return;
+
+      var axis = opts.axis === 'y' ? 'y' : 'x';
+      var minC = Number.isFinite(Number(opts.minCoord)) ? Number(opts.minCoord) : 100;
+      var maxC = Number.isFinite(Number(opts.maxCoord)) ? Number(opts.maxCoord) : 500;
+      var spanCoord = maxC - minC;
+      if (Math.abs(spanCoord) < 1) spanCoord = spanCoord < 0 ? -220 : 220;
+      if (opts.invert) spanCoord = -spanCoord;
+
+      var deltaCoord = axis === 'y' ? pt.y - startPt.y : pt.x - startPt.x;
+      var paramSpan = Number(spec.max) - Number(spec.min);
+      var rawNext = startVal + (deltaCoord / spanCoord) * paramSpan;
+      setUserParam(paramKey, rawNext, Boolean(isFinal));
+    }
+
+    el.addEventListener('pointerdown', function (ev) {
+      if (state.mode === 'view') return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancelActiveTween();
+      activePointerId = ev.pointerId;
+      didMove = false;
+      startPt = clientToSvgPoint(el, ev.clientX, ev.clientY);
+      startVal = paramKey && state.params[paramKey] !== undefined ? Number(state.params[paramKey]) : 0;
+      el.setAttribute('data-m-dragging', '1');
+      if (typeof el.setPointerCapture === 'function') {
+        try {
+          el.setPointerCapture(ev.pointerId);
+        } catch (e) {}
+      }
+      if (isFn || (opts && typeof opts.mapPoint === 'function')) {
+        applyDragPoint(startPt, false);
+      }
+    });
+
+    el.addEventListener('pointermove', function (ev) {
+      if (activePointerId === null || ev.pointerId !== activePointerId || state.mode === 'view') return;
+      ev.preventDefault();
+      didMove = true;
+      var pt = clientToSvgPoint(el, ev.clientX, ev.clientY);
+      applyDragPoint(pt, false);
+    });
+
+    function finishPointer(ev) {
+      if (activePointerId === null || (ev && ev.pointerId !== activePointerId)) return;
+      var pid = activePointerId;
+      activePointerId = null;
+      el.removeAttribute('data-m-dragging');
+      if (typeof el.releasePointerCapture === 'function') {
+        try {
+          el.releasePointerCapture(pid);
+        } catch (e) {}
+      }
+      if (didMove && ev) {
+        var pt = clientToSvgPoint(el, ev.clientX, ev.clientY);
+        applyDragPoint(pt, true);
+      }
+      startPt = null;
+      didMove = false;
+    }
+
+    el.addEventListener('pointerup', finishPointer);
+    el.addEventListener('pointercancel', finishPointer);
   }
 
   function cancelActiveTween() {
@@ -663,6 +826,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
         });
       },
       getState: cloneState,
+      setUserParam: setUserParam,
+      bindDrag: bindDrag,
+      clientToSvg: clientToSvgPoint,
       clamp: clampNum,
       arrowPoints: computeArrowPoints,
       safeBounds: SAFE_BOUNDS
@@ -689,6 +855,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       bundleDef = definition || {};
       tryBoot();
     },
+    setUserParam: setUserParam,
+    bindDrag: bindDrag,
+    clientToSvg: clientToSvgPoint,
     clamp: clampNum,
     arrowPoints: computeArrowPoints,
     safeBounds: SAFE_BOUNDS

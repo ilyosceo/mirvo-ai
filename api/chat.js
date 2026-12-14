@@ -133,7 +133,7 @@ function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
 
 function buildHydrogenVisualBundlePrompt() {
   return `You are an elite zero-dependency SVG/Canvas interactive science & math visualizer engine for Mirvo.
-Generate a 100% FRESH, FROM-SCRATCH, topic-specific, VIEW-ONLY interactive visual bundle controlled exclusively by Mirvik via \`window.MirvoRuntime\`. NEVER reuse generic visual templates or pre-built shells — design the exact geometry, topology, and animation specifically for the requested topic.
+Generate a 100% FRESH, FROM-SCRATCH, topic-specific, DIRECT-TOUCH CO-PLAYABLE interactive SVG visual bundle controlled by BOTH Mirvik AND the learner's direct finger/mouse drag on SVG objects via \`window.MirvoRuntime\`. NEVER reuse generic visual templates or pre-built shells — design the exact geometry, topology, and animation specifically for the requested topic.
 
 OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 1) <MANIFEST>
@@ -186,9 +186,10 @@ HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
      * Keep active marker dots (\`<circle>\`) computed directly from the live curve/surface coordinate in \`render()\`.
    - ZERO text-over-shape or text-over-path overlap: place crisp label badges/callouts in clear open space outside motion/vector corridors with high-contrast typography on \`#FAF8F5\` background.
    - PATH-BOUND MOTION: bind ALL moving flow particles, charges, fluid drops, blood cells, photons, or signals directly to real \`<path id="...">\` SVG trajectories using \`path.getTotalLength()\` and \`path.getPointAtLength(d)\` in \`requestAnimationFrame\` so nothing ever drifts outside walls, pipes, wires, or chambers.
-3. ZERO EXTERNAL DEPENDENCIES & VIEW-ONLY STAGE:
+3. ZERO EXTERNAL DEPENDENCIES & DIRECT-TOUCH CO-PLAYABLE SVG STAGE (NO HTML SLIDERS):
    - No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
-   - VIEW-ONLY (NO USER CONTROLS): Do NOT render any \`<input>\`, slider, button, quiz, chat box, or control deck! Mirvik drives the entire simulation via \`MirvoRuntime\`.
+   - NO HTML FORM CONTROLS: Do NOT render any HTML \`<input>\`, slider bar, \`<button>\`, quiz, chat box, or external control deck!
+   - DIRECT-TOUCH SVG MANIPULATION (MANDATORY): Make 1 or 2 primary SVG objects/handles directly grabbable & draggable on the canvas with a finger or mouse (e.g. dragging the ship/cargo up-down to change load/density, pulling a force vector tip, dragging a light-ray handle or graph point). Add a subtle tactile SVG grab indicator (e.g. dashed ring or handle dot) on the draggable SVG element and wire it inside \`init(root, ctx)\` using \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: 160, maxCoord: 440 })\` (or \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', mapPoint: function(pt, st){ return ...; } })\` for angular/radial drag).
    - Full-viewport clean canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`.
 4. CLEAN UZBEK MICRO-LABELS, TYPOGRAPHY & MANDATORY \`MirvoRuntime.define\` CONTRACT:
    - All visible text inside the SVG MUST be concise Uzbek micro-labels only (1–4 words per badge, NO paragraphs or walls of text).
@@ -905,7 +906,7 @@ export default async function handler(req, res) {
             {
               text: `Topic: "${topic}"${
                 userContext ? `\nEveryday user context for analogySafe caption slots: "${userContext}"` : ''
-              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, bottom-right 140x140 mascot corner clear of text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
+              }\nLock exact scientific topology, flow direction, and formulas, then immediately output zero-comment compact <MANIFEST> and <BUNDLE> (<=220 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, bottom-right 140x140 mascot corner clear of text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],
         },
