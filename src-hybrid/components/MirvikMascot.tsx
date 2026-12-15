@@ -52,7 +52,7 @@ export function resolveMirvikPose(mood: MirvikMood): CanonicalPose {
   return 'friendly';
 }
 
-const SPRITE_CACHE_BUST = '?v=2';
+const SPRITE_CACHE_BUST = '?v=3';
 const PRELOADED_SPRITE_CACHE: HTMLImageElement[] = [];
 let spritesPreloaded = false;
 function preloadMirvikSpritesOnce() {

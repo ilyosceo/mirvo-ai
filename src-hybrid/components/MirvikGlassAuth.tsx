@@ -221,10 +221,10 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             '0 28px 70px rgba(6, 78, 59, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.4)',
         }}
       >
-        {/* Top Interactive Crownless Mirvik */}
-        <div className="flex flex-col items-center text-center mb-5">
+        {/* Top Interactive 3D Mirvik */}
+        <div className="flex flex-col items-center text-center mb-4">
           <div
-            className="relative w-[94px] h-[94px] rounded-[28px] flex items-center justify-center mb-3 transition-transform duration-300"
+            className="relative w-[112px] h-[112px] rounded-[30px] flex items-center justify-center mb-3 transition-transform duration-300"
             style={{
               background:
                 'linear-gradient(145deg, rgba(255,255,255,0.92) 0%, rgba(236,253,245,0.65) 100%)',
@@ -237,7 +237,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
               reactionNonce={reactionNonce}
               isSpeaking={false}
               mouthLevel={0}
-              size={76}
+              size={98}
             />
           </div>
 

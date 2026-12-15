@@ -781,7 +781,7 @@ export const App: React.FC = () => {
                 reactionNonce={1}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={124}
+                size={146}
               />
             </div>
             <h1 className="text-[23px] sm:text-[26px] font-bold tracking-tight text-[#0F2922]">
@@ -1100,7 +1100,7 @@ export const App: React.FC = () => {
               reactionNonce={reactionNonce}
               isSpeaking={isSpeaking}
               mouthLevel={audioLevel}
-              size={146}
+              size={168}
             />
           </div>
         </div>
