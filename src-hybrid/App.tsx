@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './index.css';
-import { ArrowLeft, ArrowUp, Check, RefreshCw, Sparkles } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { ArrowLeft, ArrowUp, Check, History, LogOut, RefreshCw, Sparkles } from 'lucide-react';
 import {
   createMirvoRuntimeRouter,
   createSessionContext,
@@ -9,8 +10,20 @@ import {
 import type { MirvoBundleManifest } from './mirvo-runtime/protocol';
 import { injectMirvoRuntimeSdk } from './mirvo-runtime/runtimeSdkInline';
 import { VisualHostController } from './mirvo-runtime/VisualHostController';
+import {
+  fetchRecentMirvoLessons,
+  mirvoAuth,
+  saveMirvoLessonToFirestore,
+  signInWithGoogleMirvo,
+  signOutMirvo,
+  subscribeMirvoAuth,
+  syncMirvoUserProfile,
+  type MirvoUserProfile,
+  type SavedMirvoLesson,
+} from './services/firebaseClient';
 import { geminiLiveController } from './services/geminiLiveService';
 import type { MirvikMood } from './types/board';
+import { MirvikGlassAuth } from './components/MirvikGlassAuth';
 import { MirvikMascot } from './components/MirvikMascot';
 
 type MirvoStageState = 'ENTRY' | 'LIVE_BRIDGE' | 'LIVE_SIM';
@@ -106,6 +119,13 @@ export const App: React.FC = () => {
   const [buildElapsedSec, setBuildElapsedSec] = useState<number>(0);
   const [simBuildFailed, setSimBuildFailed] = useState<boolean>(false);
 
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authGateOpen, setAuthGateOpen] = useState<boolean>(false);
+  const [userProfile, setUserProfile] = useState<MirvoUserProfile | null>(null);
+  const [recentLessons, setRecentLessons] = useState<SavedMirvoLesson[]>([]);
+  const authInitializedRef = useRef<boolean>(false);
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostControllerRef = useRef<VisualHostController | null>(null);
   const runtimeRouterRef = useRef<MirvoRuntimeRouter | null>(null);
@@ -161,6 +181,37 @@ export const App: React.FC = () => {
     prewarmTriggeredRef.current = false;
     setStage('ENTRY');
   }, [clearReadyTimer, clearUserTouchTimer]);
+
+  // Subscribe to Firebase Auth & hydrate personalized Firestore profile + saved lessons
+  useEffect(() => {
+    const unsubAuth = subscribeMirvoAuth((nextUser) => {
+      if (!authInitializedRef.current) {
+        authInitializedRef.current = true;
+        setAuthUser(nextUser);
+        setAuthGateOpen(!nextUser);
+        setAuthReady(true);
+      } else {
+        setAuthUser(nextUser);
+        if (!nextUser) {
+          setAuthGateOpen(true);
+        }
+      }
+
+      if (nextUser) {
+        void syncMirvoUserProfile(nextUser).then((prof) => {
+          if (prof) setUserProfile(prof);
+        });
+        void fetchRecentMirvoLessons(nextUser, 4).then((items) => {
+          setRecentLessons(items);
+        });
+      } else {
+        setUserProfile(null);
+        setRecentLessons([]);
+      }
+    });
+
+    return () => unsubAuth();
+  }, []);
 
   // Smooth live progress ticker while Gemini 4 Hydrogen (MEDIUM) builds the simulation
   useEffect(() => {
@@ -363,6 +414,26 @@ export const App: React.FC = () => {
             manifest: data.manifest,
             srcDoc,
           });
+
+          const currentUser = mirvoAuth.currentUser;
+          if (currentUser) {
+            void saveMirvoLessonToFirestore(currentUser, {
+              topic,
+              userContext,
+              manifest: data.manifest,
+              html: data.html,
+            }).then((saved) => {
+              if (saved) {
+                setRecentLessons((prev) => [
+                  saved,
+                  ...prev.filter((item) => item.id !== saved.id),
+                ].slice(0, 4));
+                setUserProfile((prev) =>
+                  prev ? { ...prev, lastTopic: topic } : prev
+                );
+              }
+            });
+          }
           return;
         } catch (err) {
           if (isAbortError(err, ac.signal) || activeRunIdRef.current !== runId) {
@@ -463,43 +534,287 @@ export const App: React.FC = () => {
     [clearReadyTimer, clearUserTouchTimer, inputValue, launchSimulationPrepare, sessionContext]
   );
 
+  const handleOpenSavedLesson = useCallback(
+    (saved: SavedMirvoLesson) => {
+      geminiLiveController.unlockPlaybackAudio();
+      void geminiLiveController.startMicrophoneInGesture();
+
+      const runId = activeRunIdRef.current + 1;
+      activeRunIdRef.current = runId;
+
+      clearReadyTimer();
+      clearUserTouchTimer();
+      if (prepareAbortRef.current) {
+        prepareAbortRef.current.abort();
+      }
+      if (hostControllerRef.current) {
+        hostControllerRef.current.destroy();
+        hostControllerRef.current = null;
+      }
+
+      sessionContext.initSession({
+        manifest: saved.manifest,
+        personaCluster: 'everyday',
+        personaLabelUz: saved.userContext || 'kundalik hayot',
+        analogySummaryUz: saved.userContext || 'kundalik hayotiy misol',
+      });
+
+      const router = createMirvoRuntimeRouter({
+        manifest: null,
+        controller: null,
+        sessionContext,
+        includeGenericVisualTools: true,
+        includeUtilityTools: true,
+        onVisualMutation: () => {
+          const stepId = hostControllerRef.current?.getLatestState()?.stepId || null;
+          if (stepId) {
+            geminiLiveController.setCurrentStepId(stepId);
+          }
+          setMirvikMood('eureka');
+          setReactionNonce((n) => n + 1);
+        },
+      });
+      runtimeRouterRef.current = router;
+
+      const srcDoc = injectMirvoRuntimeSdk(saved.html, saved.manifest);
+      setActiveTopic(saved.topic);
+      setActiveUserContext(saved.userContext);
+      setSimBuildFailed(false);
+      setBuildElapsedSec(0);
+      setMirvikCaption('');
+      setMirvikMood('eureka');
+      setReactionNonce((n) => n + 1);
+      setPreparedBundle({
+        id: `saved-${saved.id}-${Date.now()}`,
+        manifest: saved.manifest,
+        srcDoc,
+      });
+      setStage('LIVE_BRIDGE');
+
+      void geminiLiveController.connectLiveBridge({
+        topic: saved.topic,
+        userContext: saved.userContext,
+        runtimeRouter: router,
+      });
+    },
+    [clearReadyTimer, clearUserTouchTimer, sessionContext]
+  );
+
+  const handleLinkGuestToGoogle = useCallback(async () => {
+    try {
+      const upgraded = await signInWithGoogleMirvo();
+      setAuthUser(upgraded);
+      const prof = await syncMirvoUserProfile(upgraded);
+      if (prof) setUserProfile(prof);
+    } catch {
+      // ignore if user closed Google popup
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    teardownActiveSession();
+    await signOutMirvo().catch(() => {});
+  }, [teardownActiveSession]);
+
   // =========================================================================
-  // STATE 1: `ENTRY` — Strictly ONLY 2 centered elements (Mirvik + Input Box)
+  // STATE 1: `ENTRY` — Liquid-Glass Auth Morph -> Personalized Mirvik Stage
   // =========================================================================
   if (stage === 'ENTRY') {
+    if (!authReady) {
+      return (
+        <main
+          className="mirvo-root mirvo-entry-shell w-full flex items-center justify-center"
+          style={{
+            background:
+              'radial-gradient(120% 100% at 50% 0%, #FDF2EE 0%, #F7EAE4 48%, #EFE4DC 100%)',
+          }}
+        />
+      );
+    }
+
+    if (!authUser || authGateOpen) {
+      return (
+        <MirvikGlassAuth
+          onAuthenticated={(loggedInUser) => {
+            setAuthUser(loggedInUser);
+            setAuthGateOpen(false);
+          }}
+        />
+      );
+    }
+
+    const learnerFirstName =
+      (
+        userProfile?.displayName ||
+        authUser.displayName ||
+        (authUser.email ? authUser.email.split('@')[0] : '')
+      )
+        .trim()
+        .split(/\s+/)[0] || (authUser.isAnonymous ? 'Mehmon' : 'Do‘stim');
+
     return (
-      <main className="mirvo-root mirvo-entry-shell w-full flex flex-col items-center justify-center">
-        <div className="w-full max-w-xl flex flex-col items-center gap-8">
-          <div className="mirvo-idle-breathe select-none">
-            <MirvikMascot
-              mood="friendly"
-              reactionNonce={1}
-              isSpeaking={false}
-              mouthLevel={0}
-              size={144}
-            />
+      <main
+        className="mirvo-root mirvo-entry-shell relative w-full flex flex-col items-center justify-center px-4 py-8 overflow-hidden"
+        style={{
+          background:
+            'radial-gradient(120% 100% at 50% 0%, #FDF2EE 0%, #F7EAE4 48%, #EFE4DC 100%)',
+        }}
+      >
+        {/* Ambient 3D Spheres (Continuous visual morph from MirvikGlassAuth) */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center">
+          <div
+            className="mirvo-ambient-orb-a absolute w-[240px] h-[240px] sm:w-[310px] sm:h-[310px] rounded-full -translate-x-[185px] sm:-translate-x-[300px] -translate-y-[105px] opacity-85"
+            style={{
+              background:
+                'radial-gradient(circle at 32% 28%, #FFE5DC 0%, #EA8D79 44%, #A8382B 88%, #6D1D18 100%)',
+              boxShadow:
+                '0 32px 64px rgba(126, 34, 28, 0.2), inset -12px -16px 28px rgba(74, 15, 13, 0.32), inset 10px 10px 22px rgba(255, 255, 255, 0.55)',
+            }}
+          />
+          <div
+            className="mirvo-ambient-orb-b absolute w-[160px] h-[160px] sm:w-[215px] sm:h-[215px] rounded-full translate-x-[170px] sm:translate-x-[295px] translate-y-[120px] opacity-85"
+            style={{
+              background:
+                'radial-gradient(circle at 30% 28%, #FFF1EB 0%, #E79A88 46%, #9E342A 92%)',
+              boxShadow:
+                '0 26px 54px rgba(126, 34, 28, 0.16), inset -10px -14px 24px rgba(74, 15, 13, 0.28), inset 8px 8px 18px rgba(255, 255, 255, 0.5)',
+            }}
+          />
+        </div>
+
+        {/* Top-Right Frosted Profile Pill */}
+        <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+          {authUser.isAnonymous && (
+            <button
+              type="button"
+              onClick={handleLinkGuestToGoogle}
+              className="h-9 px-3.5 rounded-full bg-white/75 hover:bg-white/95 border border-white/90 text-[12px] font-semibold text-[#6E131E] shadow-xs active:scale-95 transition-all cursor-pointer"
+            >
+              Google ulash
+            </button>
+          )}
+          <div
+            className="h-9 pl-2 pr-1.5 rounded-full flex items-center gap-2"
+            style={{
+              background: 'rgba(255, 255, 255, 0.72)',
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              border: '1px solid rgba(255, 255, 255, 0.88)',
+              boxShadow: '0 8px 20px rgba(92, 28, 24, 0.08)',
+            }}
+          >
+            {authUser.photoURL ? (
+              <img
+                src={authUser.photoURL}
+                alt={learnerFirstName}
+                referrerPolicy="no-referrer"
+                className="w-6 h-6 rounded-full object-cover"
+              />
+            ) : (
+              <span className="w-6 h-6 rounded-full bg-[#8E1C28] text-white text-[11px] font-bold flex items-center justify-center">
+                {learnerFirstName.charAt(0).toUpperCase()}
+              </span>
+            )}
+            <span className="text-[12.5px] font-semibold text-[#2A1215] max-w-[110px] truncate">
+              {learnerFirstName}
+            </span>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              aria-label="Hisobdan chiqish"
+              title="Chiqish"
+              className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#7E5D5A] cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Expanded Liquid-Glass Welcome & Lesson Launcher Card */}
+        <div
+          className="relative z-10 w-full max-w-xl rounded-[36px] px-5 py-7 sm:px-9 sm:py-9 flex flex-col items-center gap-6"
+          style={{
+            background:
+              'linear-gradient(155deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 248, 245, 0.52) 100%)',
+            backdropFilter: 'blur(28px) saturate(165%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(165%)',
+            border: '1px solid rgba(255, 255, 255, 0.84)',
+            boxShadow:
+              '0 28px 72px rgba(92, 28, 24, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.94)',
+          }}
+        >
+          <div className="flex flex-col items-center text-center">
+            <div className="mirvo-idle-breathe select-none mb-2">
+              <MirvikMascot
+                mood="friendly"
+                reactionNonce={1}
+                isSpeaking={false}
+                mouthLevel={0}
+                size={126}
+              />
+            </div>
+            <h1 className="text-[23px] sm:text-[26px] font-bold tracking-tight text-[#2A1215]">
+              Salom, {learnerFirstName}!
+            </h1>
+            <p className="mt-1 text-[13.5px] text-[#6E4F4D] font-medium">
+              {recentLessons.length > 0
+                ? `Sizda ${recentLessons.length} ta saqlangan simulyatsiya bor — yangi mavzu yozing yoki davom eting`
+                : 'Istalgan mavzuni yozing — Mirvik uni jonli simulyatsiya bilan tushuntiradi'}
+            </p>
           </div>
 
           <form onSubmit={handleSubmit} className="w-full">
-            <div className="w-full flex items-center gap-2.5 p-2 rounded-[26px] bg-white border border-[#E3DFD7] shadow-[0_14px_40px_rgba(22,22,21,0.06)] focus-within:border-[#161615] transition-colors">
+            <div
+              className="w-full flex items-center gap-2.5 p-2 rounded-[26px] transition-all"
+              style={{
+                background: 'rgba(255, 255, 255, 0.86)',
+                border: '1.5px solid rgba(255, 255, 255, 0.95)',
+                boxShadow: '0 12px 32px rgba(92, 28, 24, 0.08)',
+              }}
+            >
               <input
                 type="text"
                 value={inputValue}
                 onChange={(e) => handleInputChange(e.target.value)}
                 placeholder="Mavzu va hayotiy misol..."
                 autoComplete="off"
-                className="flex-1 min-w-0 h-12 px-4 bg-transparent text-[16px] leading-normal text-[#161615] placeholder:text-[#8A857C] focus:outline-none"
+                className="flex-1 min-w-0 h-12 px-4 bg-transparent text-[16px] leading-normal text-[#2A1215] placeholder:text-[#9A7F7C] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim()}
                 aria-label="Boshlash"
-                className="w-12 h-12 rounded-[20px] bg-[#161615] hover:bg-[#2B2A28] active:scale-95 disabled:opacity-30 text-[#FAF8F5] flex items-center justify-center shrink-0 cursor-pointer transition-all"
+                className="w-12 h-12 rounded-[20px] active:scale-95 disabled:opacity-35 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all shadow-[0_8px_20px_rgba(126,27,36,0.25)]"
+                style={{
+                  background: 'linear-gradient(135deg, #8E1C28 0%, #6E131E 100%)',
+                }}
               >
                 <ArrowUp className="w-5 h-5" />
               </button>
             </div>
           </form>
+
+          {/* Dynamic Saved Lessons from Cloud Firestore (100% user-generated, zero hardcoding) */}
+          {recentLessons.length > 0 && (
+            <div className="w-full pt-1">
+              <div className="flex items-center gap-1.5 px-1 mb-2 text-[11.5px] font-semibold text-[#7C5C59]">
+                <History className="w-3.5 h-3.5" />
+                Saqlangan simulyatsiyalaringiz
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {recentLessons.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleOpenSavedLesson(item)}
+                    className="px-3.5 py-2 rounded-full bg-white/75 hover:bg-white/95 border border-white/90 text-[12.5px] font-semibold text-[#2A1215] shadow-[0_4px_12px_rgba(92,28,24,0.05)] active:scale-95 transition-all cursor-pointer max-w-[230px] truncate"
+                  >
+                    {item.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </main>
     );

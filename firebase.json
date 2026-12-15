@@ -1,0 +1,88 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": [
+        "node -e \"const fs=require('fs'),p=require('path'),r=process.env.PROJECT_DIR||process.cwd();fs.copyFileSync(p.join(r,'api/chat.js'),p.join(r,'functions/_chatHandler.js'))\""
+      ],
+      "postdeploy": [
+        "node -e \"const fs=require('fs'),p=require('path'),r=process.env.PROJECT_DIR||process.cwd();try{fs.unlinkSync(p.join(r,'functions/_chatHandler.js'))}catch{}\""
+      ]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules",
+    "database": "(default)",
+    "location": "eur3"
+  },
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Mirvo",
+        "supportEmail": "ilyosbekorolov135@gmail.com"
+      }
+    }
+  },
+  "hosting": {
+    "public": "dist",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "headers": [
+      {
+        "source": "/sw.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/registerSW.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/index.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      }
+    ],
+    "rewrites": [
+      {
+        "source": "/api/**",
+        "function": {
+          "functionId": "mirvoApi",
+          "region": "europe-west1"
+        }
+      },
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "cleanUrls": true,
+    "trailingSlash": false
+  }
+}
