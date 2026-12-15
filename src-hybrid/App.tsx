@@ -12,6 +12,7 @@ import { injectMirvoRuntimeSdk } from './mirvo-runtime/runtimeSdkInline';
 import { VisualHostController } from './mirvo-runtime/VisualHostController';
 import {
   fetchRecentMirvoLessons,
+  formatFirebaseAuthErrorUz,
   mirvoAuth,
   saveMirvoLessonToFirestore,
   signInWithGoogleMirvo,
@@ -124,6 +125,8 @@ export const App: React.FC = () => {
   const [authGateOpen, setAuthGateOpen] = useState<boolean>(false);
   const [userProfile, setUserProfile] = useState<MirvoUserProfile | null>(null);
   const [recentLessons, setRecentLessons] = useState<SavedMirvoLesson[]>([]);
+  const [googleLinkNotice, setGoogleLinkNotice] = useState<string>('');
+  const [googleLinking, setGoogleLinking] = useState<boolean>(false);
   const authInitializedRef = useRef<boolean>(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -601,17 +604,26 @@ export const App: React.FC = () => {
   );
 
   const handleLinkGuestToGoogle = useCallback(async () => {
+    if (googleLinking) return;
+    setGoogleLinkNotice('');
+    setGoogleLinking(true);
     try {
       const upgraded = await signInWithGoogleMirvo();
       setAuthUser(upgraded);
       const prof = await syncMirvoUserProfile(upgraded);
       if (prof) setUserProfile(prof);
-    } catch {
-      // ignore if user closed Google popup
+    } catch (err) {
+      const msg = formatFirebaseAuthErrorUz(err);
+      if (!msg.includes('yopildi')) {
+        setGoogleLinkNotice(msg);
+      }
+    } finally {
+      setGoogleLinking(false);
     }
-  }, []);
+  }, [googleLinking]);
 
   const handleSignOut = useCallback(async () => {
+    setGoogleLinkNotice('');
     teardownActiveSession();
     await signOutMirvo().catch(() => {});
   }, [teardownActiveSession]);
@@ -626,7 +638,7 @@ export const App: React.FC = () => {
           className="mirvo-root mirvo-entry-shell w-full flex items-center justify-center"
           style={{
             background:
-              'radial-gradient(120% 100% at 50% 0%, #FDF2EE 0%, #F7EAE4 48%, #EFE4DC 100%)',
+              'radial-gradient(120% 100% at 50% 0%, #F4FBF7 0%, #EAF6F0 50%, #E2F1EA 100%)',
           }}
         />
       );
@@ -657,50 +669,69 @@ export const App: React.FC = () => {
         className="mirvo-root mirvo-entry-shell relative w-full flex flex-col items-center justify-center px-4 py-8 overflow-hidden"
         style={{
           background:
-            'radial-gradient(120% 100% at 50% 0%, #FDF2EE 0%, #F7EAE4 48%, #EFE4DC 100%)',
+            'radial-gradient(120% 100% at 50% 0%, #F4FBF7 0%, #EAF6F0 50%, #E2F1EA 100%)',
         }}
       >
-        {/* Ambient 3D Spheres (Continuous visual morph from MirvikGlassAuth) */}
+        {/* EdTech Emerald-Jade & Warm Sunlight 3D Spheres */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center">
           <div
             className="mirvo-ambient-orb-a absolute w-[240px] h-[240px] sm:w-[310px] sm:h-[310px] rounded-full -translate-x-[185px] sm:-translate-x-[300px] -translate-y-[105px] opacity-85"
             style={{
               background:
-                'radial-gradient(circle at 32% 28%, #FFE5DC 0%, #EA8D79 44%, #A8382B 88%, #6D1D18 100%)',
+                'radial-gradient(circle at 32% 28%, #D1FAE5 0%, #34D399 44%, #0D9488 86%, #065F46 100%)',
               boxShadow:
-                '0 32px 64px rgba(126, 34, 28, 0.2), inset -12px -16px 28px rgba(74, 15, 13, 0.32), inset 10px 10px 22px rgba(255, 255, 255, 0.55)',
+                '0 32px 64px rgba(6, 95, 70, 0.18), inset -12px -16px 28px rgba(6, 78, 59, 0.3), inset 10px 10px 22px rgba(255, 255, 255, 0.65)',
             }}
           />
           <div
             className="mirvo-ambient-orb-b absolute w-[160px] h-[160px] sm:w-[215px] sm:h-[215px] rounded-full translate-x-[170px] sm:translate-x-[295px] translate-y-[120px] opacity-85"
             style={{
               background:
-                'radial-gradient(circle at 30% 28%, #FFF1EB 0%, #E79A88 46%, #9E342A 92%)',
+                'radial-gradient(circle at 30% 28%, #FEF3C7 0%, #FCD34D 45%, #F59E0B 88%, #B45309 100%)',
               boxShadow:
-                '0 26px 54px rgba(126, 34, 28, 0.16), inset -10px -14px 24px rgba(74, 15, 13, 0.28), inset 8px 8px 18px rgba(255, 255, 255, 0.5)',
+                '0 26px 54px rgba(180, 83, 9, 0.16), inset -10px -14px 24px rgba(146, 64, 14, 0.25), inset 8px 8px 18px rgba(255, 255, 255, 0.65)',
             }}
           />
         </div>
 
-        {/* Top-Right Frosted Profile Pill */}
+        {/* Top-Right Frosted Profile + Prominent Google Account Link Pill */}
         <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
           {authUser.isAnonymous && (
             <button
               type="button"
+              disabled={googleLinking}
               onClick={handleLinkGuestToGoogle}
-              className="h-9 px-3.5 rounded-full bg-white/75 hover:bg-white/95 border border-white/90 text-[12px] font-semibold text-[#6E131E] shadow-xs active:scale-95 transition-all cursor-pointer"
+              className="h-9 px-3.5 rounded-full bg-white/90 hover:bg-white border border-[#C6E7DA] text-[12.5px] font-semibold text-[#0F2922] shadow-[0_6px_16px_rgba(13,148,136,0.1)] flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
             >
-              Google ulash
+              <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#EA4335"
+                  d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.05l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.03H12z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2l-3.41 2.64C4.57 19.73 8.01 22 12 22z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M6.3 13.75A5.98 5.98 0 0 1 5.98 12c0-.61.11-1.2.32-1.75L2.89 7.61A9.98 9.98 0 0 0 2 12c0 1.61.39 3.13 1.08 4.39l3.22-2.64z"
+                />
+                <path
+                  fill="#4285F4"
+                  d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.02 14.75 2 12 2 8.01 2 4.57 4.27 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
+                />
+              </svg>
+              {googleLinking ? 'Ulanmoqda...' : 'Google bilan kirish'}
             </button>
           )}
           <div
             className="h-9 pl-2 pr-1.5 rounded-full flex items-center gap-2"
             style={{
-              background: 'rgba(255, 255, 255, 0.72)',
+              background: 'rgba(255, 255, 255, 0.78)',
               backdropFilter: 'blur(18px)',
               WebkitBackdropFilter: 'blur(18px)',
-              border: '1px solid rgba(255, 255, 255, 0.88)',
-              boxShadow: '0 8px 20px rgba(92, 28, 24, 0.08)',
+              border: '1px solid rgba(255, 255, 255, 0.92)',
+              boxShadow: '0 8px 20px rgba(6, 78, 59, 0.08)',
             }}
           >
             {authUser.photoURL ? (
@@ -711,11 +742,11 @@ export const App: React.FC = () => {
                 className="w-6 h-6 rounded-full object-cover"
               />
             ) : (
-              <span className="w-6 h-6 rounded-full bg-[#8E1C28] text-white text-[11px] font-bold flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#10B981] to-[#0D9488] text-white text-[11px] font-bold flex items-center justify-center">
                 {learnerFirstName.charAt(0).toUpperCase()}
               </span>
             )}
-            <span className="text-[12.5px] font-semibold text-[#2A1215] max-w-[110px] truncate">
+            <span className="text-[12.5px] font-semibold text-[#0F2922] max-w-[110px] truncate">
               {learnerFirstName}
             </span>
             <button
@@ -723,7 +754,7 @@ export const App: React.FC = () => {
               onClick={handleSignOut}
               aria-label="Hisobdan chiqish"
               title="Chiqish"
-              className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#7E5D5A] cursor-pointer transition-colors"
+              className="w-6 h-6 rounded-full hover:bg-black/5 flex items-center justify-center text-[#4F746A] cursor-pointer transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -735,12 +766,12 @@ export const App: React.FC = () => {
           className="relative z-10 w-full max-w-xl rounded-[36px] px-5 py-7 sm:px-9 sm:py-9 flex flex-col items-center gap-6"
           style={{
             background:
-              'linear-gradient(155deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 248, 245, 0.52) 100%)',
+              'linear-gradient(155deg, rgba(255, 255, 255, 0.8) 0%, rgba(244, 251, 247, 0.56) 100%)',
             backdropFilter: 'blur(28px) saturate(165%)',
             WebkitBackdropFilter: 'blur(28px) saturate(165%)',
-            border: '1px solid rgba(255, 255, 255, 0.84)',
+            border: '1px solid rgba(255, 255, 255, 0.88)',
             boxShadow:
-              '0 28px 72px rgba(92, 28, 24, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.94)',
+              '0 28px 72px rgba(6, 78, 59, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.95)',
           }}
         >
           <div className="flex flex-col items-center text-center">
@@ -750,26 +781,31 @@ export const App: React.FC = () => {
                 reactionNonce={1}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={126}
+                size={124}
               />
             </div>
-            <h1 className="text-[23px] sm:text-[26px] font-bold tracking-tight text-[#2A1215]">
+            <h1 className="text-[23px] sm:text-[26px] font-bold tracking-tight text-[#0F2922]">
               Salom, {learnerFirstName}!
             </h1>
-            <p className="mt-1 text-[13.5px] text-[#6E4F4D] font-medium">
+            <p className="mt-1 text-[13.5px] text-[#47675E] font-medium">
               {recentLessons.length > 0
                 ? `Sizda ${recentLessons.length} ta saqlangan simulyatsiya bor — yangi mavzu yozing yoki davom eting`
                 : 'Istalgan mavzuni yozing — Mirvik uni jonli simulyatsiya bilan tushuntiradi'}
             </p>
+            {googleLinkNotice && (
+              <p className="mt-2 text-[12.5px] font-semibold text-[#C2410C] bg-[#FFF7ED] border border-[#FED7AA] rounded-xl px-3 py-1.5">
+                {googleLinkNotice}
+              </p>
+            )}
           </div>
 
           <form onSubmit={handleSubmit} className="w-full">
             <div
               className="w-full flex items-center gap-2.5 p-2 rounded-[26px] transition-all"
               style={{
-                background: 'rgba(255, 255, 255, 0.86)',
-                border: '1.5px solid rgba(255, 255, 255, 0.95)',
-                boxShadow: '0 12px 32px rgba(92, 28, 24, 0.08)',
+                background: 'rgba(255, 255, 255, 0.9)',
+                border: '1.5px solid rgba(255, 255, 255, 0.96)',
+                boxShadow: '0 12px 32px rgba(6, 78, 59, 0.08)',
               }}
             >
               <input
@@ -778,15 +814,15 @@ export const App: React.FC = () => {
                 onChange={(e) => handleInputChange(e.target.value)}
                 placeholder="Mavzu va hayotiy misol..."
                 autoComplete="off"
-                className="flex-1 min-w-0 h-12 px-4 bg-transparent text-[16px] leading-normal text-[#2A1215] placeholder:text-[#9A7F7C] focus:outline-none"
+                className="flex-1 min-w-0 h-12 px-4 bg-transparent text-[16px] leading-normal text-[#0F2922] placeholder:text-[#7F9E95] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim()}
                 aria-label="Boshlash"
-                className="w-12 h-12 rounded-[20px] active:scale-95 disabled:opacity-35 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all shadow-[0_8px_20px_rgba(126,27,36,0.25)]"
+                className="w-12 h-12 rounded-[20px] active:scale-95 disabled:opacity-35 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all shadow-[0_8px_20px_rgba(13,148,136,0.28)]"
                 style={{
-                  background: 'linear-gradient(135deg, #8E1C28 0%, #6E131E 100%)',
+                  background: 'linear-gradient(135deg, #10B981 0%, #0D9488 100%)',
                 }}
               >
                 <ArrowUp className="w-5 h-5" />
@@ -794,11 +830,11 @@ export const App: React.FC = () => {
             </div>
           </form>
 
-          {/* Dynamic Saved Lessons from Cloud Firestore (100% user-generated, zero hardcoding) */}
+          {/* Dynamic Saved Lessons from Cloud Firestore */}
           {recentLessons.length > 0 && (
             <div className="w-full pt-1">
-              <div className="flex items-center gap-1.5 px-1 mb-2 text-[11.5px] font-semibold text-[#7C5C59]">
-                <History className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5 px-1 mb-2 text-[11.5px] font-semibold text-[#557A70]">
+                <History className="w-3.5 h-3.5 text-[#0D9488]" />
                 Saqlangan simulyatsiyalaringiz
               </div>
               <div className="flex flex-wrap gap-2">
@@ -807,7 +843,7 @@ export const App: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => handleOpenSavedLesson(item)}
-                    className="px-3.5 py-2 rounded-full bg-white/75 hover:bg-white/95 border border-white/90 text-[12.5px] font-semibold text-[#2A1215] shadow-[0_4px_12px_rgba(92,28,24,0.05)] active:scale-95 transition-all cursor-pointer max-w-[230px] truncate"
+                    className="px-3.5 py-2 rounded-full bg-white/80 hover:bg-white border border-[#D4ECE2] text-[12.5px] font-semibold text-[#0F2922] shadow-[0_4px_12px_rgba(6,78,59,0.05)] active:scale-95 transition-all cursor-pointer max-w-[230px] truncate"
                   >
                     {item.title}
                   </button>
@@ -850,18 +886,18 @@ export const App: React.FC = () => {
 
   return (
     <main className="mirvo-root mirvo-live-stage select-none flex flex-col lg:flex-row gap-3 sm:gap-4 p-3 sm:p-5">
-      {/* Subtle Ambient Background Motion */}
+      {/* Subtle EdTech Emerald & Sunlight Ambient Background Motion */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
-          className="mirvo-ambient-orb-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-50"
+          className="mirvo-ambient-orb-a absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full opacity-55"
           style={{
-            background: 'radial-gradient(circle, rgba(224,86,43,0.14) 0%, rgba(224,86,43,0) 72%)',
+            background: 'radial-gradient(circle, rgba(16,185,129,0.16) 0%, rgba(16,185,129,0) 72%)',
           }}
         />
         <div
-          className="mirvo-ambient-orb-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full opacity-50"
+          className="mirvo-ambient-orb-b absolute -bottom-28 -right-24 w-[460px] h-[460px] rounded-full opacity-55"
           style={{
-            background: 'radial-gradient(circle, rgba(27,77,255,0.12) 0%, rgba(27,77,255,0) 72%)',
+            background: 'radial-gradient(circle, rgba(245,158,11,0.14) 0%, rgba(245,158,11,0) 72%)',
           }}
         />
       </div>
@@ -869,7 +905,7 @@ export const App: React.FC = () => {
       {/* =====================================================================
           LEFT / MAIN BIG SIMULATION WINDOW (Creation Blueprint -> Live SVG)
           ===================================================================== */}
-      <section className="relative z-10 flex-1 min-w-0 min-h-0 rounded-[28px] overflow-hidden border border-[#E3DFD7] bg-[#FAF8F5] shadow-[0_22px_60px_rgba(22,22,21,0.07)] flex items-center justify-center">
+      <section className="relative z-10 flex-1 min-w-0 min-h-0 rounded-[28px] overflow-hidden border border-[#D4E8DF] bg-[#F6FBF8] shadow-[0_22px_60px_rgba(6,78,59,0.07)] flex items-center justify-center">
         {/* Top-Left Back Button */}
         <button
           type="button"
@@ -894,23 +930,23 @@ export const App: React.FC = () => {
               {!simBuildFailed ? (
                 <>
                   <div className="flex items-center justify-between gap-3 mb-3">
-                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF3ED] border border-[#F5D0BE] text-[#C8431B] text-[12px] font-semibold tracking-wide">
-                      <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                    <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] text-[12px] font-semibold tracking-wide">
+                      <Sparkles className="w-3.5 h-3.5 text-[#F59E0B] animate-pulse" />
                       Interaktiv simulyatsiya yaratilmoqda
                     </span>
-                    <span className="text-[12px] font-semibold text-[#78716C] tabular-nums">
+                    <span className="text-[12px] font-semibold text-[#557A70] tabular-nums">
                       {smoothProgressPct}%
                     </span>
                   </div>
 
-                  <h2 className="text-[19px] sm:text-[22px] font-bold text-[#161615] leading-snug mb-4 line-clamp-2">
+                  <h2 className="text-[19px] sm:text-[22px] font-bold text-[#0F2922] leading-snug mb-4 line-clamp-2">
                     {activeTopic}
                   </h2>
 
-                  {/* Smooth Progress Bar */}
-                  <div className="w-full h-2 rounded-full bg-[#EFECE6] overflow-hidden mb-5">
+                  {/* Smooth EdTech Emerald Progress Bar */}
+                  <div className="w-full h-2 rounded-full bg-[#E2F1EA] overflow-hidden mb-5">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#E0562B] to-[#0F766E] transition-all duration-300 ease-out"
+                      className="h-full rounded-full bg-gradient-to-r from-[#10B981] via-[#0D9488] to-[#F59E0B] transition-all duration-300 ease-out"
                       style={{ width: `${Math.max(6, smoothProgressPct)}%` }}
                     />
                   </div>
@@ -925,27 +961,27 @@ export const App: React.FC = () => {
                           key={step.titleUz}
                           className={`flex items-start gap-3 rounded-2xl px-3.5 py-2.5 transition-all duration-300 ${
                             isCurrent
-                              ? 'bg-[#FAF8F5] border border-[#E3DFD7]'
+                              ? 'bg-[#F0FAF5] border border-[#C6E7DA]'
                               : 'border border-transparent'
                           } ${idx > activeBuildStageIdx ? 'opacity-45' : 'opacity-100'}`}
                         >
                           <div
                             className={`mt-0.5 w-5 h-5 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold ${
                               isDone
-                                ? 'bg-[#0F766E] text-white'
+                                ? 'bg-[#10B981] text-white'
                                 : isCurrent
-                                  ? 'bg-[#E0562B] text-white animate-pulse'
-                                  : 'bg-[#E7E5E4] text-[#78716C]'
+                                  ? 'bg-[#F59E0B] text-white animate-pulse'
+                                  : 'bg-[#E2ECE7] text-[#68877E]'
                             }`}
                           >
                             {isDone ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
                           </div>
                           <div className="min-w-0">
-                            <p className="text-[13.5px] sm:text-[14px] font-semibold text-[#161615] leading-snug">
+                            <p className="text-[13.5px] sm:text-[14px] font-semibold text-[#0F2922] leading-snug">
                               {step.titleUz}
                             </p>
                             {isCurrent && (
-                              <p className="text-[12px] text-[#6B665E] mt-0.5 leading-snug">
+                              <p className="text-[12px] text-[#4F746A] mt-0.5 leading-snug">
                                 {step.subUz}
                               </p>
                             )}
@@ -1004,13 +1040,13 @@ export const App: React.FC = () => {
       {/* =====================================================================
           RIGHT COMPANION PANEL (Mirvik Mascot + Live Speaking & Writing Dialogue)
           ===================================================================== */}
-      <aside className="relative z-10 w-full lg:w-[340px] xl:w-[376px] shrink-0 rounded-[28px] border border-[#E3DFD7] bg-white/86 backdrop-blur-md shadow-[0_18px_48px_rgba(22,22,21,0.06)] px-4 py-3.5 sm:p-6 flex flex-row lg:flex-col items-center lg:justify-between gap-3.5 lg:gap-5 overflow-hidden">
+      <aside className="relative z-10 w-full lg:w-[340px] xl:w-[376px] shrink-0 rounded-[28px] border border-[#D4E8DF] bg-white/88 backdrop-blur-md shadow-[0_18px_48px_rgba(6,78,59,0.06)] px-4 py-3.5 sm:p-6 flex flex-row lg:flex-col items-center lg:justify-between gap-3.5 lg:gap-5 overflow-hidden">
         {/* Top Live Status Badge (Desktop) */}
         <div className="hidden lg:flex w-full items-center justify-between">
-          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FAF8F5] border border-[#E3DFD7] text-[12px] font-semibold text-[#44403C]">
+          <span className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#F2FAF6] border border-[#C6E7DA] text-[12px] font-semibold text-[#1E473C]">
             <span
               className={`w-2 h-2 rounded-full ${
-                isSpeaking ? 'bg-[#E0562B] animate-ping' : 'bg-[#0F766E] animate-pulse'
+                isSpeaking ? 'bg-[#F59E0B] animate-ping' : 'bg-[#10B981] animate-pulse'
               }`}
             />
             {isSpeaking ? 'Mirvik gapiryapti' : 'Mirvik sizni tinglayapti'}
@@ -1024,8 +1060,8 @@ export const App: React.FC = () => {
             style={{
               transform: `scale(${auraScaleOuter.toFixed(3)})`,
               background:
-                'radial-gradient(circle, rgba(224,86,43,0.22) 0%, rgba(27,77,255,0.12) 48%, rgba(250,248,245,0) 74%)',
-              opacity: isSpeaking ? 0.95 : 0.45,
+                'radial-gradient(circle, rgba(16,185,129,0.24) 0%, rgba(245,158,11,0.14) 48%, rgba(244,251,247,0) 74%)',
+              opacity: isSpeaking ? 0.95 : 0.48,
             }}
           />
           <div
@@ -1033,10 +1069,10 @@ export const App: React.FC = () => {
             style={{
               transform: `scale(${auraScaleInner.toFixed(3)})`,
               background:
-                'radial-gradient(circle, rgba(255,255,255,0.94) 45%, rgba(224,86,43,0.15) 100%)',
+                'radial-gradient(circle, rgba(255,255,255,0.95) 45%, rgba(16,185,129,0.16) 100%)',
               boxShadow: isSpeaking
-                ? '0 14px 36px rgba(224, 86, 43, 0.18)'
-                : '0 8px 24px rgba(22, 22, 21, 0.07)',
+                ? '0 14px 36px rgba(16, 185, 129, 0.2)'
+                : '0 8px 24px rgba(6, 78, 59, 0.07)',
             }}
           />
           <div
@@ -1072,19 +1108,19 @@ export const App: React.FC = () => {
         {/* Live Writing + Speaking Tutor Box */}
         <div
           aria-live="polite"
-          className="flex-1 lg:flex-none lg:w-full rounded-2xl bg-[#FAF8F5] border border-[#E7E3DC] px-4 py-3 lg:p-4 min-h-[72px] lg:min-h-[156px] flex flex-col justify-center"
+          className="flex-1 lg:flex-none lg:w-full rounded-2xl bg-[#F4FBF7] border border-[#D4E8DF] px-4 py-3 lg:p-4 min-h-[72px] lg:min-h-[156px] flex flex-col justify-center"
         >
           <div className="flex lg:hidden items-center gap-1.5 mb-1">
             <span
               className={`w-2 h-2 rounded-full ${
-                isSpeaking ? 'bg-[#E0562B] animate-ping' : 'bg-[#0F766E] animate-pulse'
+                isSpeaking ? 'bg-[#F59E0B] animate-ping' : 'bg-[#10B981] animate-pulse'
               }`}
             />
-            <span className="text-[11px] font-semibold text-[#57534E]">
+            <span className="text-[11px] font-semibold text-[#33544B]">
               {isSpeaking ? 'Mirvik gapiryapti' : 'Mirvik sizni tinglayapti'}
             </span>
           </div>
-          <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#161615] font-medium">
+          <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#0F2922] font-medium">
             {mirvikCaption ||
               (isSimRevealed
                 ? 'Simulyatsiyadagi obyektni barmog‘ingiz yoki sichqoncha bilan surib ko‘ring — birga sinaymiz!'

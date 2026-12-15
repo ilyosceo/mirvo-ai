@@ -52,6 +52,7 @@ export function resolveMirvikPose(mood: MirvikMood): CanonicalPose {
   return 'friendly';
 }
 
+const SPRITE_CACHE_BUST = '?v=2';
 const PRELOADED_SPRITE_CACHE: HTMLImageElement[] = [];
 let spritesPreloaded = false;
 function preloadMirvikSpritesOnce() {
@@ -60,7 +61,7 @@ function preloadMirvikSpritesOnce() {
   for (const pose of ALL_TEN_POSES) {
     const img = new Image();
     img.decoding = 'async';
-    img.src = `/mirvik/${pose}.webp`;
+    img.src = `/mirvik/${pose}.webp${SPRITE_CACHE_BUST}`;
     // Keep persistent strong reference in memory so V8 GC never aborts in-flight .webp fetches
     PRELOADED_SPRITE_CACHE.push(img);
   }
@@ -270,7 +271,7 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
                 {mountedPoses.map((p) => (
                   <img
                     key={p}
-                    src={`/mirvik/${p}.webp`}
+                    src={`/mirvik/${p}.webp${SPRITE_CACHE_BUST}`}
                     alt={p === pose ? `Mirvik — ${p}` : ''}
                     draggable={false}
                     style={{ opacity: p === pose ? 1 : 0 }}
@@ -432,7 +433,7 @@ export const FlyingMirvikArtist = forwardRef<FlyingMirvikArtistHandle, { mood?: 
 
           <div className="w-14 h-14 rounded-full bg-white/90 backdrop-blur-sm border border-[#BFDBFE] shadow-[0_8px_22px_rgba(37,99,235,0.18)] p-1 flex items-center justify-center">
             <img
-              src={`/mirvik/${pose}.webp`}
+              src={`/mirvik/${pose}.webp${SPRITE_CACHE_BUST}`}
               alt=""
               draggable={false}
               className="w-full h-full object-contain"
