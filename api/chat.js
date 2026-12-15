@@ -921,12 +921,25 @@ export default async function handler(req, res) {
   if (isQueryLessonPrepare || body.mode === 'lesson_prepare') {
     const topic = String(body.topic || '').trim().slice(0, 220);
     const userContext = String(body.userContext || '').trim().slice(0, 280);
+    const confusionPoint = String(body.confusionPoint || '').trim().slice(0, 240);
+    const newAnalogy = String(body.newAnalogy || '').trim().slice(0, 220);
+    const previousSummary = String(body.previousSummary || '').trim().slice(0, 250);
     if (!topic) {
       res.status(400).json({ ok: false, error: 'Missing topic' });
       return;
     }
 
     const topicKey = normalizeLessonTopicKey(topic) || 'lesson';
+    const isRegeneration = Boolean(confusionPoint || newAnalogy);
+    const regenAddendum = isRegeneration
+      ? `\nRegeneration requested — build a COMPLETELY DIFFERENT, SIMPLER everyday visual scene centered around: "${
+          newAnalogy || 'a simpler everyday physical object'
+        }".\nDirectly clarify the learner's exact confusion point: "${
+          confusionPoint || 'make the core cause-and-effect immediately intuitive'
+        }".\nDo NOT repeat previous visual scenes/analogies${
+          previousSummary ? ` (${previousSummary})` : ''
+        } — draw fresh geometry & labels from scratch while preserving 100% accurate underlying science.`
+      : '';
 
     const preparePayload = {
       systemInstruction: {
@@ -938,10 +951,12 @@ export default async function handler(req, res) {
           parts: [
             {
               text: `Topic: "${topic}"\n${
-                userContext
-                  ? `User-requested real-life scene/example: "${userContext}"`
-                  : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
-              }\nLock exact scientific topology, flow direction, and formulas with high visual craft, then output zero-comment <MANIFEST> and <BUNDLE> (<=260 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
+                newAnalogy
+                  ? `User-requested real-life scene/example: "${newAnalogy}"`
+                  : userContext
+                    ? `User-requested real-life scene/example: "${userContext}"`
+                    : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
+              }${regenAddendum}\nLock exact scientific topology, flow direction, and formulas with high visual craft, then output zero-comment <MANIFEST> and <BUNDLE> (<=260 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
             },
           ],
         },

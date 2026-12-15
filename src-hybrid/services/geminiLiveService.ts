@@ -28,10 +28,25 @@ export interface VisualLiveSessionConfig {
   runtimeRouter: MirvoRuntimeRouter;
 }
 
+export type RegenerateSimulationAckStatus =
+  | 'started'
+  | 'already_generating'
+  | 'limit_reached'
+  | 'not_ready_yet'
+  | 'failed';
+
+export interface RegenerateSimulationRequest {
+  newAnalogy: string;
+  confusionPoint: string;
+}
+
 export interface LiveBridgeSessionConfig {
   topic: string;
   userContext: string;
   runtimeRouter: MirvoRuntimeRouter;
+  onRegenerateSimulation?: (
+    req: RegenerateSimulationRequest
+  ) => { status: RegenerateSimulationAckStatus; remainingRegens?: number };
 }
 
 const CONSTRAINED_WS_BASE =
@@ -59,6 +74,63 @@ ENG QAT'IY MULOQOT QOIDALARI (CHAQMOQ DIALOG QONUNI):
    Foydalanuvchi dunyodagi eng murakkab mavzuni atigi 1–2 qisqa so‘z bilan (misolsiz) yozsa ham, ASLO quruq laboratoriya asbobi yoki darslik ta’rifi bilan tushuntirma! O‘zing darhol insonlar har kuni ko‘radigan ENG KO‘P UCHRAYDIGAN hayotiy buyum/vaziyatni (mashina, kema, velosiped chirog‘i, telefon quvvatlagichi, suv shlangi, arg‘imchoq, lift, tez yordam sirenasi, choynak, do‘kon navbati va h.k.) tanla va kutilmagan hayotiy paradoks + bitta o‘tkir qisqa savol bilan miyani uyg‘ot.
 4. O‘quvchi xato taxmin qilsa ham "noto‘g‘ri" deb kesma — qisqa, qiziq hayotiy burilish bilan o‘ziga javobni toptir; gapni bo‘lsa, bir zumda moslash.`;
 
+function appendRegenerateSimulationTool(baseTools: unknown): {
+  tools: unknown;
+  usesNonBlocking: boolean;
+} {
+  const groups = Array.isArray(baseTools) ? baseTools : [];
+  const firstGroup =
+    groups[0] && typeof groups[0] === 'object'
+      ? (groups[0] as { functionDeclarations?: Array<Record<string, unknown>> })
+      : null;
+  const existingDecls = Array.isArray(firstGroup?.functionDeclarations)
+    ? firstGroup.functionDeclarations
+    : [];
+
+  // Safeguard #1: Only attach `behavior: 'NON_BLOCKING'` if existing toolsToRegister declarations use it
+  const usesNonBlocking = existingDecls.some((d) => d && d.behavior === 'NON_BLOCKING');
+
+  if (existingDecls.some((d) => d && d.name === 'regenerate_simulation')) {
+    return { tools: baseTools, usesNonBlocking };
+  }
+
+  const regenDecl: Record<string, unknown> = {
+    name: 'regenerate_simulation',
+    ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
+    description:
+      'Generate a brand-new, simpler interactive simulation built around a different everyday analogy ONLY AFTER [SIMULATION_READY] when the learner says they did not understand or asks for another example.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        newAnalogy: {
+          type: 'STRING',
+          description:
+            'Concrete, familiar everyday real-life object or scenario in Uzbek (completely different from the current visual) to build the new simulation around.',
+        },
+        confusionPoint: {
+          type: 'STRING',
+          description:
+            'Short description of what the learner did not understand or asked to see differently.',
+        },
+      },
+      required: ['newAnalogy', 'confusionPoint'],
+    },
+  };
+
+  const nextTools =
+    groups.length > 0
+      ? [
+          {
+            ...(groups[0] as Record<string, unknown>),
+            functionDeclarations: [...existingDecls, regenDecl],
+          },
+          ...groups.slice(1),
+        ]
+      : [{ functionDeclarations: [regenDecl] }];
+
+  return { tools: nextTools, usesNonBlocking };
+}
+
 function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
   const ctxLine = cfg.userContext
     ? `Foydalanuvchi tanlagan hayotiy misol: «${cfg.userContext}» — aynan shu misolda tushuntir.`
@@ -77,7 +149,14 @@ PRE-MOUNT VA CO-PLAYABLE BOSHQARUV QOIDASI (QAT’IY):
 1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
 2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda chapdagi tayyor doskaga ulab yubor («Ana, chapdagi katta oynada simulyatsiyamiz ochildi — qara!»), \`visual_goto(stepId, "interact")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib qisqa ko‘rsat va DARHOL foydalanuvchini barmog‘i/sichqonchasi bilan SVG obyektni surib sinab ko‘rishga chorla!
 3. [USER_TOUCH_UPDATE] kelishi bilan foydalanuvchi simulyatsiyada nima o‘zgartirganini ko‘rib, 5–7 soniyada jonli ovozda reaksiya ber (ajablan, hazillash yoki maqtab keyingi mini-sinovni ber; texnik JSON kalit nomlarini o‘qima!).
-4. ${LIVE_MATH_SYSTEM_RULE}`;
+4. ${LIVE_MATH_SYSTEM_RULE}
+
+2-QADAMLI PEDAGOGIK QAYTA SIMULYATSIYA QOIDASI (\`regenerate_simulation\` — QAT’IY INTIZOM):
+- 1-dars toza ochilganda o‘zingdan "tushunmadingmi? boshqa misol chizaymi?" deb so‘rama — avval mavjud doskada o‘ynatib tushuntir!
+- \`regenerate_simulation({ newAnalogy, confusionPoint })\` toolini FAQAT [SIMULATION_READY] kelganidan KEYIN, foydalanuvchi o‘zi tushunmaganini aytsa yoki boshqa/oddiyroq misol so‘rasa (masalan: "tushunmadim", "boshqa misol", "boshqa narsada ko‘rsat", "murakkab ekan") chaqir! Agar foydalanuvchi o‘zi aniq buyum aytsa aynan o‘shani \`newAnalogy\` qil, aytmasa eng sodda kundalik hayotiy buyumni tanla.
+- ZERO-RESET QONUNI: \`regenerate_simulation\` chaqirgan zahoting salomni qayta boshlama va jim qolma! Darhol tabiiy ohangda («Tushunarli! Unda hozir buni yanada sodda [yangi misol]da ko‘ramiz — ungacha ayt-chi...») deb yangi misol tayyorlanguncha foydalanuvchini 1 ta qisqa qiziq savol bilan suhbatda ushlab tur ("kutib tur / yuklanyapti" dema!).
+- [NEW_SIMULATION_READY] kelishi bilan fikringni uzmasdan yangi simulyatsiyaga tabiiy o‘t va \`visual_goto\` / \`visual_highlight\` bilan ko‘rsat. Agar tool \`limit_reached\` yoki \`failed\` qaytarsa, yangi doska va’da qilmasdan ekrandagi mavjud simulyatsiyalar ustida og‘zaki yangi o‘xshatish bilan tushuntir.
+- [SWITCHED_SIMULATION] kelsa, foydalanuvchi yuqoridagi tugma orqali boshqa saqlangan dars doskasiga o‘tganini bil va keyingi \`visual_*\` buyruqlarini o‘sha faol manifest IDlariga mos chaqir.`;
 }
 
 function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
@@ -214,6 +293,7 @@ class GeminiFourLiveController {
   private silenceNudgeSent = false;
   private bridgeQuietTimerId: number | null = null;
   private pendingSimulationReadyMsg: string | null = null;
+  private regenToolUsesNonBlocking = false;
   private simulationReadyManifest: MirvoBundleManifest | null = null;
   private currentStepId: string | null = null;
 
@@ -575,6 +655,73 @@ class GeminiFourLiveController {
       return;
     }
 
+    this.dispatchNonInterruptingClientTurn(msgText);
+  }
+
+  injectNewSimulationReady(
+    manifest: MirvoBundleManifest,
+    analogyLabel: string,
+    lessonNumber: number
+  ) {
+    this.isSimPreparing = false;
+    this.simulationReadyManifest = manifest;
+    this.currentStepId =
+      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
+    const compactJson = formatCompactManifestForBridge(manifest);
+    const msgText = `[NEW_SIMULATION_READY] Chapdagi oynada ${lessonNumber}-simulyatsiya («${analogyLabel}») silliq ochildi! Salomni qayta boshlamasdan va joriy gapingni kesmasdan tabiiy ko‘prik qil («Mana, yangi misolimiz ham ochildi — qara!»), yangi manifest asosida \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni chaqirib 5–7 soniyada ko‘rsat va foydalanuvchini barmog‘i bilan surib ko‘rishga chorla:\n${compactJson}`;
+
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
+      this.pendingSimulationReadyMsg = msgText;
+      return;
+    }
+
+    if (this.isServerGeneratingTurn) {
+      this.pendingSimulationReadyMsg = msgText;
+      return;
+    }
+
+    this.dispatchNonInterruptingClientTurn(msgText);
+  }
+
+  notifySwitchedSimulation(
+    manifest: MirvoBundleManifest,
+    labelUz: string,
+    lessonNumber: number
+  ) {
+    this.simulationReadyManifest = manifest;
+    this.currentStepId =
+      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) return;
+
+    const compactJson = formatCompactManifestForBridge(manifest);
+    this.ws.send(
+      JSON.stringify({
+        clientContent: {
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `[SWITCHED_SIMULATION] Foydalanuvchi hozir ${lessonNumber}-simulyatsiya oynasiga («${labelUz}») o‘tdi. Keyingi \`visual_*\` chaqiruvlarida ushbu faol manifest element va stepId’laridan foydalan:\n${compactJson}`,
+                },
+              ],
+            },
+          ],
+          turnComplete: false,
+        },
+      })
+    );
+  }
+
+  notifyRegenerationFailed(attemptedAnalogy: string) {
+    this.isSimPreparing = false;
+    const msgText = `[REGENERATION_FAILED] «${attemptedAnalogy}» uchun yangi chizma hozir ochilmadi, 1-simulyatsiya ekranda buzilmasdan ochiq turibdi. Texnik xato haqida ASLO gapirma — 5–7 soniyada aynan «${attemptedAnalogy}» o‘xshatishini og‘zaki jonli bog‘lab, ekrandagi mavjud simulyatsiya ustida tushuntirib ket!`;
+
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) return;
+    if (this.isServerGeneratingTurn) {
+      this.pendingSimulationReadyMsg = msgText;
+      return;
+    }
     this.dispatchNonInterruptingClientTurn(msgText);
   }
 
@@ -969,9 +1116,12 @@ class GeminiFourLiveController {
     this.micMuted = false;
     this.callbacks.onMicStateChange?.(false);
 
+    const mergedTools = appendRegenerateSimulationTool(bridgeSession.runtimeRouter.toolsSchema);
+    this.regenToolUsesNonBlocking = mergedTools.usesNonBlocking;
+
     const openOpts: LiveWebSocketOpenOpts = {
       systemText: buildLiveBridgeSystemPrompt(bridgeSession),
-      toolsToRegister: bridgeSession.runtimeRouter.toolsSchema,
+      toolsToRegister: mergedTools.tools,
       captureMic: true,
       onSetupCompletePrompt: `Mavzu: «${bridgeSession.topic}»${
         bridgeSession.userContext
@@ -1244,6 +1394,50 @@ class GeminiFourLiveController {
             const functionResponses = tc.functionCalls.map((fc) => {
               const toolName = String(fc.name || '');
               const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+
+              if (toolName === 'regenerate_simulation') {
+                const newAnalogy = String(args.newAnalogy || '').trim().slice(0, 180);
+                const confusionPoint = String(args.confusionPoint || '').trim().slice(0, 220);
+
+                if (!this.simulationReadyManifest || !this.activeBridgeSession?.onRegenerateSimulation) {
+                  return {
+                    id: fc.id,
+                    name: toolName,
+                    ...(this.regenToolUsesNonBlocking ? { scheduling: 'SILENT' } : {}),
+                    response: { ok: false, status: 'not_ready_yet' },
+                  };
+                }
+
+                const ack = this.activeBridgeSession.onRegenerateSimulation({
+                  newAnalogy: newAnalogy || 'yangi sodda hayotiy misol',
+                  confusionPoint: confusionPoint || 'sodda hayotiy tushuntirish',
+                });
+                if (ack.status === 'started') {
+                  this.isSimPreparing = true;
+                  this.silenceNudgeSent = false;
+                }
+
+                return {
+                  id: fc.id,
+                  name: toolName,
+                  ...(this.regenToolUsesNonBlocking
+                    ? {
+                        scheduling:
+                          ack.status === 'already_generating' || ack.status === 'not_ready_yet'
+                            ? 'SILENT'
+                            : 'WHEN_IDLE',
+                      }
+                    : {}),
+                  response: {
+                    ok: ack.status === 'started',
+                    status: ack.status,
+                    ...(typeof ack.remainingRegens === 'number'
+                      ? { remainingRegens: ack.remainingRegens }
+                      : {}),
+                  },
+                };
+              }
+
               if (toolName === 'visual_goto' && typeof args.stepId === 'string' && args.stepId.trim()) {
                 this.currentStepId = args.stepId.trim();
               }
