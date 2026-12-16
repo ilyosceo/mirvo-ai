@@ -257,9 +257,9 @@ const FAST_PERSONA_FALLBACK_MODELS = [
   'gemini-4-hydrogen',
 ];
 const HIGH_DEMAND_FALLBACK_MODELS = [
+  'gemini-3.1-flash-lite',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
-  'gemini-3.1-flash-lite',
 ];
 
 function wrapPcm24kToWavBuffer(pcmBuf, sampleRate = 24000) {
@@ -856,11 +856,21 @@ async function callGeminiWithHighDemandFallback(
         ...basePayload,
         generationConfig: buildGenerationConfigForModel(candidateModel, temperature, opts),
       };
+      const attemptTimeoutMs =
+        mIdx === 0
+          ? opts && opts.timeoutMs
+            ? opts.timeoutMs
+            : undefined
+          : opts && opts.backupTimeoutMs
+            ? opts.backupTimeoutMs
+            : opts && opts.timeoutMs
+              ? opts.timeoutMs
+              : undefined;
       const res = await callGeminiHydrogenWithSequentialFailover(
         candidateModel,
         payloadForModel,
         streamMode,
-        opts && opts.timeoutMs ? opts.timeoutMs : undefined
+        attemptTimeoutMs
       );
       if (res.ok || res.missingKeys) {
         return res;
@@ -1088,7 +1098,7 @@ JSON format:
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 42000, fastVisualBundle: true, primaryRetryPasses: 1 }
+      { timeoutMs: 32000, backupTimeoutMs: 22000, fastVisualBundle: true, primaryRetryPasses: 1 }
     );
 
     if (!genRes.ok) {
