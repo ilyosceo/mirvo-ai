@@ -1,13 +1,16 @@
-import { getApps, initializeApp } from 'firebase/app';
+import { FirebaseError, getApps, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   linkWithPopup,
   onAuthStateChanged,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -104,7 +107,29 @@ export function formatFirebaseAuthErrorUz(err: unknown): string {
   }
 }
 
+let redirectResultChecked = false;
+
 export function subscribeMirvoAuth(onChange: (user: User | null) => void): () => void {
+  if (!redirectResultChecked) {
+    redirectResultChecked = true;
+    void getRedirectResult(mirvoAuth)
+      .then(async (res) => {
+        if (res?.user) {
+          await syncMirvoUserProfile(res.user);
+        }
+      })
+      .catch(async (err: unknown) => {
+        if (err instanceof FirebaseError) {
+          const cred = GoogleAuthProvider.credentialFromError(err);
+          if (cred) {
+            const signed = await signInWithCredential(mirvoAuth, cred).catch(() => null);
+            if (signed?.user) {
+              await syncMirvoUserProfile(signed.user);
+            }
+          }
+        }
+      });
+  }
   return onAuthStateChanged(mirvoAuth, onChange);
 }
 
@@ -191,14 +216,66 @@ export async function signInWithGoogleMirvo(): Promise<User> {
     } catch (err) {
       const code =
         err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
-      if (code !== 'auth/credential-already-in-use' && code !== 'auth/email-already-in-use') {
-        throw err;
+
+      // Browser/WebView blocked even the first popup -> fall back to full-page redirect
+      if (code === 'auth/popup-blocked') {
+        await signInWithRedirect(mirvoAuth, googleProvider);
+        return await new Promise<User>(() => {});
       }
+
+      // Google account already exists in Firebase: reuse the OAuth credential from Popup #1
+      // directly via signInWithCredential (ZERO second popup -> never triggers auth/popup-blocked!)
+      if (
+        code === 'auth/credential-already-in-use' ||
+        code === 'auth/email-already-in-use' ||
+        code === 'auth/account-exists-with-different-credential'
+      ) {
+        const existingCred =
+          err instanceof FirebaseError
+            ? GoogleAuthProvider.credentialFromError(err)
+            : GoogleAuthProvider.credentialFromError(err as FirebaseError);
+
+        if (existingCred) {
+          const guestLessons = await fetchRecentMirvoLessons(current, 4).catch(() => []);
+          const signedIn = await signInWithCredential(mirvoAuth, existingCred);
+          if (guestLessons.length > 0) {
+            const existingLessons = await fetchRecentMirvoLessons(signedIn.user, 6).catch(() => []);
+            const existingTopics = new Set(
+              existingLessons.map((item) => item.topic.trim().toLowerCase())
+            );
+            for (const lesson of [...guestLessons].reverse()) {
+              if (!existingTopics.has(lesson.topic.trim().toLowerCase())) {
+                await saveMirvoLessonToFirestore(signedIn.user, {
+                  topic: lesson.topic,
+                  userContext: lesson.userContext,
+                  manifest: lesson.manifest,
+                  html: lesson.html,
+                });
+              }
+            }
+          }
+          await syncMirvoUserProfile(signedIn.user);
+          return signedIn.user;
+        }
+      }
+
+      throw err;
     }
   }
-  const cred = await signInWithPopup(mirvoAuth, googleProvider);
-  await syncMirvoUserProfile(cred.user);
-  return cred.user;
+
+  try {
+    const cred = await signInWithPopup(mirvoAuth, googleProvider);
+    await syncMirvoUserProfile(cred.user);
+    return cred.user;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
+    if (code === 'auth/popup-blocked') {
+      await signInWithRedirect(mirvoAuth, googleProvider);
+      return await new Promise<User>(() => {});
+    }
+    throw err;
+  }
 }
 
 export async function signInWithEmailMirvo(
