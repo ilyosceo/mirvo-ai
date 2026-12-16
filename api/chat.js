@@ -257,9 +257,8 @@ const FAST_PERSONA_FALLBACK_MODELS = [
   'gemini-4-hydrogen',
 ];
 const HIGH_DEMAND_FALLBACK_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-3.1-flash-lite',
 ];
 
@@ -799,19 +798,24 @@ async function callGeminiHydrogenWithSequentialFailover(
       const errBody = await resp.text().catch(() => '');
       lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
 
-      // Exhausted/rate-limited/disabled/transient -> seamlessly fail over to next key in chain!
-      if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
+      // Per-key quota / auth errors -> rotate immediately to the next API key in the ring
+      if ([401, 402, 403, 429].includes(resp.status)) {
         markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status);
         continue;
       }
 
-      // 400 invalid request payload won't be fixed by rotating keys
+      // Global model overload (503 High Demand / 5xx) or 400/404 won't be fixed by waiting 3x on the same model:
+      // break immediately so callGeminiWithHighDemandFallback cascades to the fast backup model in 0ms!
       break;
     } catch (err) {
       clearTimeout(connectTimer);
-      lastStatus = 502;
+      lastStatus = 503;
       lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? `timeout (${Math.round(timeoutMs / 1000)}s)` : err instanceof Error ? err.message : String(err)}`;
-      markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
+      if (ac.signal.aborted) {
+        // Upstream model stalled past timeoutMs -> cascade immediately to backup model instead of hanging 3x!
+        break;
+      }
+      continue;
     }
   }
 
@@ -1084,7 +1088,7 @@ JSON format:
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 60000, fastVisualBundle: true, primaryRetryPasses: 1 }
+      { timeoutMs: 42000, fastVisualBundle: true, primaryRetryPasses: 1 }
     );
 
     if (!genRes.ok) {
