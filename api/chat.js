@@ -118,11 +118,20 @@ function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
         })
     : [];
 
+  const firstParamSpec = Object.values(params)[0];
+  const rawMission = typeof m.missionUz === 'string' ? m.missionUz.trim() : '';
+  const missionUz = rawMission
+    ? rawMission.replace(/^topshiriq\s*:\s*/i, '').slice(0, 76)
+    : firstParamSpec
+      ? `${firstParamSpec.labelUz} qiymatini surib natijani sinab ko‘ring`
+      : 'Asosiy obyektni surib o‘zgarishni kuzating';
+
   return {
     protocol: 1,
     bundleId: `${topicKey}@hydrogen-v1`,
     topicKey,
     titleUz: String(m.titleUz || topicTitle || 'Interaktiv vizual dars').slice(0, 80),
+    missionUz,
     params,
     derived: m.derived && typeof m.derived === 'object' ? m.derived : {},
     elements,
@@ -139,6 +148,7 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 1) <MANIFEST>
 {
   "titleUz": "Short Uzbek topic title",
+  "missionUz": "Short hands-on Uzbek goal for learner (<= 64 chars, no prefix), e.g. Filtr sezgirligini 80% dan oshiring",
   "params": {
     "<paramKey>": { "labelUz": "...", "min": 0, "max": 100, "step": 1, "default": 50, "unit": "..." }
   },
@@ -146,8 +156,8 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
     "<derivedKey>": { "labelUz": "...", "formula": "...", "unit": "..." }
   },
   "elements": {
-    "<el-id-1>": "Short description of SVG/DOM element with data-m-id",
-    "<el-id-2>": "..."
+    "<el-id-1>": "Concise Uzbek spotlight callout explaining what this part does (<= 68 chars, IN UZBEK!)",
+    "<el-id-2>": "Concise Uzbek spotlight callout for this element (<= 68 chars, IN UZBEK!)"
   },
   "slots": {
     "<key>.term": { "default": "Scientific term in Uzbek", "analogySafe": false, "maxLen": 24 },
@@ -156,8 +166,8 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
   "steps": [
     {
       "id": "s1-intro",
-      "titleUz": "1-qadam · ...",
-      "intent": "What this visual checkpoint demonstrates",
+      "titleUz": "1. Qisqa bosqich nomi",
+      "intent": "Concise Uzbek spotlight note for this step (<= 72 chars)",
       "focus": ["<el-id-1>"],
       "params": { "<paramKey>": 50 }
     }
@@ -891,6 +901,131 @@ export default async function handler(req, res) {
     }
   }
   body = body || {};
+
+  /* ==========================================================================
+     MODE G: ~1.1s INSTANT INTERACTIVE WARMUP STAGE (`mode === "lesson_warmup"`)
+     Generates a 100% dynamic 3-node visual concept sketch + A/B prediction mini-game
+     for ANY topic so the 72% left whiteboard comes alive immediately while Hydrogen runs!
+     ========================================================================== */
+  if (body.mode === 'lesson_warmup') {
+    const topic = String(body.topic || '').trim().slice(0, 220);
+    const userContext = String(body.userContext || '').trim().slice(0, 240);
+    if (!topic) {
+      res.status(400).json({ ok: false, error: 'Missing topic' });
+      return;
+    }
+
+    const warmupSysPrompt = `Sen Mirvo interaktiv dars doskasining tezkor ssenariy tuzuvchisisan.
+Berilgan mavzu (va agar bo‘lsa foydalanuvchi misoli) uchun insonlar kundalik hayotda ENG KO‘P UCHRATADIGAN aniq real buyum yoki vaziyatni tanla va FAQAT toza JSON qaytar!
+QAT’IY QOIDALAR:
+1. Quruq darslik ta’rifi va og‘ir falsafiy savollar TAQIQLANADI! Oddiy o‘quvchi 3 soniyada qiziqib topa oladigan aniq, hayotiy A/B bashorat savolini tuz.
+2. "nodes" aniq 3 ta qisqa vizual bosqichdan iborat bo‘lsin (1-kirish, 2-jarayon/mexanizm, 3-natija).
+3. "optionA" va "optionB" oldiga "A)" yoki "B)" yozma (UI o‘zi qo‘yadi), har biri <= 44 belgi bo‘lsin.
+4. "correctOption" faqat "A" yoki "B" bo‘lsin.
+
+JSON format:
+{
+  "sceneTitleUz": "Mavzu va aniq kundalik hayotiy vaziyat sarlavhasi (<= 76 belgi)",
+  "analogySceneUz": "Tanlangan hayotiy buyum/jarayon (<= 46 belgi)",
+  "nodes": [
+    { "step": 1, "titleUz": "1. Qisqa nom (<= 28 belgi)", "kind": "input" },
+    { "step": 2, "titleUz": "2. Qisqa nom (<= 28 belgi)", "kind": "process" },
+    { "step": 3, "titleUz": "3. Qisqa nom (<= 28 belgi)", "kind": "output" }
+  ],
+  "questionUz": "Aniq hayotiy bashorat savoli (<= 115 belgi)?",
+  "optionA": "Birinchi taxmin (<= 44 belgi)",
+  "optionB": "Ikkinchi taxmin (<= 44 belgi)",
+  "correctOption": "B",
+  "explainCorrectUz": "Nega aynan shu javob to‘g‘riligi haqida 1 ta jonli hayotiy gap (<= 115 belgi)"
+}`;
+
+    const warmupPayload = {
+      systemInstruction: { parts: [{ text: warmupSysPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `Mavzu: "${topic}"${
+                userContext
+                  ? `\nFoydalanuvchi misoli: "${userContext}"`
+                  : '\nFoydalanuvchi misol bermadi — odamlar har kuni ko‘radigan eng tanish real hayotiy misolni tanla.'
+              }`,
+            },
+          ],
+        },
+      ],
+    };
+
+    const llmRes = await callGeminiWithHighDemandFallback(
+      FAST_PERSONA_MODEL,
+      warmupPayload,
+      0.35,
+      false,
+      { fastJson: true, timeoutMs: 8000, fallbackModels: FAST_PERSONA_FALLBACK_MODELS }
+    );
+
+    if (!llmRes.ok) {
+      res.status(llmRes.status || 502).json({ ok: false, error: llmRes.detail });
+      return;
+    }
+
+    try {
+      const data = await llmRes.resp.json();
+      const parsed = parseJsonSafe(extractTextFromGeminiCandidate(data));
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error('Invalid warmup JSON');
+      }
+
+      const rawNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
+      const kinds = ['input', 'process', 'output'];
+      const nodes = [0, 1, 2].map((i) => {
+        const item = rawNodes[i] && typeof rawNodes[i] === 'object' ? rawNodes[i] : {};
+        const rawTitle = String(item.titleUz || `${i + 1}-bosqich`).trim().slice(0, 34);
+        const numbered = /^\d+\./.test(rawTitle) ? rawTitle : `${i + 1}. ${rawTitle}`;
+        return {
+          step: i + 1,
+          titleUz: numbered,
+          kind: kinds[i],
+        };
+      });
+
+      const stripOptionPrefix = (s) =>
+        String(s || '')
+          .trim()
+          .replace(/^[AB]\s*[).:-]\s*/i, '')
+          .slice(0, 52);
+
+      const cleanOptionA = stripOptionPrefix(parsed.optionA) || 'Tashqi shakl o‘zgaradi';
+      const cleanOptionB = stripOptionPrefix(parsed.optionB) || 'Ichki bog‘lanish hal qiladi';
+      const correctOption = String(parsed.correctOption || 'B').trim().toUpperCase() === 'A' ? 'A' : 'B';
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-LLM-Model', llmRes.modelUsed || FAST_PERSONA_MODEL);
+      res.status(200).json({
+        ok: true,
+        warmup: {
+          sceneTitleUz: String(parsed.sceneTitleUz || topic).trim().slice(0, 84),
+          analogySceneUz: String(parsed.analogySceneUz || userContext || topic).trim().slice(0, 52),
+          nodes,
+          questionUz: String(parsed.questionUz || 'Seningcha bu jarayonda birinchi bo‘lib nima yuz beradi?')
+            .trim()
+            .slice(0, 125),
+          optionA: cleanOptionA,
+          optionB: cleanOptionB,
+          correctOption,
+          explainCorrectUz: String(parsed.explainCorrectUz || '').trim().slice(0, 130),
+        },
+      });
+      return;
+    } catch (e) {
+      res.status(502).json({
+        ok: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      return;
+    }
+  }
 
   /* ==========================================================================
      MODE F: 100% FRESH FROM-SCRATCH VISUAL PIPELINE (`POST /api/lesson/prepare`)

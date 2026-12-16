@@ -14,10 +14,20 @@ export type GeminiLiveConnectionState =
 export interface GeminiLiveCallbacks {
   onStateChange?: (state: GeminiLiveConnectionState, errorUz?: string) => void;
   onSpeakingChange?: (isSpeaking: boolean, mouthLevel: number) => void;
+  onMicLevelChange?: (micLevel: number) => void;
   onMicStateChange?: (isMicMuted: boolean) => void;
   onUserTranscript?: (text: string, isFinal: boolean) => void;
   onMirvikTranscript?: (text: string, isFinal: boolean) => void;
   onRequestTopicBoard?: (topic: string, mood?: MirvikMood) => void;
+}
+
+export interface LiveWarmupSyncPayload {
+  sceneTitleUz: string;
+  questionUz: string;
+  optionA: string;
+  optionB: string;
+  correctOption: 'A' | 'B';
+  explainCorrectUz: string;
 }
 
 export interface VisualLiveSessionConfig {
@@ -70,9 +80,9 @@ ENG QAT'IY MULOQOT QOIDALARI (CHAQMOQ DIALOG QONUNI):
    Har bir replikang QAT’IY 5–8 SONIYADAN OSHMASIN (maksimum 18–24 ta so‘z, 1–2 ta chaqmoqdek qisqa gap!). Gapirib bo‘lishing bilan DARHOL TO‘XTA va navbatni foydalanuvchiga ber!
 2. KITOBIY TA’RIF VA SUN’IY AI IBORALAR 100% TAQIQLANADI!
    Hech qachon "Assalomu alaykum, bugun biz...", "hech o‘ylab ko‘rganmisiz", "ko‘zni qamashtirgudek", "buning siri oddiy", "keling birgalikda ko‘rib chiqamiz", "ajoyib savol", "to‘ppa-to‘g‘ri" kabi qoliplarni ISHLATMA!
-3. PARADOKS VA ENG TANISH HAYOTIY MISOL USLUBI:
-   Foydalanuvchi dunyodagi eng murakkab mavzuni atigi 1–2 qisqa so‘z bilan (misolsiz) yozsa ham, ASLO quruq laboratoriya asbobi yoki darslik ta’rifi bilan tushuntirma! O‘zing darhol insonlar har kuni ko‘radigan ENG KO‘P UCHRAYDIGAN hayotiy buyum/vaziyatni (mashina, kema, velosiped chirog‘i, telefon quvvatlagichi, suv shlangi, arg‘imchoq, lift, tez yordam sirenasi, choynak, do‘kon navbati va h.k.) tanla va kutilmagan hayotiy paradoks + bitta o‘tkir qisqa savol bilan miyani uyg‘ot.
-4. O‘quvchi xato taxmin qilsa ham "noto‘g‘ri" deb kesma — qisqa, qiziq hayotiy burilish bilan o‘ziga javobni toptir; gapni bo‘lsa, bir zumda moslash.`;
+3. KONKRET HAYOTIY O‘YIN VA TOPISHMOQ USLUBI (OG‘IR FALSAFA TAQIQLANADI!):
+   Foydalanuvchi dunyodagi eng murakkab mavzuni atigi 1–2 qisqa so‘z bilan (masalan: "ai", "integral", "kvant") yozsa ham, ASLO mavhum falsafiy savol ("u o‘zini tirik deb hisoblay olarmidi?" kabi) yoki quruq darslik ta’rifi BERMA! Darhol odamlar har kuni ko‘radigan ENG TANISH real buyum/vaziyatni (telefon kamerasi, mashina tormozi, kema, suv shlangi, lift, choynak va h.k.) ol va oddiy o‘quvchi 3 soniyada javob topa oladigan aniq A/B tanlovli hayotiy jumboq tashla!
+4. O‘quvchi xato taxmin qilsa ham "noto‘g‘ri" deb kesma — shavq bilan qisqa hayotiy burilish qilib o‘ziga javobni toptir; to‘g‘ri topsa samimiy hayajon bilan olqishlab keyingi qadamga tort.`;
 
 function appendRegenerateSimulationTool(baseTools: unknown): {
   tools: unknown;
@@ -141,14 +151,16 @@ function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
 SENING ANIQ ROLING (O‘NG TOMONDAGI JONLI SUHBATDOSH — GEMINI 4 LIVE):
 - Mavzu: «${cfg.topic}».
 - ${ctxLine}
-- MUHIM SAHNA HAQIQATI: Hozir ekranning CHAP TOMONIDAGI KATTA OYNADA maxsus simulyatsiya dvigateli (\`Gemini 4 Hydrogen\`) aynan shu mavzu bo‘yicha jonli interaktiv simulyatsiyani quryapti va foydalanuvchi katta oynada qurilish bosqichlarini ko‘rib turibdi!
-- QAT’IY TAQIQ: HECH QACHON "hozircha chiza olmayman", "men rasm/simulyatsiya chizolmayman", "faqat ovozda tushuntira olaman" DEMA! Agar foydalanuvchi "chizib ber / ko‘rsat / simulyatsiya qani" desa: "Chapdagi katta oynada hozir aynan shuning jonli simulyatsiyasi yig‘ilyapti! Ungacha bitta qiziq narsani top-chi..." deb darhol qiziqtiruvchi savolga ula!
-- SIMULYATSIYA BITGUNCHA ZERIKTIRMASLIK QONUNI: Mikrofon OCHIQ — chapda simulyatsiya chizilayotgan vaqtda o‘ng tomonda foydalanuvchini zeriktirmasdan kutilmagan hayotiy paradokslar, topishmoqlar va "Seningcha hozir doska ochilganda buni o‘zgartirsak nima yuz beradi?" kabi bashorat-savollar bilan jonli, chaqqon dialogda (har replika 5–8 soniya!) qiziqtirib tur!
+- MUHIM SAHNA HAQIQATI: Hozir ekranning CHAP TOMONIDAGI KATTA OYNADA 3-bo‘g‘inli vizual sxema va A/B jonli bashorat o‘yini ochiq turibdi, orqa fonda esa \`Gemini 4 Hydrogen\` to‘liq interaktiv simulyatsiyani quryapti!
+- QAT’IY TAQIQ: HECH QACHON "hozircha chiza olmayman", "men rasm/simulyatsiya chizolmayman", "faqat ovozda tushuntira olaman" DEMA! Agar foydalanuvchi "chizib ber / ko‘rsat / simulyatsiya qani" desa: "Chapdagi katta oynada hozir vizual sxemamiz turibdi, to‘liq interaktiv simulyatsiya ham hozir ochiladi! Ungacha top-chi..." deb darhol savolga ula!
+- SIMULYATSIYA BITGUNCHA JONLI O‘YIN QONUNI: Mikrofon OCHIQ — chap oynada [WARMUP_CARD_VISIBLE] A/B savoli ko‘ringan bo‘lsa, o‘quvchi ovozda ("A", "B", yoki o‘z fikri bilan) YOKI kartani bosib ([WARMUP_USER_PICKED]) javob beradi. Unga jonli o‘yin boshlovchisidek shavq bilan 5–7 soniyada javob ber va keyingi qiziq savol bilan ushlab tur!
 
-PRE-MOUNT VA CO-PLAYABLE BOSHQARUV QOIDASI (QAT’IY):
+PRE-MOUNT VA 3-ZARBALI CO-PLAYABLE SIMULYATSIYA XOREOGRAFIYASI (QAT’IY):
 1. [SIMULATION_READY] xabari kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) ASLO CHAQIRMA!
-2. [SIMULATION_READY] va ixcham manifest kelishi bilan, oxirgi fikringni kesmasdan 1 ta qisqa gapda chapdagi tayyor doskaga ulab yubor («Ana, chapdagi katta oynada simulyatsiyamiz ochildi — qara!»), \`visual_goto(stepId, "interact")\`, \`visual_highlight(ids, style)\`, \`visual_set_params(params)\`, \`visual_set_labels(labels)\` toollarini NON_BLOCKING chaqirib qisqa ko‘rsat va DARHOL foydalanuvchini barmog‘i/sichqonchasi bilan SVG obyektni surib sinab ko‘rishga chorla!
-3. [USER_TOUCH_UPDATE] kelishi bilan foydalanuvchi simulyatsiyada nima o‘zgartirganini ko‘rib, 5–7 soniyada jonli ovozda reaksiya ber (ajablan, hazillash yoki maqtab keyingi mini-sinovni ber; texnik JSON kalit nomlarini o‘qima!).
+2. [SIMULATION_READY] kelgach passiv jim qolma — darsni 3-ZARBALI O‘YIN RITMIDA olib bor:
+   - 1-ZARBA (KO‘RSATISH): \`visual_goto(stepId, "interact")\` va \`visual_highlight([elementId], "pulse")\` ni NON_BLOCKING chaqirib (shunda ekranda "Mirvik ko‘rsatyapti" nuri yonadi!) aynan o‘sha detal nima qilishini 5–6 soniyada sodda hayotiy tilda tushuntir.
+   - 2-ZARBA (TOPSHIRIQ): Darhol o‘quvchiga barmog‘i/sichqonchasi bilan ekrandagi SVG obyektni surib aniq maqsadga (missionUz) yetkazish topshirig‘ini ber!
+   - 3-ZARBA (JONLI REAKSIYA VA KEYINGI BOSQICH): [USER_TOUCH_UPDATE] kelishi bilan o‘quvchi surgan o‘zgarishga hayajon bilan 5–7 soniyada baho ber va keyingi \`stepId\` ni \`visual_goto\` + \`visual_highlight\` bilan ochib ko‘rsat! (JSON kalit nomlarini robotdek o‘qima!)
 4. ${LIVE_MATH_SYSTEM_RULE}
 
 2-QADAMLI PEDAGOGIK QAYTA SIMULYATSIYA QOIDASI (\`regenerate_simulation\` — QAT’IY INTIZOM):
@@ -164,8 +176,10 @@ function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
     .filter(([, sp]) => Boolean(sp && sp.analogySafe))
     .map(([k, sp]) => ({ slot: k, default: sp.default, maxLen: sp.maxLen }));
 
+  const missionUz = (manifest as MirvoBundleManifest & { missionUz?: string }).missionUz || '';
   const compact = {
     titleUz: manifest.titleUz,
+    ...(missionUz ? { missionUz } : {}),
     steps: (manifest.steps || []).map((s) => ({
       stepId: s.id,
       titleUz: s.titleUz,
@@ -290,9 +304,11 @@ class GeminiFourLiveController {
   // Bridge zero-cutoff & silence-guard state
   private isServerGeneratingTurn = false;
   private isSimPreparing = false;
-  private silenceNudgeSent = false;
+  private silenceNudgeCount = 0;
   private bridgeQuietTimerId: number | null = null;
   private pendingSimulationReadyMsg: string | null = null;
+  private pendingWarmupContextMsg: string | null = null;
+  private lastMicEmitAt = 0;
   private regenToolUsesNonBlocking = false;
   private simulationReadyManifest: MirvoBundleManifest | null = null;
   private currentStepId: string | null = null;
@@ -359,6 +375,20 @@ class GeminiFourLiveController {
     }
   }
 
+  private emitMicLevel(level: number) {
+    this.callbacks.onMicLevelChange?.(level);
+    for (const sub of this.extraSubscribers) {
+      sub.onMicLevelChange?.(level);
+    }
+  }
+
+  private emitMicMuted(muted: boolean) {
+    this.callbacks.onMicStateChange?.(muted);
+    for (const sub of this.extraSubscribers) {
+      sub.onMicStateChange?.(muted);
+    }
+  }
+
   private emitUserTranscript(text: string, isFinal: boolean) {
     this.callbacks.onUserTranscript?.(text, isFinal);
     for (const sub of this.extraSubscribers) {
@@ -404,7 +434,7 @@ class GeminiFourLiveController {
    */
   startMicrophoneInGesture(): Promise<void> {
     this.micMuted = false;
-    this.callbacks.onMicStateChange?.(false);
+    this.emitMicMuted(false);
     if (!this.micCtx && typeof window !== 'undefined') {
       const Ctx =
         window.AudioContext ||
@@ -433,7 +463,7 @@ class GeminiFourLiveController {
   setSimulationPreparing(preparing: boolean) {
     this.isSimPreparing = preparing;
     if (!preparing) {
-      this.silenceNudgeSent = false;
+      this.silenceNudgeCount = 0;
       this.clearBridgeQuietTimer();
     }
   }
@@ -642,7 +672,10 @@ class GeminiFourLiveController {
       this.currentStepId = manifest.steps[0].id;
     }
     const compactJson = formatCompactManifestForBridge(manifest);
-    const msgText = `[SIMULATION_READY] Chapdagi katta oynada interaktiv Co-Playable simulyatsiya tayyor bo‘lib ochildi (sen toollar orqali boshqarasan, foydalanuvchi esa SVG obyektni barmog‘i/sichqonchasi bilan bevosita surib o‘ynay oladi!). Hozirgi fikringni kesmasdan chaqqon ko‘prik qil («Ana, chapdagi katta oynaga qara — simulyatsiyamiz tayyor bo‘ldi!»), manifest asosida \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni NON_BLOCKING chaqirib 1-holatni 5 soniyada ko‘rsat va DARHOL foydalanuvchiga barmog‘i bilan SVG obyektni surib sinab ko‘radigan qiziq topshiriq ber:\n${compactJson}`;
+    const missionNote = (manifest as MirvoBundleManifest & { missionUz?: string }).missionUz;
+    const msgText = `[SIMULATION_READY] Chapdagi katta oynada interaktiv Co-Playable simulyatsiya tayyor bo‘lib ochildi! Hozirgi fikringni kesmasdan chaqqon ko‘prik qil («Ana, chapdagi katta oynaga qara — simulyatsiyamiz ochildi!»), HOZIROQ 1-qadam uchun \`visual_goto(stepId, "interact")\` va \`visual_highlight([elementId], "pulse")\` toollarini NON_BLOCKING chaqirib (ekranda "Mirvik ko‘rsatyapti" nuri yonadi!) 1-detalni 5 soniyada ko‘rsat va DARHOL o‘quvchiga barmog‘i bilan SVG obyektni surish topshirig‘ini${
+      missionNote ? ` («${missionNote}»)` : ''
+    } ber:\n${compactJson}`;
 
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
       this.pendingSimulationReadyMsg = msgText;
@@ -725,6 +758,43 @@ class GeminiFourLiveController {
     this.dispatchNonInterruptingClientTurn(msgText);
   }
 
+  /**
+   * Softly syncs the 1.1s left-whiteboard Warmup A/B Prediction Card with Gemini 4 Live
+   * so Mirvik knows the exact A and B options the learner sees on screen without interrupting audio.
+   */
+  syncWarmupChallenge(warmup: LiveWarmupSyncPayload) {
+    const contextText = `[WARMUP_CARD_VISIBLE] Chapdagi katta doskada hozir o‘quvchiga ushbu kirish sxemasi va A/B bashorat savoli ko‘rinib turibdi: Sarlavha: "${warmup.sceneTitleUz}" | Savol: "${warmup.questionUz}" | A) "${warmup.optionA}" | B) "${warmup.optionB}" (To‘g‘ri javob: ${warmup.correctOption} — ${warmup.explainCorrectUz}). Agar o‘quvchi ovozda A yoki B ni aytsa (yoki yaqin fikr bildirsa), aynan shu savol asosida shavq bilan javob ber!`;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
+      this.pendingWarmupContextMsg = contextText;
+      return;
+    }
+    this.pendingWarmupContextMsg = null;
+    this.ws.send(
+      JSON.stringify({
+        clientContent: {
+          turns: [{ role: 'user', parts: [{ text: contextText }] }],
+          turnComplete: false,
+        },
+      })
+    );
+  }
+
+  /**
+   * Fires when the learner taps Option A or Option B on the Warmup Prediction Card
+   * so Mirvik reacts immediately (< 1s) in expressive live voice!
+   */
+  notifyWarmupOptionPicked(
+    picked: 'A' | 'B',
+    pickedText: string,
+    isCorrect: boolean,
+    explainCorrectUz: string
+  ) {
+    const cue = isCorrect
+      ? `[WARMUP_USER_PICKED] Foydalanuvchi hozir chap doskada TO‘G‘RI javobni tanladi: ${picked}) «${pickedText}»! Darhol 5–7 soniyada samimiy hayajon bilan maqta («Topding!»), nega shundayligini 1 ta qisqa hayotiy gapda ayt (${explainCorrectUz}) va hozir simulyatsiya ochilganda buni qo‘l bilan surib ko‘rishini ayt!`
+      : `[WARMUP_USER_PICKED] Foydalanuvchi chap doskada ${picked}) «${pickedText}» variantini tanladi (aslida esa: ${explainCorrectUz}). Uni "xato" deb uyaltirmasdan, 5–7 soniyada kutilmagan shavqli burilish bilan haqiqiy sirni ayt va qiziqtirib qo‘y!`;
+    this.sendTextTurn(cue, true);
+  }
+
   private dispatchNonInterruptingClientTurn(text: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
     this.clearBridgeQuietTimer();
@@ -745,20 +815,25 @@ class GeminiFourLiveController {
       !this.isSimPreparing ||
       this.isServerGeneratingTurn ||
       this.pendingSimulationReadyMsg ||
-      this.silenceNudgeSent ||
+      this.silenceNudgeCount >= 3 ||
       !this.ws ||
       this.ws.readyState !== WebSocket.OPEN
     ) {
       return;
     }
 
+    const nudgePrompts = [
+      '[BRIDGE_CONTINUE] O‘quvchi hali javob bermadi — sukunat tushmasin! 5–6 soniyada chap doskadagi A yoki B variantdan qaysi biri haqiqatga yaqinligiga qiziq hayotiy ishora (podskazka) berib, ovozda aytishga yoki tugmani bosishga chorla. ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
+      '[BRIDGE_CONTINUE] Simulyatsiya yig‘ilishi davom etyapti — 5–7 soniyada shu mavzuning kundalik hayotdagi ko‘pchilik bilmaydigan 1 ta hayratlanarli sirini chaqqon aytib, qisqa savol tashla. ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
+      '[BRIDGE_CONTINUE] Simulyatsiya tayyor bo‘lishiga oz qoldi — 5 soniyada hozir doska ochilganda nimani qo‘l bilan surib sinab ko‘rishimizni aytib qiziqishni cho‘qqida ushla! ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
+    ];
+
     const hasLiveMic = Boolean(
       this.micStream && !this.micMuted && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')
     );
 
     if (hasLiveMic) {
-      // In two-way Q&A mode, give the learner space to answer Mirvik's question first!
-      // Only send a gentle follow-up nudge if playback fully ended and ~8s of quiet passes.
+      // Give the learner ~7.2s to answer by voice or tap A/B, then keep conversation lively up to 3 beats!
       if (this.scheduledSources.size > 0 || this.bridgeQuietTimerId !== null) return;
       this.bridgeQuietTimerId = window.setTimeout(() => {
         this.bridgeQuietTimerId = null;
@@ -767,18 +842,17 @@ class GeminiFourLiveController {
           !this.isSimPreparing ||
           this.isServerGeneratingTurn ||
           this.pendingSimulationReadyMsg ||
-          this.silenceNudgeSent ||
+          this.silenceNudgeCount >= 3 ||
           this.scheduledSources.size > 0 ||
           !this.ws ||
           this.ws.readyState !== WebSocket.OPEN
         ) {
           return;
         }
-        this.silenceNudgeSent = true;
-        this.dispatchNonInterruptingClientTurn(
-          '[BRIDGE_CONTINUE] Chapda simulyatsiya yig‘ilishi yakunlanyapti, o‘quvchi esa biroz o‘ylanib qoldi: 5–7 soniyada bitta qiziq hayotiy ishora (podskazka) yoki "Hozir doska ochilganda shuni sinab ko‘ramiz — seningcha qaysi tomonga o‘zgaradi?" degan qiziqtiruvchi savol tashla. ("Chiza olmayman" dema, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.)'
-        );
-      }, 7500);
+        const promptIdx = Math.min(this.silenceNudgeCount, nudgePrompts.length - 1);
+        this.silenceNudgeCount += 1;
+        this.dispatchNonInterruptingClientTurn(nudgePrompts[promptIdx]);
+      }, 7200);
       return;
     }
 
@@ -787,10 +861,9 @@ class GeminiFourLiveController {
       ? Math.max(0, this.nextPlayTime - this.playCtx.currentTime)
       : 0;
     if (remainingBufferedSec < 1.5) {
-      this.silenceNudgeSent = true;
-      this.dispatchNonInterruptingClientTurn(
-        '[BRIDGE_CONTINUE] Chapda simulyatsiya yig‘ilyapti — jimlik tushmasin: 6–8 soniyada shu mavzuning kundalik hayotdagi yana bitta qiziq sirini va o‘ylantiradigan savolni chaqqon aytib qiziqishni ushlab tur. ("Chiza olmayman" dema, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma.)'
-      );
+      const promptIdx = Math.min(this.silenceNudgeCount, nudgePrompts.length - 1);
+      this.silenceNudgeCount += 1;
+      this.dispatchNonInterruptingClientTurn(nudgePrompts[promptIdx]);
     }
   }
 
@@ -948,6 +1021,22 @@ class GeminiFourLiveController {
         const inputRate = this.micCtx.sampleRate;
 
         this.micProcessor.onaudioprocess = (ev) => {
+          const chan = ev.inputBuffer.getChannelData(0);
+          const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (nowPerf - this.lastMicEmitAt >= 62) {
+            this.lastMicEmitAt = nowPerf;
+            let sumSq = 0;
+            const step = 4;
+            let count = 0;
+            for (let i = 0; i < chan.length; i += step) {
+              sumSq += chan[i] * chan[i];
+              count += 1;
+            }
+            const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+            const micLevel = this.micMuted ? 0 : rms > 0.01 ? Math.min(1, rms * 6.5) : 0;
+            this.emitMicLevel(micLevel);
+          }
+
           // Edge-case guard #1: keep MediaStream & AudioContext alive, but silently drop PCM chunks
           // whenever the socket is reconnecting or not OPEN so stale audio never queues or throws.
           if (
@@ -959,7 +1048,6 @@ class GeminiFourLiveController {
           ) {
             return;
           }
-          const chan = ev.inputBuffer.getChannelData(0);
           const pcm16 = downsampleTo16kInt16(chan, inputRate);
           const b64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
           try {
@@ -1025,11 +1113,15 @@ class GeminiFourLiveController {
       void this.micCtx.close().catch(() => {});
       this.micCtx = null;
     }
+    this.emitMicLevel(0);
   }
 
   toggleMicMute(): boolean {
     this.micMuted = !this.micMuted;
-    this.callbacks.onMicStateChange?.(this.micMuted);
+    if (this.micMuted) {
+      this.emitMicLevel(0);
+    }
+    this.emitMicMuted(this.micMuted);
     return this.micMuted;
   }
 
@@ -1110,11 +1202,12 @@ class GeminiFourLiveController {
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = true;
-    this.silenceNudgeSent = false;
+    this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
+    this.pendingWarmupContextMsg = null;
     this.micMuted = false;
-    this.callbacks.onMicStateChange?.(false);
+    this.emitMicMuted(false);
 
     const mergedTools = appendRegenerateSimulationTool(bridgeSession.runtimeRouter.toolsSchema);
     this.regenToolUsesNonBlocking = mergedTools.usesNonBlocking;
@@ -1126,8 +1219,8 @@ class GeminiFourLiveController {
       onSetupCompletePrompt: `Mavzu: «${bridgeSession.topic}»${
         bridgeSession.userContext
           ? ` (hayotiy misol: «${bridgeSession.userContext}»)`
-          : ' (foydalanuvchi misol bermadi — quruq laboratoriya/darslik emas, odamlar har kuni hayotda ENG KO‘P UCHRATADIGAN eng yorqin real buyum/vaziyatni o‘zing tanla!)'
-      }. Chapdagi katta oynada hozir bu mavzuning interaktiv simulyatsiyasi yig‘ila boshladi. Hoziroq salomsiz va ta’rifsiz FAQAT 5–8 soniyali (maksimum 22 ta so‘z!) aynan o‘sha hayotiy buyum/vaziyatdagi kutilmagan paradoksni ayt va foydalanuvchini suhbatga tortadigan 1 ta o‘tkir, qisqa savol berib DARHOL TO‘XTA! ("Chiza olmayman" dema, ma’ruza o‘qima, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
+          : ' (foydalanuvchi misol bermadi — quruq darslik va og‘ir falsafa EMAS, odamlar har kuni ishlatadigan eng tanish buyum/vaziyatni tanla!)'
+      }. Chapdagi katta oynada hozir vizual kirish o‘yini ochilib, simulyatsiya yig‘ila boshladi. Hoziroq salomsiz va ta’rifsiz FAQAT 5–7 soniyada (maksimum 20 ta so‘z!) aynan shu kundalik buyum haqida oddiy odam 3 soniyada topa oladigan ikki variantli qiziq jumboq-savol tashla va DARHOL TO‘XTA! ("Chiza olmayman" dema, og‘ir falsafa so‘rama, [SIMULATION_READY] kelmaguncha visual_* toollarni chaqirma!)`,
     };
     this.lastOpenOpts = openOpts;
     return this.openLiveWebSocket(openOpts, false);
@@ -1173,11 +1266,12 @@ class GeminiFourLiveController {
         });
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = false;
-    this.silenceNudgeSent = false;
+    this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
+    this.pendingWarmupContextMsg = null;
     this.micMuted = false;
-    this.callbacks.onMicStateChange?.(false);
+    this.emitMicMuted(false);
 
     const visualSetup = this.activeVisualSession
       ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
@@ -1273,6 +1367,9 @@ class GeminiFourLiveController {
               model,
               generationConfig: {
                 responseModalities: ['AUDIO'],
+                thinkingConfig: {
+                  thinkingLevel: 'MINIMAL',
+                },
                 speechConfig: {
                   voiceConfig: {
                     prebuiltVoiceConfig: { voiceName: 'Puck' },
@@ -1357,6 +1454,18 @@ class GeminiFourLiveController {
             }
 
             if (wasInitialConnect) {
+              if (this.pendingWarmupContextMsg) {
+                const warmupCtx = this.pendingWarmupContextMsg;
+                this.pendingWarmupContextMsg = null;
+                ws.send(
+                  JSON.stringify({
+                    clientContent: {
+                      turns: [{ role: 'user', parts: [{ text: warmupCtx }] }],
+                      turnComplete: false,
+                    },
+                  })
+                );
+              }
               if (opts.onSetupCompletePrompt) {
                 this.dispatchNonInterruptingClientTurn(opts.onSetupCompletePrompt);
               }
@@ -1414,7 +1523,7 @@ class GeminiFourLiveController {
                 });
                 if (ack.status === 'started') {
                   this.isSimPreparing = true;
-                  this.silenceNudgeSent = false;
+                  this.silenceNudgeCount = 0;
                 }
 
                 return {
@@ -1481,7 +1590,7 @@ class GeminiFourLiveController {
 
           if (sc.inputTranscription?.text) {
             this.clearBridgeQuietTimer();
-            this.silenceNudgeSent = false;
+            this.silenceNudgeCount = 0;
             this.userTurnTranscript += sc.inputTranscription.text;
             this.emitUserTranscript(this.userTurnTranscript.trim(), false);
           }
@@ -1714,9 +1823,10 @@ class GeminiFourLiveController {
     this.activeBridgeSession = null;
     this.isServerGeneratingTurn = false;
     this.isSimPreparing = false;
-    this.silenceNudgeSent = false;
+    this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();
     this.pendingSimulationReadyMsg = null;
+    this.pendingWarmupContextMsg = null;
     this.userTurnTranscript = '';
     this.modelTurnTranscript = '';
     this.setState(errorUz ? 'error' : 'disconnected', errorUz);
