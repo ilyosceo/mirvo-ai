@@ -701,40 +701,21 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       },
     };
   }
-  if (opts && opts.mediumVisualBundle) {
+  if (opts && (opts.fastVisualBundle || opts.mediumVisualBundle)) {
     if (/^gemini-4-hydrogen/i.test(modelName) || /^gemini-[34]/i.test(modelName)) {
-      const supportsMedium = !/^gemini-3\.[15]-flash-lite/i.test(modelName);
       return {
         temperature,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 16384,
         thinkingConfig: {
-          thinkingLevel: supportsMedium ? 'MEDIUM' : 'LOW',
+          thinkingLevel: 'LOW',
           includeThoughts: false,
         },
       };
     }
     return {
       temperature,
-      maxOutputTokens: 8192,
-      thinkingConfig: { thinkingBudget: 1024, includeThoughts: false },
-    };
-  }
-  if (opts && opts.fastVisualBundle) {
-    const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
-    if (/^gemini-[34]/i.test(modelName)) {
-      return {
-        temperature,
-        maxOutputTokens: 8192,
-        thinkingConfig: {
-          thinkingLevel: supportsMinimal ? 'MINIMAL' : 'LOW',
-          includeThoughts: false,
-        },
-      };
-    }
-    return {
-      temperature,
-      maxOutputTokens: 8192,
-      thinkingConfig: { thinkingBudget: 0, includeThoughts: false },
+      maxOutputTokens: 16384,
+      thinkingConfig: { thinkingBudget: 512, includeThoughts: false },
     };
   }
   if (/^gemini-[34]/i.test(modelName)) {
@@ -968,7 +949,7 @@ export default async function handler(req, res) {
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 140000, mediumVisualBundle: true, primaryRetryPasses: 2 }
+      { timeoutMs: 60000, fastVisualBundle: true, primaryRetryPasses: 1 }
     );
 
     if (!genRes.ok) {
