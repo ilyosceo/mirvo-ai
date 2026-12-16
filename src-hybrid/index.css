@@ -21,22 +21,48 @@ body,
 .mirvo-entry-shell {
   min-height: 100dvh;
   overscroll-behavior-y: auto;
-  padding-top: max(20px, env(safe-area-inset-top));
-  padding-bottom: max(24px, env(safe-area-inset-bottom));
-  padding-left: max(18px, env(safe-area-inset-left));
-  padding-right: max(18px, env(safe-area-inset-right));
+  padding-top: max(64px, calc(env(safe-area-inset-top) + 52px));
+  padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
 }
 
 .mirvo-live-stage {
   height: 100dvh;
+  max-height: 100dvh;
   width: 100%;
   position: relative;
   overflow: hidden;
-  padding-top: env(safe-area-inset-top);
-  padding-bottom: env(safe-area-inset-bottom);
-  padding-left: env(safe-area-inset-left);
-  padding-right: env(safe-area-inset-right);
-  background: radial-gradient(circle at 50% 42%, #FFF9F2 0%, #FAF8F5 55%, #F2EDE4 100%);
+  box-sizing: border-box;
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  background: #F8FAFC;
+}
+
+@media (min-width: 640px) {
+  .mirvo-entry-shell {
+    padding-top: max(72px, calc(env(safe-area-inset-top) + 56px));
+    padding-left: max(20px, env(safe-area-inset-left));
+    padding-right: max(20px, env(safe-area-inset-right));
+  }
+
+  .mirvo-live-stage {
+    padding-top: max(18px, env(safe-area-inset-top));
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+    padding-left: max(18px, env(safe-area-inset-left));
+    padding-right: max(18px, env(safe-area-inset-right));
+  }
+}
+
+.mirvo-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.mirvo-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Soft drifting ambient background orbs (GPU transform-only, zero repaint) */

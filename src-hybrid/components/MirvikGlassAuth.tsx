@@ -170,8 +170,10 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   return (
     <div
-      className="relative w-full min-h-[100dvh] flex items-center justify-center px-4 py-8 overflow-hidden select-none"
+      className="relative w-full min-h-[100dvh] flex items-center justify-center px-3.5 sm:px-4 overflow-x-hidden overflow-y-auto select-none"
       style={{
+        paddingTop: 'max(20px, env(safe-area-inset-top))',
+        paddingBottom: 'max(24px, env(safe-area-inset-bottom))',
         background:
           'radial-gradient(120% 100% at 50% 0%, #F4FBF7 0%, #EAF6F0 50%, #E2F1EA 100%)',
       }}
@@ -208,7 +210,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
       {/* Refractive Liquid-Glass Card */}
       <div
-        className={`relative z-10 w-full max-w-[412px] rounded-[34px] px-6 py-7 sm:px-8 sm:py-8 transition-all duration-500 ease-out ${
+        className={`relative z-10 w-full max-w-[412px] rounded-[28px] sm:rounded-[34px] px-5 py-5 sm:px-8 sm:py-8 transition-all duration-500 ease-out ${
           status === 'success' ? 'scale-[0.985]' : 'scale-100'
         }`}
         style={{
@@ -222,9 +224,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
         }}
       >
         {/* Top Interactive 3D Mirvik */}
-        <div className="flex flex-col items-center text-center mb-4">
+        <div className="flex flex-col items-center text-center mb-3.5 sm:mb-4">
           <div
-            className="relative w-[112px] h-[112px] rounded-[30px] flex items-center justify-center mb-3 transition-transform duration-300"
+            className="relative w-[92px] h-[92px] sm:w-[112px] sm:h-[112px] rounded-[26px] sm:rounded-[30px] flex items-center justify-center mb-2.5 sm:mb-3 transition-transform duration-300"
             style={{
               background:
                 'linear-gradient(145deg, rgba(255,255,255,0.92) 0%, rgba(236,253,245,0.65) 100%)',
@@ -232,16 +234,27 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
               boxShadow: '0 12px 28px rgba(13, 148, 136, 0.11)',
             }}
           >
-            <MirvikMascot
-              mood={mood}
-              reactionNonce={reactionNonce}
-              isSpeaking={false}
-              mouthLevel={0}
-              size={98}
-            />
+            <div className="sm:hidden">
+              <MirvikMascot
+                mood={mood}
+                reactionNonce={reactionNonce}
+                isSpeaking={false}
+                mouthLevel={0}
+                size={80}
+              />
+            </div>
+            <div className="hidden sm:block">
+              <MirvikMascot
+                mood={mood}
+                reactionNonce={reactionNonce}
+                isSpeaking={false}
+                mouthLevel={0}
+                size={98}
+              />
+            </div>
           </div>
 
-          <h1 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-[#0F2922] leading-tight">
+          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-tight text-[#0F2922] leading-tight">
             {mode === 'signup' ? 'Mirvo’ga qo‘shiling' : 'Xush kelibsiz'}
           </h1>
           <p
@@ -458,14 +471,14 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
           </div>
         </form>
 
-        {/* Bottom Zero-Friction Links: Mode Switch + Instant Guest Tryout */}
-        <div className="mt-4 pt-3 border-t border-[#0F2922]/8 flex items-center justify-between gap-2">
+        {/* Bottom Zero-Friction Links: Mode Switch + Instant Guest Tryout (44px mobile touch height) */}
+        <div className="mt-3.5 sm:mt-4 pt-2.5 border-t border-[#0F2922]/8 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={toggleMode}
-            className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0F766E] hover:underline cursor-pointer"
+            className="min-h-[42px] inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0F766E] hover:underline cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <Sparkles className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
             {mode === 'signin' ? 'Yangi hisob ochish' : 'Kirish oynasi'}
           </button>
 
@@ -473,10 +486,10 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             type="button"
             disabled={status !== 'idle'}
             onClick={handleGuestClick}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/65 hover:bg-white/90 border border-white/90 text-[12px] font-semibold text-[#33544B] active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/70 hover:bg-white/95 border border-white/90 text-[12px] font-semibold text-[#33544B] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
           >
-            <UserRound className="w-3.5 h-3.5 text-[#0D9488]" />
-            {actionSource === 'guest' && status !== 'idle' ? 'Kirilmoqda...' : 'Mehmon bo‘lib sinash'}
+            <UserRound className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+            {actionSource === 'guest' && status !== 'idle' ? 'Kirilmoqda...' : 'Mehmon'}
           </button>
         </div>
       </div>
