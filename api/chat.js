@@ -839,101 +839,53 @@ async function callGeminiHydrogenWithSequentialFailover(
 }
 
 /**
- * Staggered-hedge SSE caller strictly for `gemini-4-hydrogen` (`MEDIUM`):
- * - Launches the healthiest key immediately; if HTTP 200 headers do not arrive within
- *   `staggerMs` (6s) or that key returns 429/503/5xx, hedges onto the next viable key in parallel.
- * - First key to return HTTP 200 wins and immediately aborts all losing in-flight attempts
- *   (zero duplicate token waste, zero 48s–300s hangs on a stalled Google key).
- * - Strictly honors `overallConnectDeadlineMs` so Vercel never hits the 300s runtime timeout.
+ * Quota-safe sequential SSE caller strictly for `gemini-4-hydrogen` (`MEDIUM`):
+ * - Uses ONLY ONE key at a time so Free Tier RPD/RPM quota is NEVER burned by parallel retries.
+ * - Instant failover on fast 429 (0.5s) or 503 (1.5s) to the next healthy key.
+ * - Never prematurely aborts a live generating key at 18–22s (allows up to `headerTimeoutMs: 90s`
+ *   within a strict `175s` overall wall-clock deadline so Vercel NEVER hits its 300s limit).
  */
-async function callGeminiHydrogenWithStaggeredHedge(modelName, requestBody, opts = {}) {
+async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
   const keys = resolveSequentialGeminiKeys();
   if (keys.length === 0) {
     return { ok: false, missingKeys: true, status: 503, detail: 'No Gemini API keys configured.' };
   }
 
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelName)}:streamGenerateContent?alt=sse`;
-  const headerTimeoutMs = opts.headerTimeoutMs || 18000;
-  const staggerMs = opts.staggerMs || 6000;
-  const overallConnectDeadlineMs = opts.overallConnectDeadlineMs || 75000;
+  const headerTimeoutMs = opts.headerTimeoutMs || 90000;
+  const deadlineTs = opts.deadlineTs || Date.now() + 170000;
   const maxPasses = opts.maxPasses || 2;
-  const deadlineTs = Date.now() + overallConnectDeadlineMs;
 
-  const runHedgedPass = (slots) =>
-    new Promise((resolve) => {
-      if (!slots.length) {
-        resolve({ ok: false, missingKeys: false, status: 503, detail: 'No viable keys.' });
-        return;
-      }
-      let settled = false;
-      let nextCursor = 0;
-      let inFlight = 0;
-      let staggerTimer = null;
-      let lastStatus = 502;
-      let lastDetail = `${modelName} javob qaytarmadi.`;
-      const activeControllers = new Set();
+  let lastStatus = 502;
+  let lastDetail = `${modelName} javob qaytarmadi.`;
 
-      const clearStagger = () => {
-        if (staggerTimer !== null) {
-          clearTimeout(staggerTimer);
-          staggerTimer = null;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    if (pass > 0) {
+      if (Date.now() + 20000 >= deadlineTs) break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    const slots = getSequentialAttemptSlots(keys.length);
+    let sawFastTransient5xx = false;
+
+    for (const keyIdx of slots) {
+      const remainingMs = deadlineTs - Date.now();
+      if (remainingMs < 15000) break;
+
+      const apiKey = keys[keyIdx];
+      const ac = new AbortController();
+      const attemptTimeoutMs = Math.min(headerTimeoutMs, remainingMs - 5000);
+      const connectTimer = setTimeout(() => {
+        try {
+          ac.abort();
+        } catch {
+          // ignore
         }
-      };
+      }, Math.max(5000, attemptTimeoutMs));
 
-      const abortAllExcept = (winnerAc) => {
-        for (const ac of activeControllers) {
-          if (ac !== winnerAc) {
-            try {
-              ac.abort();
-            } catch {
-              // ignore
-            }
-          }
-        }
-        activeControllers.clear();
-      };
-
-      const maybeFinishFail = () => {
-        if (settled) return;
-        if (inFlight === 0 && (nextCursor >= slots.length || Date.now() >= deadlineTs)) {
-          settled = true;
-          clearStagger();
-          resolve({ ok: false, missingKeys: false, status: lastStatus, detail: lastDetail });
-        }
-      };
-
-      const launchNext = () => {
-        if (settled) return;
-        clearStagger();
-        if (nextCursor >= slots.length || Date.now() >= deadlineTs) {
-          maybeFinishFail();
-          return;
-        }
-
-        const keyIdx = slots[nextCursor++];
-        const apiKey = keys[keyIdx];
-        const ac = new AbortController();
-        activeControllers.add(ac);
-        inFlight += 1;
-
-        const remainingMs = Math.max(3000, deadlineTs - Date.now());
-        const attemptTimeoutMs = Math.min(headerTimeoutMs, remainingMs);
-        const connectTimer = setTimeout(() => {
-          try {
-            ac.abort();
-          } catch {
-            // ignore
-          }
-        }, attemptTimeoutMs);
-
-        if (nextCursor < slots.length && Date.now() + staggerMs < deadlineTs) {
-          staggerTimer = setTimeout(() => {
-            staggerTimer = null;
-            launchNext();
-          }, staggerMs);
-        }
-
-        fetch(url, {
+      const attemptStart = Date.now();
+      try {
+        const resp = await fetch(url, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -941,111 +893,63 @@ async function callGeminiHydrogenWithStaggeredHedge(modelName, requestBody, opts
           },
           body: JSON.stringify(requestBody),
           signal: ac.signal,
-        })
-          .then(async (resp) => {
-            clearTimeout(connectTimer);
-            if (settled) {
-              try {
-                ac.abort();
-              } catch {
-                // ignore
-              }
-              activeControllers.delete(ac);
-              inFlight -= 1;
-              return;
-            }
+        });
+        clearTimeout(connectTimer);
 
-            if (resp.ok && resp.body) {
-              settled = true;
-              clearStagger();
-              abortAllExcept(ac);
-              activeKeyIndex = keyIdx;
-              keyCooldownUntil.delete(keyIdx);
-              resolve({
-                ok: true,
-                resp,
-                abortController: ac,
-                modelUsed: modelName,
-                keySlot: keyIdx + 1,
-                totalKeys: keys.length,
-              });
-              return;
-            }
+        if (resp.ok && resp.body) {
+          activeKeyIndex = keyIdx;
+          keyCooldownUntil.delete(keyIdx);
+          return {
+            ok: true,
+            resp,
+            abortController: ac,
+            modelUsed: modelName,
+            keySlot: keyIdx + 1,
+            totalKeys: keys.length,
+          };
+        }
 
-            lastStatus = resp.status;
-            const errBody = await resp.text().catch(() => '');
-            lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
-            activeControllers.delete(ac);
-            inFlight -= 1;
+        lastStatus = resp.status;
+        const errBody = await resp.text().catch(() => '');
+        lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
 
-            if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
-              markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
-              if (nextCursor < slots.length && Date.now() < deadlineTs) {
-                launchNext();
-              } else {
-                maybeFinishFail();
-              }
-              return;
-            }
+        if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
+          markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
+          if ([500, 502, 503, 504].includes(resp.status) && Date.now() - attemptStart < 15000) {
+            sawFastTransient5xx = true;
+          }
+          continue;
+        }
 
-            // Non-retryable 400/404
-            settled = true;
-            clearStagger();
-            abortAllExcept(null);
-            resolve({ ok: false, missingKeys: false, status: lastStatus, detail: lastDetail });
-          })
-          .catch((err) => {
-            clearTimeout(connectTimer);
-            activeControllers.delete(ac);
-            inFlight -= 1;
-            if (settled) return;
-
-            lastStatus = ac.signal.aborted ? 504 : 503;
-            lastDetail = `[${modelName}] Key#${keyIdx + 1} ${
-              ac.signal.aborted
-                ? `headers timeout (${Math.round(attemptTimeoutMs / 1000)}s)`
-                : err instanceof Error
-                  ? err.message
-                  : String(err)
-            }`;
-            markKeyExhaustedAndAdvance(
-              keyIdx,
-              keys.length,
-              lastStatus,
-              ac.signal.aborted ? 'headers_timeout' : ''
-            );
-
-            if (nextCursor < slots.length && Date.now() < deadlineTs) {
-              launchNext();
-            } else {
-              maybeFinishFail();
-            }
-          });
-      };
-
-      launchNext();
-    });
-
-  let lastResult = { ok: false, missingKeys: false, status: 503, detail: `${modelName} javob qaytarmadi.` };
-  for (let pass = 0; pass < maxPasses; pass++) {
-    if (pass > 0) {
-      if (Date.now() + 12000 >= deadlineTs) break;
-      await new Promise((r) => setTimeout(r, 2200));
+        // Non-retryable 400/404
+        return { ok: false, missingKeys: false, status: lastStatus, detail: lastDetail };
+      } catch (err) {
+        clearTimeout(connectTimer);
+        lastStatus = ac.signal.aborted ? 504 : 503;
+        lastDetail = `[${modelName}] Key#${keyIdx + 1} ${
+          ac.signal.aborted
+            ? `headers timeout (${Math.round(attemptTimeoutMs / 1000)}s)`
+            : err instanceof Error
+              ? err.message
+              : String(err)
+        }`;
+        markKeyExhaustedAndAdvance(
+          keyIdx,
+          keys.length,
+          lastStatus,
+          ac.signal.aborted ? 'headers_timeout' : ''
+        );
+        continue;
+      }
     }
-    const slots = getSequentialAttemptSlots(keys.length);
-    const passRes = await runHedgedPass(slots);
-    if (passRes.ok || passRes.missingKeys) {
-      return passRes;
-    }
-    lastResult = passRes;
 
-    // Stop immediately on 400/404 or when every configured key is daily-quota exhausted (429)
-    if (![500, 502, 503, 504].includes(passRes.status)) {
+    // Only run pass 2 if we got fast transient 503s (never retry all-429 quota exhaustion or long timeouts)
+    if (!sawFastTransient5xx) {
       break;
     }
   }
 
-  return lastResult;
+  return { ok: false, missingKeys: false, status: lastStatus, detail: lastDetail };
 }
 
 /**
@@ -1197,17 +1101,17 @@ export default async function handler(req, res) {
     };
 
     const requestStartTs = Date.now();
-    const hedgedPayload = {
+    const overallDeadlineTs = requestStartTs + 175000;
+    const hydrogenPayload = {
       ...preparePayload,
       generationConfig: buildGenerationConfigForModel(DEFAULT_GEMINI_MODEL, 0.3, {
         hydrogenMediumBundle: true,
       }),
     };
-    const genRes = await callGeminiHydrogenWithStaggeredHedge(DEFAULT_GEMINI_MODEL, hedgedPayload, {
-      headerTimeoutMs: 22000,
-      staggerMs: 8000,
-      overallConnectDeadlineMs: 75000,
-      maxPasses: 3,
+    const genRes = await callGeminiHydrogenQuotaSafe(DEFAULT_GEMINI_MODEL, hydrogenPayload, {
+      headerTimeoutMs: 90000,
+      deadlineTs: requestStartTs + 115000,
+      maxPasses: 2,
     });
 
     if (!genRes.ok) {
@@ -1218,10 +1122,7 @@ export default async function handler(req, res) {
       return;
     }
 
-    const bodyBudgetMs = Math.max(
-      45000,
-      Math.min(130000, 175000 - (Date.now() - requestStartTs))
-    );
+    const bodyBudgetMs = Math.max(45000, overallDeadlineTs - Date.now());
     const bodyStreamTimer = setTimeout(() => {
       try {
         genRes.abortController?.abort();
