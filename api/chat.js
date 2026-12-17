@@ -689,6 +689,7 @@ function extractTextFromGeminiCandidate(geminiPayload) {
 
 function extractTextFromGeminiSse(sseRaw) {
   const chunks = [];
+  let streamError = null;
   for (const line of String(sseRaw || '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('data:')) continue;
@@ -696,13 +697,16 @@ function extractTextFromGeminiSse(sseRaw) {
     if (!jsonStr || jsonStr === '[DONE]') continue;
     try {
       const parsed = JSON.parse(jsonStr);
+      if (parsed?.error) {
+        streamError = parsed.error;
+      }
       const piece = extractTextFromGeminiCandidate(parsed);
       if (piece) chunks.push(piece);
     } catch {
       // Ignore non-JSON SSE keep-alive lines
     }
   }
-  return chunks.join('');
+  return { text: chunks.join(''), streamError };
 }
 
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
@@ -724,7 +728,7 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       maxOutputTokens: 32768,
       thinkingConfig: {
         thinkingLevel: 'MEDIUM',
-        includeThoughts: true,
+        includeThoughts: false,
       },
     };
   }
@@ -734,7 +738,7 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       maxOutputTokens: 32768,
       thinkingConfig: {
         thinkingLevel: 'MEDIUM',
-        includeThoughts: true,
+        includeThoughts: false,
       },
     };
   }
@@ -1134,7 +1138,15 @@ export default async function handler(req, res) {
     try {
       const sseBody = await genRes.resp.text();
       clearTimeout(bodyStreamTimer);
-      const rawText = extractTextFromGeminiSse(sseBody);
+      const { text: rawText, streamError } = extractTextFromGeminiSse(sseBody);
+      if (!rawText && streamError) {
+        const errCode = Number(streamError.code) || 503;
+        res.status(errCode >= 400 && errCode < 600 ? errCode : 503).json({
+          ok: false,
+          error: `[gemini-4-hydrogen] Stream error ${errCode}: ${String(streamError.message || '').slice(0, 220)}`,
+        });
+        return;
+      }
       const manifestMatch = rawText.match(/<MANIFEST[^>]*>([\s\S]*?)<\/MANIFEST>/i);
       const bundleMatch = rawText.match(/<BUNDLE[^>]*>([\s\S]*?)<\/BUNDLE>/i);
       const fallbackHtmlMatch = rawText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
