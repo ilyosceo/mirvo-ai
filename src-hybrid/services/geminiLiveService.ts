@@ -1479,7 +1479,9 @@ class GeminiFourLiveController {
                   ...(this.regenToolUsesNonBlocking
                     ? {
                         scheduling:
-                          ack.status === 'already_generating' || ack.status === 'not_ready_yet'
+                          ack.status === 'started' ||
+                          ack.status === 'already_generating' ||
+                          ack.status === 'not_ready_yet'
                             ? 'SILENT'
                             : 'WHEN_IDLE',
                       }

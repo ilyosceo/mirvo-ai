@@ -646,7 +646,7 @@ export const App: React.FC = () => {
       regenAbortRef.current = ac;
 
       void (async () => {
-        const retryDelays = [1200] as const;
+        const retryDelays = [2000, 4500] as const;
         for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
           try {

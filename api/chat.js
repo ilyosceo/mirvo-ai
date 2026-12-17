@@ -325,20 +325,27 @@ function getSequentialAttemptSlots(keyCount) {
   const now = Date.now();
   const start = activeKeyIndex % keyCount;
   const ready = [];
-  const cooled = [];
+  const shortCooled = [];
+  const longCooled = [];
 
   for (let offset = 0; offset < keyCount; offset++) {
     const idx = (start + offset) % keyCount;
     const until = keyCooldownUntil.get(idx) || 0;
-    if (until <= now) {
+    const remainingMs = until - now;
+    if (remainingMs <= 0) {
       ready.push(idx);
+    } else if (remainingMs <= 5 * 60 * 1000) {
+      shortCooled.push({ idx, until });
     } else {
-      cooled.push({ idx, until });
+      longCooled.push({ idx, until });
     }
   }
 
-  cooled.sort((a, b) => a.until - b.until);
-  return [...ready, ...cooled.map((c) => c.idx)];
+  shortCooled.sort((a, b) => a.until - b.until);
+  longCooled.sort((a, b) => a.until - b.until);
+  const viable = [...ready, ...shortCooled.map((c) => c.idx)];
+  // Never hit daily-quota-exhausted / auth-broken keys when at least one viable key exists
+  return viable.length > 0 ? viable : longCooled.map((c) => c.idx);
 }
 
 function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '') {
@@ -783,6 +790,9 @@ async function callGeminiHydrogenWithSequentialFailover(
       // Rotate across configured keys on quota/auth (429/401/403) AND transient 503/5xx spikes on gemini-4-hydrogen!
       if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
         markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
+        if ([500, 502, 503, 504].includes(resp.status) && attemptSlots.length > 1) {
+          await new Promise((r) => setTimeout(r, 1400));
+        }
         continue;
       }
 
@@ -828,7 +838,8 @@ async function callGeminiWithHighDemandFallback(
 
     for (let pass = 0; pass < passes; pass++) {
       if (pass > 0) {
-        await new Promise((r) => setTimeout(r, 1500 * pass));
+        const passDelayMs = Math.min(8500, 2500 * pass);
+        await new Promise((r) => setTimeout(r, passDelayMs));
       }
       const payloadForModel = {
         ...basePayload,
@@ -953,9 +964,9 @@ export default async function handler(req, res) {
       0.3,
       false,
       {
-        timeoutMs: 135000,
+        timeoutMs: 115000,
         hydrogenMediumBundle: true,
-        primaryRetryPasses: 2,
+        primaryRetryPasses: 4,
         fallbackModels: [],
       }
     );
