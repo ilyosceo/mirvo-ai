@@ -349,14 +349,18 @@ function getSequentialAttemptSlots(keyCount) {
 }
 
 function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '') {
-  const isDailyQuota = httpStatus === 429 && /per_day|free_tier_requests|PerDay/i.test(String(detail));
+  const detailStr = String(detail);
+  const isDailyQuota = httpStatus === 429 && /per_day|free_tier_requests|PerDay/i.test(detailStr);
+  const isHeadersTimeout = detailStr === 'headers_timeout';
   const cooldownMs = isDailyQuota
     ? 60 * 60 * 1000 // Daily quota reached on this key -> cool down for 60 min
-    : httpStatus === 429
-      ? 3 * 60 * 1000 // Per-minute RPM reached -> switch away for 3 min
-      : httpStatus === 401 || httpStatus === 403
-        ? 30 * 60 * 1000 // Auth/billing issue -> switch away for 30 min
-        : 6 * 1000; // Transient 503/5xx spike -> switch to next key immediately, retryable after 6s
+    : isHeadersTimeout
+      ? 12 * 60 * 1000 // Blackholed / non-responding key -> skip for 12 min
+      : httpStatus === 429
+        ? 3 * 60 * 1000 // Per-minute RPM reached -> switch away for 3 min
+        : httpStatus === 401 || httpStatus === 403
+          ? 30 * 60 * 1000 // Auth/billing issue -> switch away for 30 min
+          : 6 * 1000; // Transient 503/5xx spike -> switch to next key immediately, retryable after 6s
 
   keyCooldownUntil.set(keyIdx, Date.now() + cooldownMs);
   if (keyCount > 1) {
@@ -683,6 +687,24 @@ function extractTextFromGeminiCandidate(geminiPayload) {
   return text;
 }
 
+function extractTextFromGeminiSse(sseRaw) {
+  const chunks = [];
+  for (const line of String(sseRaw || '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) continue;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(jsonStr);
+      const piece = extractTextFromGeminiCandidate(parsed);
+      if (piece) chunks.push(piece);
+    } catch {
+      // Ignore non-JSON SSE keep-alive lines
+    }
+  }
+  return chunks.join('');
+}
+
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
   if (opts && opts.fastJson) {
     const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
@@ -777,6 +799,7 @@ async function callGeminiHydrogenWithSequentialFailover(
         return {
           ok: true,
           resp,
+          abortController: ac,
           modelUsed: modelName,
           keySlot: keyIdx + 1,
           totalKeys: keys.length,
@@ -800,9 +823,14 @@ async function callGeminiHydrogenWithSequentialFailover(
       break;
     } catch (err) {
       clearTimeout(connectTimer);
-      lastStatus = 503;
-      lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? `timeout (${Math.round(timeoutMs / 1000)}s)` : err instanceof Error ? err.message : String(err)}`;
-      markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
+      lastStatus = ac.signal.aborted ? 504 : 503;
+      lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? `headers timeout (${Math.round(timeoutMs / 1000)}s)` : err instanceof Error ? err.message : String(err)}`;
+      markKeyExhaustedAndAdvance(
+        keyIdx,
+        keys.length,
+        lastStatus,
+        ac.signal.aborted ? 'headers_timeout' : ''
+      );
       continue;
     }
   }
@@ -962,9 +990,9 @@ export default async function handler(req, res) {
       DEFAULT_GEMINI_MODEL,
       preparePayload,
       0.3,
-      false,
+      true,
       {
-        timeoutMs: 115000,
+        timeoutMs: 48000,
         hydrogenMediumBundle: true,
         primaryRetryPasses: 4,
         fallbackModels: [],
@@ -979,9 +1007,18 @@ export default async function handler(req, res) {
       return;
     }
 
+    const bodyStreamTimer = setTimeout(() => {
+      try {
+        genRes.abortController?.abort();
+      } catch {
+        // ignore
+      }
+    }, 165000);
+
     try {
-      const payload = await genRes.resp.json();
-      const rawText = extractTextFromGeminiCandidate(payload);
+      const sseBody = await genRes.resp.text();
+      clearTimeout(bodyStreamTimer);
+      const rawText = extractTextFromGeminiSse(sseBody);
       const manifestMatch = rawText.match(/<MANIFEST[^>]*>([\s\S]*?)<\/MANIFEST>/i);
       const bundleMatch = rawText.match(/<BUNDLE[^>]*>([\s\S]*?)<\/BUNDLE>/i);
       const fallbackHtmlMatch = rawText.match(/(<!DOCTYPE\s+html[\s\S]*?<\/html>)/i);
@@ -1019,6 +1056,7 @@ export default async function handler(req, res) {
       });
       return;
     } catch (err) {
+      clearTimeout(bodyStreamTimer);
       res.status(502).json({
         ok: false,
         error: err instanceof Error ? err.message : String(err),
@@ -1071,8 +1109,6 @@ export default async function handler(req, res) {
         if (resp.ok) {
           const data = await resp.json();
           if (data?.name) {
-            activeKeyIndex = keyIdx;
-            keyCooldownUntil.delete(keyIdx);
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('X-Live-Model', LIVE_MODEL_ID);
             res.setHeader('X-Key-Slot', `${keyIdx + 1}/${keys.length}`);
