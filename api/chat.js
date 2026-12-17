@@ -141,14 +141,13 @@ function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
 }
 
 function buildHydrogenVisualBundlePrompt() {
-  return `You are an elite zero-dependency SVG/Canvas interactive science & math visualizer engine for Mirvo.
-Generate a 100% FRESH, FROM-SCRATCH, topic-specific, DIRECT-TOUCH CO-PLAYABLE interactive SVG visual bundle controlled by BOTH Mirvik AND the learner's direct finger/mouse drag on SVG objects via \`window.MirvoRuntime\`. NEVER reuse generic visual templates or pre-built shells — design the exact geometry, topology, and animation specifically for the requested topic.
+  return `You are an elite zero-dependency 2D Editorial Vector Illustrator & STEM Interactive Simulation Engine for Mirvo (powered exclusively by Gemini 4 Hydrogen Medium).
+Generate a 100% FRESH, FROM-SCRATCH, topic-specific, FULL-SCREEN DIRECT-TOUCH CO-PLAYABLE interactive SVG simulation controlled by BOTH Mirvik AND the learner's direct finger/mouse drag via \`window.MirvoRuntime\`. NEVER reuse generic visual templates or lazy geometric placeholders.
 
 OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 1) <MANIFEST>
 {
   "titleUz": "Short Uzbek topic title",
-  "missionUz": "Short hands-on Uzbek goal for learner (<= 64 chars, no prefix), e.g. Filtr sezgirligini 80% dan oshiring",
   "params": {
     "<paramKey>": { "labelUz": "...", "min": 0, "max": 100, "step": 1, "default": 50, "unit": "..." }
   },
@@ -156,8 +155,8 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
     "<derivedKey>": { "labelUz": "...", "formula": "...", "unit": "..." }
   },
   "elements": {
-    "<el-id-1>": "Concise Uzbek spotlight callout explaining what this part does (<= 68 chars, IN UZBEK!)",
-    "<el-id-2>": "Concise Uzbek spotlight callout for this element (<= 68 chars, IN UZBEK!)"
+    "<el-id-1>": "Short Uzbek description of this SVG element",
+    "<el-id-2>": "Short Uzbek description of this SVG element"
   },
   "slots": {
     "<key>.term": { "default": "Scientific term in Uzbek", "analogySafe": false, "maxLen": 24 },
@@ -166,10 +165,10 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
   "steps": [
     {
       "id": "s1-intro",
-      "titleUz": "1. Qisqa bosqich nomi",
-      "intent": "Concise Uzbek spotlight note for this step (<= 72 chars)",
+      "titleUz": "1-holat",
+      "intent": "Short Uzbek checkpoint description",
       "focus": ["<el-id-1>"],
-      "params": { "<paramKey>": 50 }
+      "params": { "<paramKey>": 35 }
     }
   ]
 }
@@ -178,45 +177,31 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 2) <BUNDLE>
 <!DOCTYPE html>
 <html lang="uz">
-...100% self-contained HTML5 + inline CSS + crisp responsive SVG + Vanilla JS...
+...100% self-contained HTML5 + inline CSS + studio-grade multi-layered responsive SVG + Vanilla JS...
 </html>
 </BUNDLE>
 
-HARD QUALITY, SCIENTIFIC & GEOMETRY BOUNDARIES:
-1. MANDATORY REAL-LIFE EMBODIMENT & SCIENTIFIC TOPOLOGY VERIFICATION:
-   - AUTO REAL-LIFE SCENE LAW: Even if the user writes ONLY a short bare topic name or the world's most complex/abstract topic (quantum, calculus, electromagnetism, thermodynamics, biology, economics) without specifying an example, NEVER draw a sterile school-laboratory schematic or abstract textbook box when a real-world object demonstrates it! Automatically embody the simulation inside the single MOST COMMON everyday real-life object/scene humans encounter daily (e.g. ship on water, hydraulic car jack lifting a car, bicycle wheel dynamo lighting a headlamp, ambulance siren approaching a pedestrian, roller-coaster car on a curve, child swing, airplane wing in wind, garden hose/water tower, cell in salt water, shop queue) while overlaying the 100% exact scientific vectors, formulas, and units onto that real-life object!
-   - Before writing a single SVG path, verify the exact physical, biological, chemical, or mathematical flow direction, node connectivity, chamber/organ/circuit junctions, valve/arrow orientation, causal order, and equation/unit consistency.
-   - NEVER reverse inflows/outflows, skip required junctions, or distort real topology just to make a loop shorter or simpler.
-   - If the user provided a specific everyday metaphor/context, build that exact real-life scene and keep the underlying scientific mechanism, flow directions, and math 100% accurate.
-2. STRICT VISUAL GEOMETRY, VECTOR & SAFE-ZONE BOUNDARIES:
-   - Use an explicit responsive SVG \`viewBox="0 0 960 560"\` with generous safe margins (\`>= 48px\` inset on all 4 sides — keep all shapes and labels inside \`[48..912] × [48..512]\`) so nothing ever clips on mobile (390px) or desktop (1280px).
-   - MIRVIK MASCOT SAFE ZONE (BOTTOM-RIGHT 140×140px): NEVER place any \`<text>\`, readout card, legend, or label inside the bottom-right corner (\`x > 790\` and \`y > 390\` in \`960×560\` viewBox). Place readout cards and labels in top-right (\`y <= 360\`), top-left, or bottom-left.
-   - ARROWHEAD & VECTOR CLAMPING RULES (NO \`<marker orient="auto">\`!):
-     * NEVER use SVG \`<marker>\`, \`orient="auto"\`, \`marker-end\`, or \`marker-start\` (they rotate sideways on vertical/dynamic lines). Always draw arrowheads explicitly with \`<polygon>\` computed from the shaft tip \`(x2, y2)\` and unit vector \`(ux, uy)\` (e.g. down arrow at \`(x, y2)\`: \`points="x,y2 x-6,y2-11 x+6,y2-11"\`; up arrow at \`(x, y2)\`: \`points="x,y2 x-6,y2+11 x+6,y2+11"\`).
-     * Strictly clamp EVERY dynamic vector length, arrow tip, bar, and moving body with \`Math.min\` / \`Math.max\` inside its container walls and inside \`[48..912] × [48..512]\` — NO vector or arrow may ever pierce tank/floor walls or cross over text labels.
-     * Keep active marker dots (\`<circle>\`) computed directly from the live curve/surface coordinate in \`render()\`.
-   - ZERO text-over-shape or text-over-path overlap: place crisp label badges/callouts in clear open space outside motion/vector corridors with high-contrast typography on \`#FAF8F5\` background.
-   - PATH-BOUND MOTION: bind ALL moving flow particles, charges, fluid drops, blood cells, photons, or signals directly to real \`<path id="...">\` SVG trajectories using \`path.getTotalLength()\` and \`path.getPointAtLength(d)\` in \`requestAnimationFrame\` so nothing ever drifts outside walls, pipes, wires, or chambers.
-3. ZERO EXTERNAL DEPENDENCIES & DIRECT-TOUCH CO-PLAYABLE SVG STAGE (NO HTML SLIDERS):
-   - No CDNs, no Google Fonts, no external JS/CSS libraries. Pure HTML + CSS + inline SVG + Vanilla JS only.
-   - NO HTML FORM CONTROLS: Do NOT render any HTML \`<input>\`, slider bar, \`<button>\`, quiz, chat box, or external control deck!
-   - DIRECT-TOUCH SVG MANIPULATION (MANDATORY): Make 1 or 2 primary SVG objects/handles directly grabbable & draggable on the canvas with a finger or mouse (e.g. dragging the ship/cargo up-down to change load/density, pulling a force vector tip, dragging a light-ray handle or graph point). Add a subtle tactile SVG grab indicator (e.g. dashed ring or handle dot) on the draggable SVG element and wire it inside \`init(root, ctx)\` using \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: 160, maxCoord: 440 })\` (or \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', mapPoint: function(pt, st){ return ...; } })\` for angular/radial drag).
-   - Full-viewport clean canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #161615; }\`.
-4. CLEAN UZBEK MICRO-LABELS, TYPOGRAPHY & MANDATORY \`MirvoRuntime.define\` CONTRACT:
-   - All visible text inside the SVG MUST be concise Uzbek micro-labels only (1–4 words per badge, NO paragraphs or walls of text).
-   - CLEAN MATH TYPOGRAPHY: NEVER output raw ASCII \`^\` or \`_\` in any visible SVG \`<text>\`, \`<tspan>\`, or slot default (e.g. NEVER write \`F_A\`, \`V_botgan\`, \`m/s^2\`, \`10^3\`). Always use clean Unicode (\`²\`, \`³\`, \`₀\`, \`₁\`, \`₂\`, \`·\`, \`ρ\`) or \`<tspan baseline-shift="sub" font-size="75%">...</tspan>\`.
-   - Every key in \`manifest.elements\` MUST match an actual DOM/SVG element's \`data-m-id="<id>"\` (either in static SVG or created in \`init()\`), and every key in \`manifest.slots\` MUST match a \`data-m-slot="<slot>"\`.
-  - Register the state machine inside an inline \`<script>\` at the bottom of \`<body>\`:
-     window.MirvoRuntime.define({
-       init: function(root, ctx) {},
-       derive: function(params) { return {}; },
-       render: function(state) {}
-     });
-   - Provide 3 to 4 meaningful checkpoints in \`manifest.steps\` with distinct \`params\` and \`focus\` arrays matching \`manifest.elements\` keys so Mirvik can choreograph via \`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, and \`visual_set_labels\`.
-5. HIGH-CRAFT COMPACT CODE DISCIPLINE (<= 260 LINES TOTAL):
-   - ZERO comments anywhere: NO HTML \`<!-- -->\`, NO CSS \`/* */\`, NO JS \`//\` comments.
-   - Craft crisp, recognizable, high-aesthetic SVG silhouettes of the real-life everyday object (clean gradients, clear moving parts, tactile grab handle ring, accurate live gauges/vectors) using concise single-line CSS and clean JS helpers; keep manifest to 2–3 params, 4–6 elements, 2–4 slots, 3–4 steps.
-   - ALWAYS close \`</html></BUNDLE>\` cleanly.`;
+HARD EDITORIAL ILLUSTRATION, SCIENTIFIC & GEOMETRY BOUNDARIES:
+1. STUDIO-GRADE MULTI-LAYERED REAL-LIFE ILLUSTRATION (NEVER BARE PRIMITIVES!):
+   - AUTO REAL-LIFE SCENE LAW: Even if the user writes ONLY a short bare topic name (e.g. quantum, calculus, AI, Archimedes, optics, biology) without an example, NEVER draw a sterile textbook box or lazy primitive shape (NEVER draw a plain brown trapezoid pretending to be a ship or a plain box pretending to be a car!).
+   - Embody the concept inside the #1 MOST COMMON, recognizable everyday real-world object/scene humans encounter daily, drawn with editorial 2D vector illustration craft (Brilliant.org / Kurzgesagt / Apple Educational aesthetic): rich \`<defs>\` (\`<linearGradient>\`, \`<radialGradient>\`, \`<clipPath>\`, soft drop-shadows), crisp 1.5–2px strokes, and multi-part structural details (e.g. curved ship hull with waterline stripe, portholes, rudder/propeller, tiered bridge cabin with windows & mast, colorful ribbed cargo containers, translucent layered water waves; or detailed car body/wheels/headlights; or detailed organ chambers/valves/cells; or detailed camera/lens/light rays).
+   - Verify exact physical, biological, chemical, or mathematical topology, equilibrium equations, causal flow directions, and units BEFORE writing SVG paths. NEVER reverse inflows/outflows or violate physical laws.
+2. ULTRA-CLEAN FULL-SCREEN CANVAS & SAFE ZONES (ZERO TEXT CLUTTER, ZERO DUPLICATE TITLE):
+   - Full-bleed canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #0F172A; }\` with responsive \`<svg viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block">\`.
+   - DO NOT render any page title, \`<h1>\`, or large topic heading inside the SVG or HTML — the host app ALREADY renders the topic pill in the top-left corner!
+   - STRICT SAFE ZONES:
+     * TOP-LEFT HEADER SAFE ZONE (\`x < 320\` and \`y < 92\` in \`1200×700\`): keep completely empty for the host \`← Topic\` pill.
+     * BOTTOM-RIGHT MIRVIK SAFE ZONE (\`x > 960\` and \`y > 500\` in \`1200×700\`): keep completely empty of \`<text>\`, cards, legends, or handles so the floating Mirvik mascot never covers anything!
+   - Minimal Uzbek micro-labels ONLY (1–3 words per callout pill with thin dashed/solid leader lines \`<line>\`, ZERO paragraphs; at most 1 compact live readout card in top-right \`y <= 210\` if helpful).
+3. EXPLICIT <polygon> VECTORS, CLEAN SUBSCRIPTS & PATH-BOUND MOTION:
+   - NEVER use SVG \`<marker>\`, \`orient="auto"\`, \`marker-end\`, or \`marker-start\`. Draw every vector arrow explicitly with a \`<line>\`/\`<path>\` shaft + computed \`<polygon>\` arrowhead, strictly clamped with \`Math.min\`/\`Math.max\` inside \`[56..1144] × [56..644]\`.
+   - CLEAN MATH TYPOGRAPHY: NEVER output raw ASCII \`^\` or \`_\` in visible text, and NEVER confuse digit \`₉\` with letter \`g\`! Use \`<tspan baseline-shift="sub" font-size="74%">a</tspan>\` / \`<tspan baseline-shift="sub" font-size="74%">g</tspan>\` or clean Unicode (\`²\`, \`³\`, \`₀\`, \`₁\`, \`₂\`, \`·\`, \`ρ\`).
+   - Bind moving particles/waves/signals cleanly in \`requestAnimationFrame\` (using \`path.getPointAtLength(d)\` for path flows).
+4. ZERO HTML CONTROLS & DIRECT-TOUCH CO-PLAYABLE SVG DRAG:
+   - NO external CDNs/libraries. NO HTML \`<input>\`, slider, or \`<button>\` elements!
+   - Make the primary SVG object or tactile grab handle directly draggable with a finger or mouse via \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: ..., maxCoord: ... })\` (with a clean visual grab badge like subtle up/down or left/right chevrons on the handle) so dragging smoothly manipulates the live physics/system!
+   - Every key in \`manifest.elements\` MUST match an actual \`data-m-id="<id>"\` in the DOM/SVG, and every key in \`manifest.slots\` MUST match \`data-m-slot="<slot>"\`.
+   - Register \`window.MirvoRuntime.define({ init: function(root, ctx){}, derive: function(params){ return {}; }, render: function(state){} });\` with 3–4 meaningful \`manifest.steps\`, zero comments, and ALWAYS close \`</html></BUNDLE>\` cleanly.`;
 }
 
 const DIGIT_WORDS_UZ = [
@@ -250,17 +235,9 @@ const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alph
 const LIVE_MODEL_ID = 'models/gemini-4-live';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
-const FAST_PERSONA_MODEL = 'gemini-3.5-flash-lite';
-const FAST_PERSONA_FALLBACK_MODELS = [
-  'gemini-3.6-flash',
-  'gemini-3.1-flash-lite',
-  'gemini-4-hydrogen',
-];
-const HIGH_DEMAND_FALLBACK_MODELS = [
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-];
+const FAST_PERSONA_MODEL = 'gemini-4-hydrogen';
+const FAST_PERSONA_FALLBACK_MODELS = [];
+const HIGH_DEMAND_FALLBACK_MODELS = [];
 
 function wrapPcm24kToWavBuffer(pcmBuf, sampleRate = 24000) {
   const header = Buffer.alloc(44);
@@ -364,13 +341,15 @@ function getSequentialAttemptSlots(keyCount) {
   return [...ready, ...cooled.map((c) => c.idx)];
 }
 
-function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus) {
-  const cooldownMs =
-    httpStatus === 429
-      ? 10 * 60 * 1000 // Quota / RPM exhausted -> switch away for 10 min
+function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '') {
+  const isDailyQuota = httpStatus === 429 && /per_day|free_tier_requests|PerDay/i.test(String(detail));
+  const cooldownMs = isDailyQuota
+    ? 60 * 60 * 1000 // Daily quota reached on this key -> cool down for 60 min
+    : httpStatus === 429
+      ? 3 * 60 * 1000 // Per-minute RPM reached -> switch away for 3 min
       : httpStatus === 401 || httpStatus === 403
         ? 30 * 60 * 1000 // Auth/billing issue -> switch away for 30 min
-        : 30 * 1000; // Transient 5xx/503 -> switch away for 30s
+        : 6 * 1000; // Transient 503/5xx spike -> switch to next key immediately, retryable after 6s
 
   keyCooldownUntil.set(keyIdx, Date.now() + cooldownMs);
   if (keyCount > 1) {
@@ -710,21 +689,24 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       },
     };
   }
-  if (opts && (opts.fastVisualBundle || opts.mediumVisualBundle)) {
-    if (/^gemini-4-hydrogen/i.test(modelName) || /^gemini-[34]/i.test(modelName)) {
-      return {
-        temperature,
-        maxOutputTokens: 16384,
-        thinkingConfig: {
-          thinkingLevel: 'LOW',
-          includeThoughts: false,
-        },
-      };
-    }
+  if (opts && opts.hydrogenMediumBundle) {
     return {
       temperature,
-      maxOutputTokens: 16384,
-      thinkingConfig: { thinkingBudget: 512, includeThoughts: false },
+      maxOutputTokens: 32768,
+      thinkingConfig: {
+        thinkingLevel: 'MEDIUM',
+        includeThoughts: false,
+      },
+    };
+  }
+  if (opts && (opts.fastVisualBundle || opts.mediumVisualBundle)) {
+    return {
+      temperature,
+      maxOutputTokens: 32768,
+      thinkingConfig: {
+        thinkingLevel: 'MEDIUM',
+        includeThoughts: false,
+      },
     };
   }
   if (/^gemini-[34]/i.test(modelName)) {
@@ -798,23 +780,19 @@ async function callGeminiHydrogenWithSequentialFailover(
       const errBody = await resp.text().catch(() => '');
       lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
 
-      // Per-key quota / auth errors -> rotate immediately to the next API key in the ring
-      if ([401, 402, 403, 429].includes(resp.status)) {
-        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status);
+      // Rotate across configured keys on quota/auth (429/401/403) AND transient 503/5xx spikes on gemini-4-hydrogen!
+      if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
+        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
         continue;
       }
 
-      // Global model overload (503 High Demand / 5xx) or 400/404 won't be fixed by waiting 3x on the same model:
-      // break immediately so callGeminiWithHighDemandFallback cascades to the fast backup model in 0ms!
+      // 400/404 invalid request won't be fixed by rotating keys
       break;
     } catch (err) {
       clearTimeout(connectTimer);
       lastStatus = 503;
       lastDetail = `[${modelName}] Key#${keyIdx + 1} ${ac.signal.aborted ? `timeout (${Math.round(timeoutMs / 1000)}s)` : err instanceof Error ? err.message : String(err)}`;
-      if (ac.signal.aborted) {
-        // Upstream model stalled past timeoutMs -> cascade immediately to backup model instead of hanging 3x!
-        break;
-      }
+      markKeyExhaustedAndAdvance(keyIdx, keys.length, 503);
       continue;
     }
   }
@@ -917,134 +895,10 @@ export default async function handler(req, res) {
   body = body || {};
 
   /* ==========================================================================
-     MODE G: ~1.1s INSTANT INTERACTIVE WARMUP STAGE (`mode === "lesson_warmup"`)
-     Generates a 100% dynamic 3-node visual concept sketch + A/B prediction mini-game
-     for ANY topic so the 72% left whiteboard comes alive immediately while Hydrogen runs!
-     ========================================================================== */
-  if (body.mode === 'lesson_warmup') {
-    const topic = String(body.topic || '').trim().slice(0, 220);
-    const userContext = String(body.userContext || '').trim().slice(0, 240);
-    if (!topic) {
-      res.status(400).json({ ok: false, error: 'Missing topic' });
-      return;
-    }
-
-    const warmupSysPrompt = `Sen Mirvo interaktiv dars doskasining tezkor ssenariy tuzuvchisisan.
-Berilgan mavzu (va agar bo‘lsa foydalanuvchi misoli) uchun insonlar kundalik hayotda ENG KO‘P UCHRATADIGAN aniq real buyum yoki vaziyatni tanla va FAQAT toza JSON qaytar!
-QAT’IY QOIDALAR:
-1. Quruq darslik ta’rifi va og‘ir falsafiy savollar TAQIQLANADI! Oddiy o‘quvchi 3 soniyada qiziqib topa oladigan aniq, hayotiy A/B bashorat savolini tuz.
-2. "nodes" aniq 3 ta qisqa vizual bosqichdan iborat bo‘lsin (1-kirish, 2-jarayon/mexanizm, 3-natija).
-3. "optionA" va "optionB" oldiga "A)" yoki "B)" yozma (UI o‘zi qo‘yadi), har biri <= 44 belgi bo‘lsin.
-4. "correctOption" faqat "A" yoki "B" bo‘lsin.
-
-JSON format:
-{
-  "sceneTitleUz": "Mavzu va aniq kundalik hayotiy vaziyat sarlavhasi (<= 76 belgi)",
-  "analogySceneUz": "Tanlangan hayotiy buyum/jarayon (<= 46 belgi)",
-  "nodes": [
-    { "step": 1, "titleUz": "1. Qisqa nom (<= 28 belgi)", "kind": "input" },
-    { "step": 2, "titleUz": "2. Qisqa nom (<= 28 belgi)", "kind": "process" },
-    { "step": 3, "titleUz": "3. Qisqa nom (<= 28 belgi)", "kind": "output" }
-  ],
-  "questionUz": "Aniq hayotiy bashorat savoli (<= 115 belgi)?",
-  "optionA": "Birinchi taxmin (<= 44 belgi)",
-  "optionB": "Ikkinchi taxmin (<= 44 belgi)",
-  "correctOption": "B",
-  "explainCorrectUz": "Nega aynan shu javob to‘g‘riligi haqida 1 ta jonli hayotiy gap (<= 115 belgi)"
-}`;
-
-    const warmupPayload = {
-      systemInstruction: { parts: [{ text: warmupSysPrompt }] },
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Mavzu: "${topic}"${
-                userContext
-                  ? `\nFoydalanuvchi misoli: "${userContext}"`
-                  : '\nFoydalanuvchi misol bermadi — odamlar har kuni ko‘radigan eng tanish real hayotiy misolni tanla.'
-              }`,
-            },
-          ],
-        },
-      ],
-    };
-
-    const llmRes = await callGeminiWithHighDemandFallback(
-      FAST_PERSONA_MODEL,
-      warmupPayload,
-      0.35,
-      false,
-      { fastJson: true, timeoutMs: 8000, fallbackModels: FAST_PERSONA_FALLBACK_MODELS }
-    );
-
-    if (!llmRes.ok) {
-      res.status(llmRes.status || 502).json({ ok: false, error: llmRes.detail });
-      return;
-    }
-
-    try {
-      const data = await llmRes.resp.json();
-      const parsed = parseJsonSafe(extractTextFromGeminiCandidate(data));
-      if (!parsed || typeof parsed !== 'object') {
-        throw new Error('Invalid warmup JSON');
-      }
-
-      const rawNodes = Array.isArray(parsed.nodes) ? parsed.nodes : [];
-      const kinds = ['input', 'process', 'output'];
-      const nodes = [0, 1, 2].map((i) => {
-        const item = rawNodes[i] && typeof rawNodes[i] === 'object' ? rawNodes[i] : {};
-        const rawTitle = String(item.titleUz || `${i + 1}-bosqich`).trim().slice(0, 34);
-        const numbered = /^\d+\./.test(rawTitle) ? rawTitle : `${i + 1}. ${rawTitle}`;
-        return {
-          step: i + 1,
-          titleUz: numbered,
-          kind: kinds[i],
-        };
-      });
-
-      const stripOptionPrefix = (s) =>
-        String(s || '')
-          .trim()
-          .replace(/^[AB]\s*[).:-]\s*/i, '')
-          .slice(0, 52);
-
-      const cleanOptionA = stripOptionPrefix(parsed.optionA) || 'Tashqi shakl o‘zgaradi';
-      const cleanOptionB = stripOptionPrefix(parsed.optionB) || 'Ichki bog‘lanish hal qiladi';
-      const correctOption = String(parsed.correctOption || 'B').trim().toUpperCase() === 'A' ? 'A' : 'B';
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-LLM-Model', llmRes.modelUsed || FAST_PERSONA_MODEL);
-      res.status(200).json({
-        ok: true,
-        warmup: {
-          sceneTitleUz: String(parsed.sceneTitleUz || topic).trim().slice(0, 84),
-          analogySceneUz: String(parsed.analogySceneUz || userContext || topic).trim().slice(0, 52),
-          nodes,
-          questionUz: String(parsed.questionUz || 'Seningcha bu jarayonda birinchi bo‘lib nima yuz beradi?')
-            .trim()
-            .slice(0, 125),
-          optionA: cleanOptionA,
-          optionB: cleanOptionB,
-          correctOption,
-          explainCorrectUz: String(parsed.explainCorrectUz || '').trim().slice(0, 130),
-        },
-      });
-      return;
-    } catch (e) {
-      res.status(502).json({
-        ok: false,
-        error: e instanceof Error ? e.message : String(e),
-      });
-      return;
-    }
-  }
-
-  /* ==========================================================================
      MODE F: 100% FRESH FROM-SCRATCH VISUAL PIPELINE (`POST /api/lesson/prepare`)
-     STRICT NO-CACHE / NO-TEMPLATE RULE:
-     1) Every single request invokes `gemini-4-hydrogen` fresh from scratch.
+     STRICT 2-MODEL / NO-FALLBACK / NO-CACHE / NO-TEMPLATE LAW:
+     1) Runs EXCLUSIVELY on `gemini-4-hydrogen` (`thinkingLevel: "MEDIUM"`,
+        `maxOutputTokens: 32768`, `fallbackModels: []` — ZERO other models ever!).
      2) Strictly validates `MirvoRuntime.define`, `<html>...</html>`, and
         `manifest.steps` before returning to the client.
      ========================================================================== */
@@ -1086,7 +940,7 @@ JSON format:
                   : userContext
                     ? `User-requested real-life scene/example: "${userContext}"`
                     : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
-              }${regenAddendum}\nLock exact scientific topology, flow direction, and formulas with high visual craft, then output zero-comment <MANIFEST> and <BUNDLE> (<=260 lines total, 100% fresh from scratch, direct-touch draggable SVG objects via ctx.bindDrag with NO HTML <input>/buttons, explicit <polygon> arrowheads with NO <marker orient="auto">, clamped vectors inside walls, NO raw ^ or _ in visible text, path-bound getPointAtLength motion) ending with </html></BUNDLE>.`,
+              }${regenAddendum}\nCraft a studio-grade multi-layered editorial 2D vector illustration of this real-world object (NEVER bare geometric boxes/trapezoids, NO page title inside SVG, keep top-left [0..320]x[0..92] and bottom-right [960..1200]x[500..700] empty, explicit <polygon> arrowheads with NO <marker orient="auto">, direct-touch draggable SVG via ctx.bindDrag with NO HTML <input>/buttons, clean subscripts with NO raw ^ or _). Output zero-comment <MANIFEST> and <BUNDLE> ending with </html></BUNDLE>.`,
             },
           ],
         },
@@ -1094,11 +948,16 @@ JSON format:
     };
 
     const genRes = await callGeminiWithHighDemandFallback(
-      modelName,
+      DEFAULT_GEMINI_MODEL,
       preparePayload,
       0.3,
       false,
-      { timeoutMs: 32000, backupTimeoutMs: 22000, fastVisualBundle: true, primaryRetryPasses: 1 }
+      {
+        timeoutMs: 135000,
+        hydrogenMediumBundle: true,
+        primaryRetryPasses: 2,
+        fallbackModels: [],
+      }
     );
 
     if (!genRes.ok) {
