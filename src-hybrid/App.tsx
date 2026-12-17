@@ -55,7 +55,7 @@ interface SessionSimulationItem {
 const IFRAME_READY_TIMEOUT_MS = 3000;
 const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
-const PREPARE_RETRY_DELAYS_MS = [1000, 2000] as const;
+const PREPARE_RETRY_DELAYS_MS = [1500] as const;
 
 function inferMoodFromTutorText(text: string): MirvikMood | null {
   const lower = text.toLowerCase();
@@ -515,7 +515,7 @@ export const App: React.FC = () => {
           });
           if (!resp.ok) {
             if (
-              resp.status >= 500 &&
+              (resp.status === 500 || resp.status === 502 || resp.status === 503) &&
               attempt < PREPARE_RETRY_DELAYS_MS.length &&
               !ac.signal.aborted &&
               activeRunIdRef.current === runId
@@ -646,7 +646,7 @@ export const App: React.FC = () => {
       regenAbortRef.current = ac;
 
       void (async () => {
-        const retryDelays = [2000, 4500] as const;
+        const retryDelays = [1800] as const;
         for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
           try {
@@ -665,7 +665,7 @@ export const App: React.FC = () => {
 
             if (!resp.ok) {
               if (
-                resp.status >= 500 &&
+                (resp.status === 500 || resp.status === 502 || resp.status === 503) &&
                 attempt < retryDelays.length &&
                 !ac.signal.aborted &&
                 activeRunIdRef.current === runId
