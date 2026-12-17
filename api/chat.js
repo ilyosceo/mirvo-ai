@@ -724,7 +724,7 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       maxOutputTokens: 32768,
       thinkingConfig: {
         thinkingLevel: 'MEDIUM',
-        includeThoughts: false,
+        includeThoughts: true,
       },
     };
   }
@@ -734,7 +734,7 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       maxOutputTokens: 32768,
       thinkingConfig: {
         thinkingLevel: 'MEDIUM',
-        includeThoughts: false,
+        includeThoughts: true,
       },
     };
   }
@@ -1204,10 +1204,10 @@ export default async function handler(req, res) {
       }),
     };
     const genRes = await callGeminiHydrogenWithStaggeredHedge(DEFAULT_GEMINI_MODEL, hedgedPayload, {
-      headerTimeoutMs: 18000,
-      staggerMs: 6000,
+      headerTimeoutMs: 22000,
+      staggerMs: 8000,
       overallConnectDeadlineMs: 75000,
-      maxPasses: 2,
+      maxPasses: 3,
     });
 
     if (!genRes.ok) {
