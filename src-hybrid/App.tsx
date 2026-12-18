@@ -59,7 +59,13 @@ const PREPARE_RETRY_DELAYS_MS = [1500] as const;
 
 function inferMoodFromTutorText(text: string): MirvikMood | null {
   const lower = text.toLowerCase();
-  if (/topding|qoyil|barakalla|yashang|bingo|to['‘ʻ]?g['‘ʻ]?ri top/i.test(lower)) {
+  if (/asabimni|baqirma|bezbet|kasofat|nima balo|o['‘ʻ]?ynama/i.test(lower)) {
+    return 'angry';
+  }
+  if (/tentak|kallavaram|uyalmaysanmi|hazillash|miyangni|eeee+y|jinni bo/i.test(lower)) {
+    return 'teasing';
+  }
+  if (/anaaa+|daho|topding|qoyil|barakalla|yashang|bingo|to['‘ʻ]?g['‘ʻ]?ri top/i.test(lower)) {
     return 'celebrate';
   }
   if (/ana ko['‘ʻ]?rdingmi|mana qara|ochildi|yondi|e['‘ʻ]?tibor ber/i.test(lower)) {
@@ -294,6 +300,10 @@ export const App: React.FC = () => {
           setAudioLevel(0);
           setMicLevel(0);
         }
+      },
+      onMirvikMoodChange: (nextMood) => {
+        setMirvikMood(nextMood);
+        setReactionNonce((n) => n + 1);
       },
       onMirvikTranscript: (text) => {
         const clean = String(text || '').replace(/\s+/g, ' ').trim();

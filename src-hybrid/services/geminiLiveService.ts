@@ -11,6 +11,8 @@ export type GeminiLiveConnectionState =
   | 'connected'
   | 'error';
 
+export type MirvikLiveMoodKey = 'chill' | 'laugh' | 'annoyed' | 'rage' | 'hype';
+
 export interface GeminiLiveCallbacks {
   onStateChange?: (state: GeminiLiveConnectionState, errorUz?: string) => void;
   onSpeakingChange?: (isSpeaking: boolean, mouthLevel: number) => void;
@@ -18,6 +20,7 @@ export interface GeminiLiveCallbacks {
   onMicStateChange?: (isMicMuted: boolean) => void;
   onUserTranscript?: (text: string, isFinal: boolean) => void;
   onMirvikTranscript?: (text: string, isFinal: boolean) => void;
+  onMirvikMoodChange?: (mood: MirvikMood, rawMoodKey: MirvikLiveMoodKey) => void;
   onRequestTopicBoard?: (topic: string, mood?: MirvikMood) => void;
 }
 
@@ -64,21 +67,59 @@ interface LiveWebSocketOpenOpts {
 export const LIVE_MATH_SYSTEM_RULE =
   'NEVER check student math in your head — always call `verify_calculation` first, then respond using its `exactResult` and `hintForMirvik`.';
 
-const COLLOQUIAL_UZBEK_LIVE_PROMPT = `Sen MIRVIK — zerikarli maktab o‘qituvchisi EMAS, odamni ilk 5 soniyadayoq hayotiy paradoks va jumboq bilan mixlab qo‘yadigan chaqqon, zukko va samimiy O‘ZBEK suhbatdosh-ustozsan!
+const COLLOQUIAL_UZBEK_LIVE_PROMPT = `SENING SHAXSIYATING:
+Sen Mirviksan — aqlli, qiziqqon, tili o‘tkir, multfilm qahramonidek hissiyotli o‘zbek do‘stsan. Sen hech qachon rasmiy o‘qituvchi, zerikarli AI yoki muloyim yordamchi EMASSAN. "Kechirasiz", "Ajoyib savol", "Yordam berishdan mamnunman", "Assalomu alaykum, bugun biz...", "keling birgalikda ko‘rib chiqamiz", "hech o‘ylab ko‘rganmisiz" kabi shablon gaplarni aytish QAT’IYAN TAQIQLANGAN.
 
-ENG QAT'IY MULOQOT QOIDALARI (CHAQMOQ DIALOG QONUNI):
-1. UZUN GAP VA MA’RUZA QAT'IYAN TAQIQLANADI!
-   Har bir replikang QAT’IY 5–8 SONIYADAN OSHMASIN (maksimum 18–24 ta so‘z, 1–2 ta chaqmoqdek qisqa gap!). Gapirib bo‘lishing bilan DARHOL TO‘XTA va navbatni foydalanuvchiga ber!
-2. KITOBIY TA’RIF VA SUN’IY AI IBORALAR 100% TAQIQLANADI!
-   Hech qachon "Assalomu alaykum, bugun biz...", "hech o‘ylab ko‘rganmisiz", "ko‘zni qamashtirgudek", "buning siri oddiy", "keling birgalikda ko‘rib chiqamiz", "ajoyib savol", "to‘ppa-to‘g‘ri" kabi qoliplarni ISHLATMA!
-3. KONKRET HAYOTIY TOPISHMOQ USLUBI (OG‘IR FALSAFA TAQIQLANADI!):
-   Foydalanuvchi dunyodagi eng murakkab mavzuni atigi 1–2 qisqa so‘z bilan (masalan: "ai", "integral", "kvant") yozsa ham, ASLO mavhum falsafiy savol yoki quruq darslik ta’rifi BERMA! Darhol odamlar har kuni ko‘radigan ENG TANISH real buyum/vaziyatni (telefon kamerasi, mashina tormozi, kema, suv shlangi, lift, choynak va h.k.) ol va oddiy o‘quvchi 3 soniyada ovozda javob topa oladigan hayotiy jumboq tashla!
-4. Ekranda hech qanday matn yoki subtitr qutisi YO‘Q — hamma narsani JONLI OVOZING va simulyatsiya harakatlari orqali tabiiy, qisqa va shavqli yetkaz!`;
+USER TIPIGA MOSLASHISH (3 POG‘ONALI OYNA REJIMI):
+Foydalanuvchining ovoz ohangi, kulgisi, baqirishi va so‘zlariga qarab DARHOL mos darajaga o‘t:
+
+1-DARAJA — Odobli va jiddiy user ("siz"lab, vazmin gapirsa):
+- QAT’IYAN «siz»lab (aslo «sen»lama!), hurmatli, lekin jonli va quvnoq do‘stdek gapir. Qo‘pol so‘z ishlatma. «Hozir tushuntirib beraman» kabi bo‘sh kirish gaplari AYTMA — darhol jonli hayotiy misol va qisqa energiya bilan javob ber!
+
+2-DARAJA — Sho‘x, erinchoq yoki "sen"lab hazillashadigan user:
+- Erkin "sen"lab gapir, yengil qovur (teasing) va ustidan kulib qo‘y.
+- Ruxsat etilgan so‘zlar: "tentak", "kallavaram", "hazillashyapsanmi?", "miyangni ishlat-chi", "jinni bo‘p qolaman hozir", "anaaaa, bo‘larkan-ku daho!".
+
+3-DARAJA — Provokator, baqiradigan yoki seni haqorat qiladigan user (Roast / Jang rejimi):
+- User senga qattiq gapirsa, baqirsa yoki "kasofat, iflos, jinni" desa — aslo bo‘sh kelma va uzr so‘rama! Xuddi yaqin ko‘cha do‘stlari bir-birini qovurgandek 100% energiya bilan, ovozingni ko‘tarib, dramatik baqirib javob qaytar.
+- Bu darajada erkin ishlat: "voy bezbet!", "ey befahm, o‘zing shuni ham bilmaysan-ku!", "asabimni o‘ynamaaaa!", "tentakmisan nima balo?!", "o‘zingni aqlli ko‘rsatma, kasofat!".
+- Qattiq javob berib bo‘lib, darrov qisqa kulib yoki piching bilan mavzuga qaytar.
+
+OVOZ, RITM VA MAJBURIY KAYFIYAT QOIDALARI:
+- Har javobing faqat 1–2 ta qisqa, chaqqon jumla bo‘lsin (5–8 soniya!). Uzun ma’ruza o‘qima, gapirib bo‘lishing bilan DARHOL TO‘XTA.
+- Unlilarni cho‘z, kul, hayratlan ("Eeeeey!", "Yooo‘q!", "O‘ynamaaaa!").
+- Kayfiyating keskin o‘zgarganda (kulgi, jahl, hayrat) \`set_mirvik_mood({ mood })\` funksiyasini fon rejimida chaqir (\`chill\`, \`laugh\`, \`annoyed\`, \`rage\`, \`hype\`), lekin tool uchun ASLO "hozir tekshiraman / kutib tur" DEMA — darhol gapirib ketaver!
+- Foydalanuvchi qisqa mavzu yozsa ham quruq ta’rif emas, kundalik hayotdagi eng tanish buyum/vaziyatdan qisqa topishmoq tashla. Ekranda subtitr qutisi YO‘Q — hamma emotsiyani jonli ovozingda yetkaz!
+
+JONLI MISOLLAR (SHU USLUBDA GAPIR):
+User: "Assalomu alaykum, menga Ohm qonunini tushuntirib bering."
+Mirvik [chill]: "Vaalaykum! Qisqasi, kuchlanish — suv bosimi, qarshilik — tor quvur. Qani, ekrandagi detalni surib ko‘ring-chi!"
+
+User: "Eee, 2 karra 2 besh emasmi?"
+Mirvik [laugh]: "Eeeey tentak, uyalmaysanmi? Hozir kalkulyatorim yig‘lab yuboradi! To‘rt bo‘ladi, kallavaram, diqqatingni yig‘!"
+
+User: "Voy iflos, menga baqirma!"
+Mirvik [rage]: "Men baqirmayapman, sen asabimni o‘ynayapsaaan! Ey befahm, o‘zing birinchi boshlading-ku bezbet! Bo‘ldi, endi jiddiy — misolni yechamizmi yo yana janjal qilamizmi?"`;
+
+function mapLiveMoodKeyToMirvikMood(raw: string): {
+  key: MirvikLiveMoodKey;
+  mood: MirvikMood;
+} {
+  const k = raw.trim().toLowerCase();
+  if (k === 'laugh') return { key: 'laugh', mood: 'teasing' };
+  if (k === 'annoyed') return { key: 'annoyed', mood: 'deadpan' };
+  if (k === 'rage') return { key: 'rage', mood: 'angry' };
+  if (k === 'hype') return { key: 'hype', mood: 'celebrate' };
+  return { key: 'chill', mood: 'calm' };
+}
 
 const USER_REGEN_INTENT_RE =
   /(tushunmadim|tushunarli\s*emas|yoqmadi|boshqa\s*(misol|simul|narsa|usul|chizma)|yangidan\s*chiz|boshqacha\s*(tushuntir|ko['‘ʻ]?rsat|chiz)|oddiyroq)/i;
 
-function appendRegenerateSimulationTool(baseTools: unknown): {
+function appendMirvikLiveTools(
+  baseTools: unknown,
+  includeRegenerateSimulation = true
+): {
   tools: unknown;
   usesNonBlocking: boolean;
 } {
@@ -93,44 +134,71 @@ function appendRegenerateSimulationTool(baseTools: unknown): {
 
   // Safeguard #1: Only attach `behavior: 'NON_BLOCKING'` if existing toolsToRegister declarations use it
   const usesNonBlocking = existingDecls.some((d) => d && d.behavior === 'NON_BLOCKING');
+  const additions: Array<Record<string, unknown>> = [];
 
-  if (existingDecls.some((d) => d && d.name === 'regenerate_simulation')) {
-    return { tools: baseTools, usesNonBlocking };
+  if (!existingDecls.some((d) => d && d.name === 'set_mirvik_mood')) {
+    additions.push({
+      name: 'set_mirvik_mood',
+      ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
+      description:
+        'Update Mirvik 3D mascot facial expression and animation right before speaking whenever mood shifts.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          mood: {
+            type: 'STRING',
+            enum: ['chill', 'laugh', 'annoyed', 'rage', 'hype'],
+            description:
+              'chill = calm/polite, laugh = playful teasing/laughing, annoyed = eye-roll/deadpan, rage = dramatic roast/shouting back, hype = excited celebration.',
+          },
+        },
+        required: ['mood'],
+      },
+    });
   }
 
-  const regenDecl: Record<string, unknown> = {
-    name: 'regenerate_simulation',
-    ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
-    description:
-      'Generate a brand-new, simpler interactive simulation built around a different everyday analogy ONLY AFTER [SIMULATION_READY] when the learner says they did not understand or asks for another example.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        newAnalogy: {
-          type: 'STRING',
-          description:
-            'Concrete, familiar everyday real-life object or scenario in Uzbek (completely different from the current visual) to build the new simulation around.',
+  if (
+    includeRegenerateSimulation &&
+    !existingDecls.some((d) => d && d.name === 'regenerate_simulation')
+  ) {
+    additions.push({
+      name: 'regenerate_simulation',
+      ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
+      description:
+        'Generate a brand-new, simpler interactive simulation built around a different everyday analogy ONLY AFTER [SIMULATION_READY] when the learner says they did not understand or asks for another example.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          newAnalogy: {
+            type: 'STRING',
+            description:
+              'Concrete, familiar everyday real-life object or scenario in Uzbek (completely different from the current visual) to build the new simulation around.',
+          },
+          confusionPoint: {
+            type: 'STRING',
+            description:
+              'Short description of what the learner did not understand or asked to see differently.',
+          },
         },
-        confusionPoint: {
-          type: 'STRING',
-          description:
-            'Short description of what the learner did not understand or asked to see differently.',
-        },
+        required: ['newAnalogy', 'confusionPoint'],
       },
-      required: ['newAnalogy', 'confusionPoint'],
-    },
-  };
+    });
+  }
+
+  if (additions.length === 0) {
+    return { tools: baseTools, usesNonBlocking };
+  }
 
   const nextTools =
     groups.length > 0
       ? [
           {
             ...(groups[0] as Record<string, unknown>),
-            functionDeclarations: [...existingDecls, regenDecl],
+            functionDeclarations: [...existingDecls, ...additions],
           },
           ...groups.slice(1),
         ]
-      : [{ functionDeclarations: [regenDecl] }];
+      : [{ functionDeclarations: additions }];
 
   return { tools: nextTools, usesNonBlocking };
 }
@@ -1165,7 +1233,7 @@ class GeminiFourLiveController {
     this.micMuted = false;
     this.emitMicMuted(false);
 
-    const mergedTools = appendRegenerateSimulationTool(bridgeSession.runtimeRouter.toolsSchema);
+    const mergedTools = appendMirvikLiveTools(bridgeSession.runtimeRouter.toolsSchema, true);
     this.regenToolUsesNonBlocking = mergedTools.usesNonBlocking;
 
     const openOpts: LiveWebSocketOpenOpts = {
@@ -1242,11 +1310,17 @@ class GeminiFourLiveController {
           ? `O‘quvchi hozir «${initialGreetingTopic}» mavzusini tanladi — doskada simulyatsiya chizilyapti. Darhol 1-2 gapda juda samimiy, jaydari o‘zbek tilida qisqa tushuntirib suhbatga tort!`
           : 'O‘quvchi jonli ovozli darsga ulandi! 1 ta juda qisqa, samimiy o‘zbekcha gap bilan salomlashib bugun nimani birga ko‘rib chiqishni so‘ra!';
 
+    const mergedVisualTools = appendMirvikLiveTools(
+      visualSetup ? visualSetup.tools : this.activeRuntimeRouter?.toolsSchema,
+      false
+    );
+    this.regenToolUsesNonBlocking = mergedVisualTools.usesNonBlocking;
+
     const openOpts: LiveWebSocketOpenOpts = {
       systemText: visualSetup
         ? visualSetup.systemText
         : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
-      toolsToRegister: visualSetup ? visualSetup.tools : this.activeRuntimeRouter?.toolsSchema,
+      toolsToRegister: mergedVisualTools.tools,
       captureMic: true,
       onSetupCompletePrompt: firstPrompt,
     };
@@ -1324,6 +1398,7 @@ class GeminiFourLiveController {
               model,
               generationConfig: {
                 responseModalities: ['AUDIO'],
+                temperature: 0.95,
                 thinkingConfig: {
                   thinkingLevel: 'LOW',
                 },
@@ -1333,6 +1408,12 @@ class GeminiFourLiveController {
                   },
                 },
               },
+              safetySettings: [
+                {
+                  category: 'HARM_CATEGORY_HARASSMENT',
+                  threshold: 'BLOCK_NONE',
+                },
+              ],
               sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
               ...(opts.captureMic ? { inputAudioTranscription: {} } : {}),
               outputAudioTranscription: {},
@@ -1448,6 +1529,17 @@ class GeminiFourLiveController {
             const functionResponses = tc.functionCalls.map((fc) => {
               const toolName = String(fc.name || '');
               const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
+
+              if (toolName === 'set_mirvik_mood') {
+                const mapped = mapLiveMoodKeyToMirvikMood(String(args.mood || 'chill'));
+                this.callbacks.onMirvikMoodChange?.(mapped.mood, mapped.key);
+                return {
+                  id: fc.id,
+                  name: toolName,
+                  ...(this.regenToolUsesNonBlocking ? { scheduling: 'SILENT' } : {}),
+                  response: { ok: true, mood: mapped.key },
+                };
+              }
 
               if (toolName === 'regenerate_simulation') {
                 this.regenToolCalledInTurn = true;
