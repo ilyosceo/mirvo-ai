@@ -337,6 +337,9 @@ class GeminiFourLiveController {
 
   // Bridge zero-cutoff & silence-guard state
   private isServerGeneratingTurn = false;
+  private turnProducedAudio = false;
+  private awaitingPostToolSpeech = false;
+  private postToolGuardTimerId: number | null = null;
   private isSimPreparing = false;
   private silenceNudgeCount = 0;
   private bridgeQuietTimerId: number | null = null;
@@ -491,6 +494,13 @@ class GeminiFourLiveController {
     }
   }
 
+  private clearPostToolGuardTimer() {
+    if (this.postToolGuardTimerId !== null) {
+      window.clearTimeout(this.postToolGuardTimerId);
+      this.postToolGuardTimerId = null;
+    }
+  }
+
   /**
    * Marks whether Flow B (`/api/lesson/prepare` via Gemini 4 Hydrogen) is still in flight
    * so Safety Guard #2 can send one silent continuation nudge if conversation goes quiet.
@@ -621,6 +631,9 @@ class GeminiFourLiveController {
     this.isReconnecting = true;
     this.pendingGoAwayReconnect = false;
     this.clearGoAwayFallbackTimer();
+    this.clearPostToolGuardTimer();
+    this.awaitingPostToolSpeech = false;
+    this.turnProducedAudio = false;
     this.isServerGeneratingTurn = false;
     if (this.state !== 'connecting') {
       this.setState('connecting');
@@ -793,6 +806,9 @@ class GeminiFourLiveController {
   private dispatchNonInterruptingClientTurn(text: string) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
     this.clearBridgeQuietTimer();
+    this.clearPostToolGuardTimer();
+    this.awaitingPostToolSpeech = false;
+    this.turnProducedAudio = false;
     this.isServerGeneratingTurn = true;
     this.ws.send(
       JSON.stringify({
@@ -809,8 +825,11 @@ class GeminiFourLiveController {
       !this.activeBridgeSession ||
       !this.isSimPreparing ||
       this.isServerGeneratingTurn ||
+      this.awaitingPostToolSpeech ||
       this.pendingSimulationReadyMsg ||
-      this.silenceNudgeCount >= 5 ||
+      this.silenceNudgeCount >= 2 ||
+      this.scheduledSources.size > 0 ||
+      this.bridgeQuietTimerId !== null ||
       !this.ws ||
       this.ws.readyState !== WebSocket.OPEN
     ) {
@@ -820,46 +839,27 @@ class GeminiFourLiveController {
     const nudgePrompts = [
       '[BRIDGE_CONTINUE] User jimib qoldi — aybni yengil va samimiy hazil bilan unga ag‘dar (masalan, fonda Instagram Reels ko‘rib xayoli qochganiga shama qilib) va 5 soniyada bitta oson o‘zbekona hayotiy podskazka tashla. ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
       '[BRIDGE_CONTINUE] Suhbat sovumasin — 5–6 soniyada qaynoq va jonli ohangda shu mavzuning O‘zbekiston kundalik hayotida ko‘pchilik payqamay yuradigan bitta qiziq sirini aytib userni sinab so‘ra! ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
-      '[BRIDGE_CONTINUE] Yana 5–6 soniyada boshqa tanish kundalik vaziyat bilan qiyoslab, hazil aralash qaysi birida kuchliroq bo‘lishini topishga chorla. ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
-      '[BRIDGE_CONTINUE] Simulyatsiya chiqishiga oz qoldi — 5 soniyada qiziqqon ohangda hozir ekranda nimani surib sinab ko‘rishimizni aytib, oldindan taxminini so‘ra! ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
-      '[BRIDGE_CONTINUE] 5 soniyada hazil bilan diqqatini o‘zingga tortib (telefon skroll qilib o‘tirib qolmaganini yengil qistirib), mavzu bo‘yicha bitta chaqqon savol tashla! ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
     ];
 
-    const hasLiveMic = Boolean(
-      this.micStream && !this.micMuted && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')
-    );
-
-    if (hasLiveMic) {
-      if (this.scheduledSources.size > 0 || this.bridgeQuietTimerId !== null) return;
-      this.bridgeQuietTimerId = window.setTimeout(() => {
-        this.bridgeQuietTimerId = null;
-        if (
-          !this.activeBridgeSession ||
-          !this.isSimPreparing ||
-          this.isServerGeneratingTurn ||
-          this.pendingSimulationReadyMsg ||
-          this.silenceNudgeCount >= 5 ||
-          this.scheduledSources.size > 0 ||
-          !this.ws ||
-          this.ws.readyState !== WebSocket.OPEN
-        ) {
-          return;
-        }
-        const promptIdx = Math.min(this.silenceNudgeCount, nudgePrompts.length - 1);
-        this.silenceNudgeCount += 1;
-        this.dispatchNonInterruptingClientTurn(nudgePrompts[promptIdx]);
-      }, 8200);
-      return;
-    }
-
-    const remainingBufferedSec = this.playCtx
-      ? Math.max(0, this.nextPlayTime - this.playCtx.currentTime)
-      : 0;
-    if (remainingBufferedSec < 1.5) {
+    this.bridgeQuietTimerId = window.setTimeout(() => {
+      this.bridgeQuietTimerId = null;
+      if (
+        !this.activeBridgeSession ||
+        !this.isSimPreparing ||
+        this.isServerGeneratingTurn ||
+        this.awaitingPostToolSpeech ||
+        this.pendingSimulationReadyMsg ||
+        this.silenceNudgeCount >= 2 ||
+        this.scheduledSources.size > 0 ||
+        !this.ws ||
+        this.ws.readyState !== WebSocket.OPEN
+      ) {
+        return;
+      }
       const promptIdx = Math.min(this.silenceNudgeCount, nudgePrompts.length - 1);
       this.silenceNudgeCount += 1;
       this.dispatchNonInterruptingClientTurn(nudgePrompts[promptIdx]);
-    }
+    }, 15000);
   }
 
   private ensurePlaybackContext(): AudioContext {
@@ -1150,7 +1150,7 @@ class GeminiFourLiveController {
         if (resp.ok && data.ok && data.token) {
           this.prewarmedAuth = {
             token: data.token,
-            model: data.model || 'models/gemini-4-live',
+            model: data.model || 'models/gemini-3.8-live',
             expiresAt: Date.now() + 8 * 60 * 1000,
           };
         }
@@ -1196,6 +1196,9 @@ class GeminiFourLiveController {
     this.activeVisualSession = null;
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
     this.isServerGeneratingTurn = false;
+    this.turnProducedAudio = false;
+    this.awaitingPostToolSpeech = false;
+    this.clearPostToolGuardTimer();
     this.isSimPreparing = true;
     this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();
@@ -1259,6 +1262,9 @@ class GeminiFourLiveController {
           getVisualParams: () => this.latestBoardParams,
         });
     this.isServerGeneratingTurn = false;
+    this.turnProducedAudio = false;
+    this.awaitingPostToolSpeech = false;
+    this.clearPostToolGuardTimer();
     this.isSimPreparing = false;
     this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();
@@ -1307,7 +1313,7 @@ class GeminiFourLiveController {
     this.setState('connecting');
 
     let token = '';
-    let model = 'models/gemini-4-live';
+    let model = 'models/gemini-3.8-live';
     if (!isReconnect && this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
       token = this.prewarmedAuth.token;
       model = this.prewarmedAuth.model;
@@ -1362,6 +1368,8 @@ class GeminiFourLiveController {
           this.detachSocketQuietly(ws, 1000);
           return;
         }
+        const supportsMinimalThinking =
+          !/3\.8-live(?!-extended)/i.test(model) && !/2\.5-flash-native-audio/i.test(model);
         ws.send(
           JSON.stringify({
             setup: {
@@ -1371,9 +1379,13 @@ class GeminiFourLiveController {
                 temperature: 0.95,
                 topP: 0.95,
                 maxOutputTokens: 1500,
-                thinkingConfig: {
-                  thinkingLevel: 'MINIMAL',
-                },
+                ...(supportsMinimalThinking
+                  ? {
+                      thinkingConfig: {
+                        thinkingLevel: 'MINIMAL',
+                      },
+                    }
+                  : {}),
                 speechConfig: {
                   voiceConfig: {
                     prebuiltVoiceConfig: { voiceName: 'Puck' },
@@ -1583,6 +1595,28 @@ class GeminiFourLiveController {
             });
 
             if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              const expectsSpeechAfterTool = functionResponses.some(
+                (fr) => fr.scheduling !== 'SILENT'
+              );
+              if (expectsSpeechAfterTool && !this.turnProducedAudio) {
+                this.awaitingPostToolSpeech = true;
+                this.isServerGeneratingTurn = true;
+                this.clearPostToolGuardTimer();
+                this.postToolGuardTimerId = window.setTimeout(() => {
+                  this.postToolGuardTimerId = null;
+                  if (this.awaitingPostToolSpeech) {
+                    this.awaitingPostToolSpeech = false;
+                    this.isServerGeneratingTurn = false;
+                    if (this.pendingSimulationReadyMsg) {
+                      const queued = this.pendingSimulationReadyMsg;
+                      this.pendingSimulationReadyMsg = null;
+                      this.dispatchNonInterruptingClientTurn(queued);
+                    } else {
+                      this.maybeSendBridgeSilenceNudge();
+                    }
+                  }
+                }, 2400);
+              }
               ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
             }
             return;
@@ -1608,6 +1642,9 @@ class GeminiFourLiveController {
 
           if (sc.interrupted) {
             this.clearBridgeQuietTimer();
+            this.clearPostToolGuardTimer();
+            this.awaitingPostToolSpeech = false;
+            this.turnProducedAudio = false;
             this.interruptPlayback();
           }
 
@@ -1624,6 +1661,8 @@ class GeminiFourLiveController {
 
           if (sc.outputTranscription?.text) {
             this.clearBridgeQuietTimer();
+            this.clearPostToolGuardTimer();
+            this.awaitingPostToolSpeech = false;
             this.isServerGeneratingTurn = true;
             this.modelTurnTranscript += sc.outputTranscription.text;
             this.emitMirvikTranscript(this.modelTurnTranscript.trim(), false);
@@ -1633,6 +1672,9 @@ class GeminiFourLiveController {
             for (const part of sc.modelTurn.parts) {
               if (part.inlineData?.data) {
                 this.clearBridgeQuietTimer();
+                this.clearPostToolGuardTimer();
+                this.awaitingPostToolSpeech = false;
+                this.turnProducedAudio = true;
                 this.isServerGeneratingTurn = true;
                 this.enqueuePcm24kBase64(part.inlineData.data);
               }
@@ -1640,6 +1682,14 @@ class GeminiFourLiveController {
           }
 
           if (sc.turnComplete) {
+            if (this.awaitingPostToolSpeech && !this.turnProducedAudio) {
+              // Empty pre-speech turnComplete right after NON_BLOCKING toolCall (`set_mirvik_mood` etc.):
+              // do NOT dispatch queued [SIMULATION_READY] or silence nudges on top of incoming speech!
+              return;
+            }
+            this.clearPostToolGuardTimer();
+            this.awaitingPostToolSpeech = false;
+            this.turnProducedAudio = false;
             this.isServerGeneratingTurn = false;
             const finalUser = this.userTurnTranscript.trim();
             const finalModel = this.modelTurnTranscript.trim();
@@ -1879,6 +1929,9 @@ class GeminiFourLiveController {
     this.activeVisualSession = null;
     this.activeBridgeSession = null;
     this.isServerGeneratingTurn = false;
+    this.turnProducedAudio = false;
+    this.awaitingPostToolSpeech = false;
+    this.clearPostToolGuardTimer();
     this.isSimPreparing = false;
     this.silenceNudgeCount = 0;
     this.clearBridgeQuietTimer();

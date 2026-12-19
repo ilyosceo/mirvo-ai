@@ -232,7 +232,7 @@ const TENS_WORDS_UZ = [
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alpha/auth_tokens';
-const LIVE_MODEL_ID = 'models/gemini-4-live';
+const LIVE_MODEL_ID = 'models/gemini-3.8-live';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
 const FAST_PERSONA_MODEL = 'gemini-4-helium';
