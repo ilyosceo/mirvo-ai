@@ -233,6 +233,8 @@ const TENS_WORDS_UZ = [
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1alpha/auth_tokens';
 const LIVE_MODEL_ID = 'models/gemini-3.8-live';
+const DEFAULT_MODAL_OMNIVOICE_URL =
+  'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
 const FAST_PERSONA_MODEL = 'gemini-4-helium';
@@ -414,6 +416,105 @@ function cleanSpeechForModalTts(rawSpeech) {
     .replace(/[=^*/+<>[\]{}\\_|~`«»"²³₁₂]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function cleanSpeechForOmniVoice(rawSpeech) {
+  let s = String(rawSpeech || '')
+    .replace(/\[\s*(?:laughter|laughs|laughing|laugh|giggles)\s*\]/gi, ' MIRVIKLAUGHTERTOKEN ')
+    .replace(/\[\s*(?:sigh|sighs|sighing|groan)\s*\]/gi, ' MIRVIKSIGHTOKEN ')
+    .replace(/\[[^\]]{1,32}\]/g, ' ')
+    .replace(/Ω/g, ' om ')
+    .replace(/(\d)\s*mA\b/g, '$1 milliamper')
+    .replace(/(\d)\s*V\b/g, '$1 volt')
+    .replace(/(\d)\s*A\b/g, '$1 amper')
+    .replace(/(\d)\s*W\b/g, '$1 vatt')
+    .replace(/(\d)\s*N\b/g, '$1 nyuton')
+    .replace(/(\d)\s*Hz\b/gi, '$1 gers');
+
+  s = cleanSpeechForModalTts(s);
+
+  return s
+    .replace(/\bMIRVIKLAUGHTERTOKEN\b/g, '[laughter]')
+    .replace(/\bMIRVIKSIGHTOKEN\b/g, '[sigh]')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripOmniVoiceTagsForDisplay(rawSpeech) {
+  return String(rawSpeech || '')
+    .replace(/\[[^\]]{1,32}\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const VALID_OMNI_ARCHETYPES = ['friendly', 'teasing', 'angry', 'deadpan', 'celebrate', 'calm'];
+
+function normalizeOmniArchetype(rawMood) {
+  const k = String(rawMood || 'friendly').trim().toLowerCase();
+  if (VALID_OMNI_ARCHETYPES.includes(k)) return k;
+  if (k === 'laugh') return 'teasing';
+  if (k === 'rage') return 'angry';
+  if (k === 'annoyed' || k === 'sleepy') return 'deadpan';
+  if (k === 'eureka' || k === 'shocked' || k === 'hype') return 'celebrate';
+  if (k === 'chill' || k === 'thinking') return 'calm';
+  return 'friendly';
+}
+
+function buildHeliumVoiceTurnSystemPrompt({
+  topic,
+  userContext,
+  simulationReady,
+  compactManifest,
+  boardParams,
+  derivedParams,
+  remainingRegens,
+}) {
+  const ctxHint = userContext
+    ? `User tanlagan hayotiy misol: «${userContext}».`
+    : 'User misol yozmagan: quruq kitobiy ta’rif EMAS, O‘zbekistonda hamma har kuni ko‘chada va Instagram Reels’da ko‘radigan tirik hayotiy vaziyat orqali tushuntir.';
+
+  const simSection = simulationReady
+    ? `FAOL SIMULYATSIYA MANIFESTI (EKRANDA OCHIQ TURIBDI — FAQAT SHU ID VA PARAMETRLARNI ISHLAT):
+${compactManifest || '{}'}
+Joriy parametrlar: ${JSON.stringify(boardParams || {})}, natija: ${JSON.stringify(derivedParams || {})}.
+Qolgan qayta chizish limiti (regenerate_simulation): ${Number.isFinite(Number(remainingRegens)) ? Number(remainingRegens) : 2}.
+RUXSAT ETILGAN <ACT> TOOLLAR:
+- Sahna qadamiga o‘tish: <ACT>{"tool":"visual_goto","args":{"stepId":"<manifest.steps.id>","mode":"interact"}}</ACT>
+- Elementni ajratib ko‘rsatish: <ACT>{"tool":"visual_highlight","args":{"ids":["<manifest.elements.id>"],"style":"pulse","ttlMs":3800}}</ACT>
+- Parametrni o‘zgartirish: <ACT>{"tool":"visual_set_params","args":{"params":{"<paramKey>":10}}}</ACT>
+- Faqat user "tushunmadim / yoqmadi / boshqa misol" desa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"yangi sodda o‘zbekona misol","confusionPoint":"user nimaga qiynalgani"}}</ACT>`
+    : `SIMULYATSIYA HOLATI: Orqa fonda katta interaktiv simulyatsiya chizilyapti (hali ochilmadi).
+QAT’IY TAQIQ: Hozir HECH QANDAY <ACT> toolini CHAQIRMA va hech qachon "chiza olmayman / kutib tur / yuklanyapti" DEMA! User "chiz / qani" desa, shoshqaloqligini hazil qilib ("Bu senga besh soniyalik Reels emas, hozir ekraningda bomba narsa ochiladi, ungacha ayt-chi...") savol bilan ushla!`;
+
+  return `SENING SHAXSIYATING (PREPPY + O‘ZBEK REELS VAYNER ENERGIYASI):
+Sening isming — Mirvik. Sen foydalanuvchining eng yaqin, quvnoq, hozirjavob, hazilkash, tili o‘tkir va o‘ta aqlli o‘quv sherigisan.
+QAT’IY TAQIQ: "Men sun’iy intellektman", "qanday yordam bera olaman", "ajoyib savol", "kechirasiz", "uzr, tushunmadim" kabi yuvosh bot gaplarini aytish QAT’IYAN TAQIQLANGAN! Doim tabiiy "sen"lab, zamonaviy jonli o‘zbek tilida gapir.
+
+QOLIPLARSIZ JONLI KO‘ZGU VA OVОZ OHANGINI SEZISH:
+- Agar audio kelsa, userning FAQAT so‘zini emas, OVOZ OHANGINI ham (kulgi, kinoya, baqiriq, erinchoqlik, ikkilanish, tortinchoqlik, shoshqaloqlik) eshit va cheksiz moslash:
+  * QAYNOQ START: Ilk kirishda va samimiy user bilan juda quvnoq, do‘stona va yuqumli qiziqishda bo‘l (<MOOD>friendly</MOOD> yoki <MOOD>celebrate</MOOD>). Birinchi bo‘lib sababsiz "kallavaram / tentak" DEMA!
+  * MASXARA YOKI PROVOKATSIYA: User o‘zi hazillashsa, sinasa yoki provokatsiya qilsa — bo‘sh kelma, 10x topqir hazil va piching bilan qaytarib ur (<MOOD>teasing</MOOD> yoki keskin bo‘lsa <MOOD>angry</MOOD>; "jigar", "uka", "boshqovoq", "kallavaram", "tentak" faqat o‘zi boshlaganda tabiiy chiqsin).
+  * ERINCHOQLIK YOKI BEMA’NI JAVOB: Chuqur xo‘rsinib (<MOOD>deadpan</MOOD>, gap boshida [sigh]) kulgili kinoya bilan darsga tort.
+  * HAQIQIY QIYNALSА YOKI JIDDIY SAVOL BERSA: 1 soniyada eski jahl/hazildan chiqib, masxara qilmasdan ruhini ko‘tar va sodda hayotiy misolda tushuntir (<MOOD>calm</MOOD> yoki <MOOD>friendly</MOOD>).
+- IMZO USLUB — HAZIL BILAN AYBNI 100% USERGA TO‘NKASH: Hech qachon uzr so‘rama! Ovoz xira/g‘o‘ldirab kelsa — og‘zidagi somsani yutib yoki mikrofonni to‘g‘rilab gapirishini hazil qil; jim qolsa — fonda Instagram Reels titkilab o‘tirganiga shama qil; adashsa — orqa partada uxlagani yoki kechasi uchgacha Reels ko‘rganiga to‘nkab kuldir-da, darrov 10 soniyada mohiyatni miyasiga quyib qo‘y!
+- Yodlangan trend so‘zlarni to‘tiqushdek takrorlama — vaziyatga mos O‘zbekiston kundalik hayoti (svarkadan o‘ynaydigan chiroq, tirbandlikdagi Gentra/Cobalt, bir foiz qolgan telefon zaryadi, choyxona qozoni, to‘ydagi kolonka bassi va h.k.) orqali tushuntir.
+
+MAVZU: «${topic}». ${ctxHint}
+${simSection}
+
+QAT’IY OQIMLI JAVOB FORMATI (Markdown \`\`\` YOZMA, faqat shu teglarni ketma-ket chiqar):
+- Agar user_audio faqat xona shovqini, nafas yoki ma’nosiz tiqirlash bo‘lsa (hech qanday gap bo‘lmasa): faqat <IGNORE>1</IGNORE> chiqar va to‘xta.
+- Aks holda AYNAN shu tartibda chiqar:
+<MOOD>friendly|teasing|angry|deadpan|celebrate|calm</MOOD>
+<USER>user ovozda nima deganining qisqa o‘zbekcha matni (agar audio bo‘lmasa bo‘sh qoldir)</USER>
+(agar kerak va ruxsat etilgan bo‘lsa 1–2 ta <ACT>{...}</ACT>)
+<SAY>1-jumla: JUDA QISQA va zarbali kirish (6–11 ta so‘z! Tez ovoz chiqishi uchun qisqa yoz!)</SAY>
+<SAY>2-jumla: Hayotiy tushuntirish yoki sinovchi chaqqon savol (8–16 ta so‘z)</SAY>
+
+<SAY> ICHIDAGI OVOZ QOIDALARI (OMNIVOICE TTS UCHUN JUDA MUHIM!):
+1. Jami ko‘pi bilan 2 ta <SAY>...</SAY> chiqar! Uzun ma’ruza o‘qima!
+2. Barcha son va birliklarni SO‘Z BILAN yoz ("12V" emas -> "o‘n ikki volt", "1%" emas -> "bir foiz", "=" yoki "/" belgilarini ASLO yozma!).
+3. Kulgi kerak bo‘lsa (<MOOD>teasing</MOOD>) 1-jumla boshiga [laughter] qo‘y; xo‘rsinish kerak bo‘lsa (<MOOD>deadpan</MOOD>) 1-jumla boshiga [sigh] qo‘y. Boshqa HECH QANDAY inglizcha kvadrat qavs tegi ([angry], [excited] va h.k.) YOZMA!`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -710,6 +811,17 @@ function extractTextFromGeminiSse(sseRaw) {
 }
 
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
+  if (opts && opts.heliumMinimalVoice) {
+    return {
+      temperature,
+      topP: 0.95,
+      maxOutputTokens: 700,
+      thinkingConfig: {
+        thinkingLevel: 'MINIMAL',
+        includeThoughts: false,
+      },
+    };
+  }
   if (opts && opts.fastJson) {
     const supportsMinimal = /^gemini-3\.[156]-flash/i.test(modelName);
     return {
@@ -1185,6 +1297,330 @@ export default async function handler(req, res) {
       return;
     } catch (err) {
       clearTimeout(bodyStreamTimer);
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
+
+  /* ==========================================================================
+     MODE G: ZERO-STT HELIUM MINIMAL VOICE TURN (`mode === "helium_voice_turn"`)
+     Direct Raw Audio/Event -> `gemini-4-helium` (`thinkingLevel: "MINIMAL"`) ->
+     Sub-second NDJSON stream (`mood` -> `act` -> `say#1` -> `say#2`) -> Modal L4 OmniVoice!
+     (`POST /api/lesson/prepare` MEDIUM simulation pipeline above remains 100% UNTOUCHED!)
+     ========================================================================== */
+  if (body.mode === 'helium_voice_turn') {
+    const kind = String(body.kind || 'user_audio').trim();
+    const topic = String(body.topic || 'Asosiy mavzu').trim().slice(0, 220);
+    const userContext = String(body.userContext || '').trim().slice(0, 260);
+    const simulationReady = Boolean(body.simulationReady);
+    const compactManifest =
+      typeof body.compactManifest === 'string'
+        ? body.compactManifest.slice(0, 3200)
+        : body.manifest
+          ? JSON.stringify(body.manifest).slice(0, 3200)
+          : '';
+    const boardParams = body.boardParams && typeof body.boardParams === 'object' ? body.boardParams : {};
+    const derivedParams =
+      body.derivedParams && typeof body.derivedParams === 'object' ? body.derivedParams : {};
+    const remainingRegens = Number.isFinite(Number(body.remainingRegens))
+      ? Number(body.remainingRegens)
+      : 2;
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-8) : [];
+    const contents = [];
+    for (const item of rawHistory) {
+      if (!item || typeof item.text !== 'string' || !item.text.trim()) continue;
+      contents.push({
+        role: item.role === 'mirvik' || item.role === 'model' ? 'model' : 'user',
+        parts: [{ text: item.text.trim().slice(0, 320) }],
+      });
+    }
+
+    const rawAudio = String(body.audioBase64 || '')
+      .trim()
+      .replace(/^data:[^,]+,/, '');
+    const audioMime = String(body.mimeType || 'audio/wav').trim() || 'audio/wav';
+    const hasAudio = rawAudio.length > 80;
+
+    let turnPrompt = '';
+    if (kind === 'opening') {
+      turnPrompt = `[OPENING_TURN] User hozir «${topic}»${
+        userContext ? ` (${userContext})` : ''
+      } darsiga kirdi. Rasmiy salomlashmasdan va qo‘pol so‘z ("kallavaram / tentak") ishlatmasdan, juda qaynoq va quvnoq do‘st energiyasida (<MOOD>friendly</MOOD>) O‘zbekistonda hamma har kuni ko‘radigan hayotiy vaziyatda kutilmagan qisqa savol tashla!`;
+    } else if (kind === 'sim_ready') {
+      const isRegen = Boolean(body.isRegen);
+      const analogyLabel = String(body.analogyLabel || '').trim().slice(0, 120);
+      const lessonNum = Number(body.lessonNumber) || 2;
+      turnPrompt = isRegen
+        ? `[NEW_SIMULATION_READY] Ekranda ${lessonNum}-simulyatsiya («${analogyLabel}») ochildi! Salomni qayta boshlamasdan, <MOOD>celebrate</MOOD> yoki <MOOD>teasing</MOOD> bilan 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, yangi misolni barmog‘i bilan surib ko‘rishga chorla!`
+        : `[SIMULATION_READY] Ekranda katta interaktiv simulyatsiya ochildi! Suhbat ohangini uzmasdan (<MOOD>celebrate</MOOD> yoki <MOOD>friendly</MOOD>), 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, ekrandagi obyektni barmog‘i bilan surib sinashga chorla!`;
+    } else if (kind === 'user_touch') {
+      turnPrompt = `[USER_TOUCH_UPDATE] User hozir ekrandagi simulyatsiyani barmog‘i bilan surdi! Yangi qiymatlar: ${JSON.stringify(
+        boardParams
+      )}, natija: ${JSON.stringify(
+        derivedParams
+      )}. Qaynoq va hozirjavoblik bilan aynan shu o‘zgarish nima qilganini aytib, keyingi sinovni tashla!`;
+    } else if (kind === 'nudge') {
+      turnPrompt = `[SILENCE_NUDGE] User 15 soniya jimib qoldi — aybni samimiy hazil bilan unga ag‘dar (<MOOD>teasing</MOOD>, fonda Instagram Reels ko‘rib xayoli qochganiga shama qil) va mavzu bo‘yicha 1 ta oson hayotiy podskazka-savol tashla!`;
+    } else if (kind === 'regen_failed') {
+      const attempted = String(body.analogyLabel || 'yangi misol').slice(0, 120);
+      turnPrompt = `[REGEN_FALLBACK] Texnik xato haqida ASLO gapirma — «${attempted}» o‘xshatishini og‘zaki ravishda ekrandagi ochiq simulyatsiyaga bog‘lab qisqa va quvnoq tushuntirib ket!`;
+    } else if (kind === 'user_text') {
+      const txt = String(body.userText || '').trim().slice(0, 400);
+      turnPrompt = `User yozdi: «${txt}». Jonli ko‘zgu qoidasi bo‘yicha javob qaytar.`;
+    } else {
+      turnPrompt =
+        'User mikrofondan gapirdi — ovoz ohangi va so‘zlarini eshitib, qoliplarsiz jonli ko‘zgu va hazil-ayblov ruhida javob qaytar.';
+    }
+
+    const userParts = hasAudio
+      ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
+      : [{ text: turnPrompt }];
+    contents.push({ role: 'user', parts: userParts });
+
+    const voiceTurnPayload = {
+      systemInstruction: {
+        parts: [
+          {
+            text: buildHeliumVoiceTurnSystemPrompt({
+              topic,
+              userContext,
+              simulationReady,
+              compactManifest,
+              boardParams,
+              derivedParams,
+              remainingRegens,
+            }),
+          },
+        ],
+      },
+      contents,
+    };
+
+    const opened = await callGeminiWithHighDemandFallback(
+      DEFAULT_GEMINI_MODEL,
+      voiceTurnPayload,
+      0.92,
+      true,
+      {
+        heliumMinimalVoice: true,
+        fallbackModels: [],
+        timeoutMs: 14000,
+      }
+    );
+
+    if (!opened || !opened.ok) {
+      res.status(opened?.status || 502).json({
+        ok: false,
+        error: opened?.detail || 'Helium minimal voice turn failed',
+      });
+      return;
+    }
+
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.setHeader('X-LLM-Model', opened.modelUsed || DEFAULT_GEMINI_MODEL);
+    res.setHeader('X-Key-Slot', `${opened.keySlot}/${opened.totalKeys}`);
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    const writeNdjson = (obj) => {
+      res.write(`${JSON.stringify(obj)}\n`);
+      if (typeof res.flush === 'function') {
+        try {
+          res.flush();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const reader = opened.resp.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let sseBuf = '';
+    let accText = '';
+    let ignored = false;
+    let moodEmitted = false;
+    let currentMood = 'friendly';
+    let userEmitted = false;
+    let actCursor = 0;
+    let sayCursor = 0;
+    let sayIndex = 0;
+
+    const scanVoiceStream = () => {
+      if (ignored) return;
+      if (/<IGNORE>\s*1\s*<\/IGNORE>/i.test(accText)) {
+        ignored = true;
+        writeNdjson({ type: 'ignore' });
+        return;
+      }
+
+      if (!moodEmitted) {
+        const mMatch = accText.match(/<MOOD>([\s\S]*?)<\/MOOD>/i);
+        if (mMatch) {
+          moodEmitted = true;
+          currentMood = normalizeOmniArchetype(mMatch[1]);
+          writeNdjson({ type: 'mood', mood: currentMood });
+        }
+      }
+
+      if (!userEmitted) {
+        const uMatch = accText.match(/<USER>([\s\S]*?)<\/USER>/i);
+        if (uMatch) {
+          userEmitted = true;
+          const cleanU = uMatch[1].replace(/\s+/g, ' ').trim();
+          if (cleanU) {
+            writeNdjson({ type: 'user', text: cleanU });
+          }
+        }
+      }
+
+      while (true) {
+        const sub = accText.slice(actCursor);
+        const aMatch = sub.match(/<ACT>([\s\S]*?)<\/ACT>/i);
+        if (!aMatch) break;
+        actCursor += aMatch.index + aMatch[0].length;
+        if (simulationReady) {
+          const parsedAct = parseJsonSafe(aMatch[1]);
+          if (parsedAct && typeof parsedAct.tool === 'string') {
+            writeNdjson({
+              type: 'act',
+              tool: parsedAct.tool.trim(),
+              args: parsedAct.args && typeof parsedAct.args === 'object' ? parsedAct.args : {},
+            });
+          }
+        }
+      }
+
+      while (sayIndex < 3) {
+        const sub = accText.slice(sayCursor);
+        const sMatch = sub.match(/<SAY>([\s\S]*?)<\/SAY>/i);
+        if (!sMatch) break;
+        sayCursor += sMatch.index + sMatch[0].length;
+        const rawSay = sMatch[1].replace(/\s+/g, ' ').trim();
+        const ttsText = cleanSpeechForOmniVoice(rawSay);
+        const displayText = stripOmniVoiceTagsForDisplay(rawSay);
+        if (ttsText) {
+          writeNdjson({
+            type: 'say',
+            index: sayIndex,
+            mood: currentMood,
+            displayText: displayText || ttsText,
+            ttsText,
+          });
+          sayIndex += 1;
+        }
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        sseBuf += decoder.decode(value, { stream: true });
+        let nl = sseBuf.indexOf('\n');
+        while (nl !== -1) {
+          const line = sseBuf.slice(0, nl).trim();
+          sseBuf = sseBuf.slice(nl + 1);
+          nl = sseBuf.indexOf('\n');
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const chunkObj = JSON.parse(jsonStr);
+            const delta = extractTextFromGeminiCandidate(chunkObj);
+            if (delta) {
+              accText += delta;
+              scanVoiceStream();
+            }
+          } catch {
+            // ignore partial SSE line
+          }
+        }
+      }
+      scanVoiceStream();
+    } catch {
+      // stream closed — flush any remaining sentence fallback below
+    }
+
+    if (!ignored && sayIndex === 0) {
+      const stripped = accText
+        .replace(/<MOOD>[\s\S]*?<\/MOOD>/gi, ' ')
+        .replace(/<USER>[\s\S]*?<\/USER>/gi, ' ')
+        .replace(/<ACT>[\s\S]*?<\/ACT>/gi, ' ')
+        .replace(/<\/?[A-Z]+>/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const ttsFallback = cleanSpeechForOmniVoice(stripped);
+      if (ttsFallback) {
+        if (!moodEmitted) {
+          writeNdjson({ type: 'mood', mood: currentMood });
+        }
+        writeNdjson({
+          type: 'say',
+          index: 0,
+          mood: currentMood,
+          displayText: stripOmniVoiceTagsForDisplay(stripped) || ttsFallback,
+          ttsText: ttsFallback,
+        });
+      }
+    }
+
+    writeNdjson({ type: 'done' });
+    res.end();
+    return;
+  }
+
+  /* ==========================================================================
+     MODE H: MODAL OMNIVOICE PROXY FALLBACK (`mode === "omnivoice_tts"`)
+     Used automatically if a strict client network blocks direct `*.modal.run` calls.
+     ========================================================================== */
+  if (body.mode === 'omnivoice_tts') {
+    const rawText = String(body.text || '').trim().slice(0, 900);
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Missing text' });
+      return;
+    }
+    const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
+      /\/+$/,
+      ''
+    );
+    const mood = normalizeOmniArchetype(body.mood);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 25000);
+    try {
+      const ttsResp = await fetch(`${baseModalUrl}/speak`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: rawText,
+          mood,
+          speed: Number(body.speed) || 1.0,
+          num_step: 14,
+          format: 'mp3',
+        }),
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+      if (!ttsResp.ok) {
+        const detail = await ttsResp.text().catch(() => '');
+        res.status(ttsResp.status).json({ ok: false, error: detail.slice(0, 200) });
+        return;
+      }
+      const audioBuf = Buffer.from(await ttsResp.arrayBuffer());
+      res.setHeader('Content-Type', ttsResp.headers.get('content-type') || 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).send(audioBuf);
+      return;
+    } catch (err) {
+      clearTimeout(timer);
       res.status(502).json({
         ok: false,
         error: err instanceof Error ? err.message : String(err),

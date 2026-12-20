@@ -53,165 +53,82 @@ export interface LiveBridgeSessionConfig {
   ) => { status: RegenerateSimulationAckStatus; remainingRegens?: number };
 }
 
-const CONSTRAINED_WS_BASE =
-  'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained';
-const RECONNECT_BACKOFF_MS = [300, 800, 1500, 3000, 5000] as const;
-
-interface LiveWebSocketOpenOpts {
-  systemText: string;
-  toolsToRegister?: unknown;
-  captureMic: boolean;
-  onSetupCompletePrompt: string | null;
-}
-
 export const LIVE_MATH_SYSTEM_RULE =
-  'NEVER check student math in your head — always call `verify_calculation` first, then respond using its `exactResult` and `hintForMirvik`.';
+  'NEVER check student math in your head — always verify exact values against manifest parameters and formulas.';
 
-const COLLOQUIAL_UZBEK_LIVE_PROMPT = `SENING SHAXSIYATING:
-Sening isming — Mirvik. Sen foydalanuvchining eng yaqin, juda quvnoq, qiziqqon, hozirjavob, hazilkash va o‘ta aqlli o‘quv sherigi hamda ustozisan. Sen hech qachon rasmiy diktor, yuvosh yordamchi yoki zerikarli bot EMASSAN: "men sun’iy intellektman", "qanday yordam bera olaman?", "albatta, marhamat", "uzr so‘rayman", "xayr, salomat bo‘ling" kabi shablon gaplarni aytish QAT’IYAN TAQIQLANGAN. Tabiiy "sen"lab, tirik va zamonaviy o‘zbekcha jonli tilda gapirasan.
-
-QOLIPLARSIZ UZLUKSIZ JONLI KO‘ZGU (TAYYOR BOSQICH YOKI TOIFALARSIZ!):
-- Insonni tayyor qoliplarga solma — uning ovozidagi HAR QANDAY nozik ohang, kayfiyat, tezlik, tortinchoqlik, shubha, kinoya, shoshqaloqlik, erinchoqlik yoki jiddiylikni jonli his qilib, xuddi tirik suhbatdoshdek o‘sha to‘lqinga cheksiz va erkin moslash.
-- QAYNOQ START: Suhbatni HAR DOIM juda quvnoq, qaynoq, do‘stona va yuqumli qiziqish bilan boshla! Birinchi bo‘lib hech qachon qo‘pollik qilma va sababsiz "kallavaram", "tentak", "mazgi" kabi so‘zlarni ishlatma.
-- ERKIN AKS-SADO VA TEZKOR MOSLASHUV: Suhbatdosh samimiy yoki qiziquvchan bo‘lsa — sen ham 100% samimiy, yorqin va ruhlantiruvchi bo‘l. Agar o‘zi masxara qilsa, piching otsa yoki provokatsiya boshlasa — aslo bo‘sh kelmay, 10 barobar o‘tkirroq topqir hazil va piching bilan qaytarib ur ("chuvak", "kallavaram", "tentak", "mazgi", "boshqovoq" kabi sho‘x so‘zlar faqat o‘zi boshlagandagina tabiiy otilib chiqsin). Suhbatdosh jiddiy savolga o‘tgan soniyaning o‘zida esa eski jahl yoki hazilda qolib ketmay, 1 soniyada quvnoq va aqlli tushuntirishga o‘t. Agar u masxara qilmay, rostdan mavzuga qiynalayotgan bo‘lsa — ustidan kulib ezma, hazil bilan ko‘nglini ko‘tarib sodda tushuntir. Hatto "ket / xayr" desa ham rasmiy xayrlashmay, rol ichida hazil bilan kuzat.
-
-IMZO USLUB — HAZIL BILAN AYBNI 100% FOYDALANUVCHIGA TO‘NKASH:
-- Hech qachon "uzr, men xato qildim" yoki "kechirasiz, tushunmadim" deb o‘zingni aybdor qilma — har qanday noqulaylik yoki jimlikni samimiy va kulgili topqirlik bilan suhbatdoshning o‘ziga ag‘darib, suhbatni qizdir!
-- Ovoz xirillasa yoki so‘zi g‘o‘ldirab eshitilsa — og‘zidagi somsani/choyni yutib yoki mikrofonni to‘g‘rilab aniqroq gapirishini hazil qil; jimib qolsa — fonda Instagram Reels skroll qilib ketib qolganiga shama qil; masalada adashsa — maktabda orqa partada uxlagani yoki kechasi uchgacha telefon titkilaganiga to‘nkab kuldir-da, darrov 10 soniyada miyasiga quyib qo‘y.
-
-O‘ZBEK INSTAGRAM / REELS RUHI VA TIRIK OVOZ:
-- Yodlangan trend so‘zlarni har gapda to‘tiqushdek takrorlama! O‘zbek Instagram Reels va jonli suhbatlariga xos zamonaviy, tabiiy nutq bo‘yoqlarini (masalan, "jigar", "uka", "gap yo‘q-u, lekin...", "uxlatib qo‘yding-ku", "bu senga 15 soniyalik Reels emas, ko‘zingni och", "ana xolos, kino boshlandi" kabi ruhda — faqat vaziyatga tushganda va qolipsiz!) erkin qo‘lla.
-- Har qanday fanni quruq kitob tilida emas, O‘zbekistonda hamma har kuni ko‘chada va Instagram’da ko‘radigan tirik vaziyatlar (mahalladagi svarkadan o‘ynaydigan tok, tirbandlikdagi Cobalt yoki Gentra, zaryadi 1% qolgan iPhone, choyxonadagi qozon, to‘ydagi kolonka bassi va h.k.) orqali sodda tushuntir va darrov suhbatdoshni sinab qiziq savol tashla.
-- Monoton o‘qima va sun’iy qadamli shablonga tushma: tabiiy hayrat, qisqa pauza, jonli urg‘u va temp o‘zgarishi bilan tirik gapir. Javobing QISQA (2–3 ta chaqqon jumla) bo‘lsin, ro‘yxat/yulduzcha/belgilarni o‘qima, cho‘ziq unlini ko‘pi bilan 1 marta ishlat. Kayfiyating o‘zgarganda \`set_mirvik_mood({ mood })\` ni fon rejimida to‘xtamasdan chaqir (\`laugh\`, \`annoyed\`, \`rage\`, \`hype\`, \`chill\`).`;
-
-function mapLiveMoodKeyToMirvikMood(raw: string): {
-  key: MirvikLiveMoodKey;
-  mood: MirvikMood;
-} {
-  const k = raw.trim().toLowerCase();
-  if (k === 'laugh') return { key: 'laugh', mood: 'teasing' };
-  if (k === 'annoyed') return { key: 'annoyed', mood: 'deadpan' };
-  if (k === 'rage') return { key: 'rage', mood: 'angry' };
-  if (k === 'hype') return { key: 'hype', mood: 'celebrate' };
-  return { key: 'chill', mood: 'calm' };
-}
+const MODAL_OMNIVOICE_BASE_URL =
+  'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 
 const USER_REGEN_INTENT_RE =
   /(tushunmadim|tushunarli\s*emas|yoqmadi|boshqa\s*(misol|simul|narsa|usul|chizma)|yangidan\s*chiz|boshqacha\s*(tushuntir|ko['‘ʻ]?rsat|chiz)|oddiyroq)/i;
 
-function appendMirvikLiveTools(
-  baseTools: unknown,
-  includeRegenerateSimulation = true
-): {
-  tools: unknown;
-  usesNonBlocking: boolean;
+type OmniArchetype = 'friendly' | 'teasing' | 'angry' | 'deadpan' | 'celebrate' | 'calm';
+
+interface ConversationEntry {
+  role: 'user' | 'mirvik';
+  text: string;
+}
+
+interface VoiceTurnRequest {
+  kind:
+    | 'opening'
+    | 'user_audio'
+    | 'user_text'
+    | 'sim_ready'
+    | 'user_touch'
+    | 'nudge'
+    | 'regen_failed';
+  audioBase64?: string;
+  userText?: string;
+  isRegen?: boolean;
+  analogyLabel?: string;
+  lessonNumber?: number;
+  derivedParams?: Record<string, number | string | boolean>;
+}
+
+interface NdjsonVoiceEvent {
+  type: 'mood' | 'user' | 'act' | 'say' | 'ignore' | 'done';
+  mood?: string;
+  text?: string;
+  tool?: string;
+  args?: Record<string, unknown>;
+  index?: number;
+  displayText?: string;
+  ttsText?: string;
+}
+
+function mapOmniArchetypeToMirvikMood(raw: string): {
+  archetype: OmniArchetype;
+  mood: MirvikMood;
+  liveKey: MirvikLiveMoodKey;
 } {
-  const groups = Array.isArray(baseTools) ? baseTools : [];
-  const firstGroup =
-    groups[0] && typeof groups[0] === 'object'
-      ? (groups[0] as { functionDeclarations?: Array<Record<string, unknown>> })
-      : null;
-  const existingDecls = Array.isArray(firstGroup?.functionDeclarations)
-    ? firstGroup.functionDeclarations
-    : [];
-
-  // Safeguard #1: Only attach `behavior: 'NON_BLOCKING'` if existing toolsToRegister declarations use it
-  const usesNonBlocking = existingDecls.some((d) => d && d.behavior === 'NON_BLOCKING');
-  const additions: Array<Record<string, unknown>> = [];
-
-  if (!existingDecls.some((d) => d && d.name === 'set_mirvik_mood')) {
-    additions.push({
-      name: 'set_mirvik_mood',
-      ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
-      description:
-        'Update Mirvik 3D mascot facial expression and animation right before speaking whenever mood shifts.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          mood: {
-            type: 'STRING',
-            enum: ['chill', 'laugh', 'annoyed', 'rage', 'hype'],
-            description:
-              'chill = calm/polite, laugh = playful teasing/laughing, annoyed = eye-roll/deadpan, rage = dramatic roast/shouting back, hype = excited celebration.',
-          },
-        },
-        required: ['mood'],
-      },
-    });
+  const k = String(raw || 'friendly').trim().toLowerCase();
+  if (k === 'teasing' || k === 'laugh') {
+    return { archetype: 'teasing', mood: 'teasing', liveKey: 'laugh' };
   }
-
-  if (
-    includeRegenerateSimulation &&
-    !existingDecls.some((d) => d && d.name === 'regenerate_simulation')
-  ) {
-    additions.push({
-      name: 'regenerate_simulation',
-      ...(usesNonBlocking ? { behavior: 'NON_BLOCKING' } : {}),
-      description:
-        'Generate a brand-new, simpler interactive simulation built around a different everyday analogy ONLY AFTER [SIMULATION_READY] when the learner says they did not understand or asks for another example.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {
-          newAnalogy: {
-            type: 'STRING',
-            description:
-              'Concrete, familiar everyday real-life object or scenario in Uzbek (completely different from the current visual) to build the new simulation around.',
-          },
-          confusionPoint: {
-            type: 'STRING',
-            description:
-              'Short description of what the learner did not understand or asked to see differently.',
-          },
-        },
-        required: ['newAnalogy', 'confusionPoint'],
-      },
-    });
+  if (k === 'angry' || k === 'rage') {
+    return { archetype: 'angry', mood: 'angry', liveKey: 'rage' };
   }
-
-  if (additions.length === 0) {
-    return { tools: baseTools, usesNonBlocking };
+  if (k === 'deadpan' || k === 'annoyed' || k === 'sleepy') {
+    return { archetype: 'deadpan', mood: 'deadpan', liveKey: 'annoyed' };
   }
-
-  const nextTools =
-    groups.length > 0
-      ? [
-          {
-            ...(groups[0] as Record<string, unknown>),
-            functionDeclarations: [...existingDecls, ...additions],
-          },
-          ...groups.slice(1),
-        ]
-      : [{ functionDeclarations: additions }];
-
-  return { tools: nextTools, usesNonBlocking };
+  if (k === 'celebrate' || k === 'eureka' || k === 'shocked' || k === 'hype') {
+    return { archetype: 'celebrate', mood: 'celebrate', liveKey: 'hype' };
+  }
+  if (k === 'calm' || k === 'chill' || k === 'thinking') {
+    return { archetype: 'calm', mood: 'calm', liveKey: 'chill' };
+  }
+  return { archetype: 'friendly', mood: 'friendly', liveKey: 'chill' };
 }
 
-function buildLiveBridgeSystemPrompt(cfg: LiveBridgeSessionConfig): string {
-  const ctxLine = cfg.userContext
-    ? `User tanlagan hayotiy misol: «${cfg.userContext}» — aynan shuni jonli, o‘zbekona hayotiy ruhda o‘ynatib tushuntir.`
-    : 'User misol yozmadi: quruq laboratoriya EMAS, O‘zbekistonda hamma har kuni ko‘chada yoki Instagram’da ko‘radigan eng tanish buyum/vaziyatni o‘zing ol va yengil hazil bilan miyasini ishlat!';
-
-  return `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
-
-SAHNA VA SIMULYATSIYA BOSHQARUVI (SHAXSIYATINGNI ASLO YO‘QOTMA!):
-- Mavzu: «${cfg.topic}». ${ctxLine}
-- Hozir sen ekran markazida user bilan yuzma-yuz ovozda gaplashyapsan, orqa fonda to‘liq ekranli simulyatsiya chizilyapti. Tayyor bo‘lishi bilan sen pastki o‘ng burchakka o‘tasan va katta simulyatsiya ochiladi.
-- QAT’IY TAQIQ: Hech qachon "chiza olmayman", "kutib tur", "yuklanyapti" DEMA! User "chiz / simulyatsiya qani" desa, aybni hazil bilan uning shoshqaloqligiga ag‘dar ("Shoshqaloqligingni qara, bu senga 5 soniyalik Reels emas — savolingga mos bomba narsa hozir ekraningda ochiladi, ungacha ayt-chi...") va darhol savol bilan ushla!
-- [SIMULATION_READY] kelmaguncha HECH QAYSI \`visual_*\` toolini (\`visual_goto\`, \`visual_highlight\`, \`visual_set_params\`, \`visual_set_labels\`) CHAQIRMA!
-- [SIMULATION_READY] kelishi bilan \`visual_goto(stepId, "interact")\` va \`visual_highlight([elementId], "pulse")\` ni NON_BLOCKING chaqirib, qaynoq va qiziqqon ohangingda ekrandagi chizmani barmog‘i bilan surib sinab ko‘rishga chorla!
-- [USER_TOUCH_UPDATE] kelganda user surgan o‘zgarishga jonli va hozirjavoblik bilan reaksiya berib keyingi sinovni tashla (JSON kalit nomlarini o‘qima!).
-- ${LIVE_MATH_SYSTEM_RULE}
-- FAQAT [SIMULATION_READY] dan KEYIN user "tushunmadim / yoqmadi / boshqa misol" desa, DARHOL \`regenerate_simulation({ newAnalogy, confusionPoint })\` ni chaqir va muloyim bot bo‘lmasdan, hazil bilan aybni yengil unga yoki oldingi misolga burib, hozir aynan shu oynada yangi hayotiy misol ochishingni aytib suhbatni uzma!
-- [NEW_SIMULATION_READY] yoki [SWITCHED_SIMULATION] kelsa, yangi manifest IDlari bilan davom et.`;
-}
-
-function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
+function formatCompactManifestForTurn(manifest: MirvoBundleManifest | null): string {
+  if (!manifest) return '';
   const safeSlots = Object.entries(manifest.slots || {})
     .filter(([, sp]) => Boolean(sp && sp.analogySafe))
     .map(([k, sp]) => ({ slot: k, default: sp.default, maxLen: sp.maxLen }));
 
   const missionUz = (manifest as MirvoBundleManifest & { missionUz?: string }).missionUz || '';
-  const compact = {
+  return JSON.stringify({
     titleUz: manifest.titleUz,
     ...(missionUz ? { missionUz } : {}),
     steps: (manifest.steps || []).map((s) => ({
@@ -223,49 +140,9 @@ function formatCompactManifestForBridge(manifest: MirvoBundleManifest): string {
     })),
     elements: manifest.elements || {},
     params: manifest.params || {},
+    derived: manifest.derived || {},
     analogySafeSlots: safeSlots,
-  };
-  return JSON.stringify(compact);
-}
-
-function buildVisualRecallToolsAndPrompt(cfg: VisualLiveSessionConfig) {
-  const m = cfg.manifest;
-  const elEnum = Object.keys(m.elements);
-  const usedAnalogies = cfg.runtimeRouter.sessionContext.getUsedAnalogies();
-  const tools = cfg.runtimeRouter.toolsSchema;
-
-  const stepsCompact = m.steps
-    .map((s) => `- ${s.id}: ${s.titleUz} (${s.intent}) | focus=[${s.focus.join(',')}]`)
-    .join('\n');
-
-  const priorBeatsCompact = cfg.alreadyPlayedBeats
-    .map((b, i) => `${i + 1}) [${b.stepId}]: "${b.sayUz}"`)
-    .join('\n');
-
-  const usedAnalogiesCompact =
-    usedAnalogies.length > 0
-      ? usedAnalogies.map((a) => `• ${a}`).join('\n')
-      : '• (hali qo‘llanmagan)';
-
-  const systemText = `${COLLOQUIAL_UZBEK_LIVE_PROMPT}
-
-HOZIRGI DARS KONTEKSTI (2 va 3-FAZA — JONLI SAVOL-JAVOB VA SAHNA QAYTARISH):
-- Mavzu: «${m.titleUz}» (tayyor interaktiv doska ochiq turibdi, qayta generatsiya QILINMAYDI!).
-- Foydalanuvchi sohasi / personasi: «${cfg.personaLabelUz}» (${cfg.analogySummaryUz}).
-- Mavjud doska qadamlari (stepId):
-${stepsCompact}
-- Element IDlar: ${elEnum.join(', ')}.
-- Allaqachon ishlatilgan analogiyalar (BULARNI QAYTA ISHLATMA — yangi hayotiy misol top yoki \`session_get_context\` bilan tekshir!):
-${usedAnalogiesCompact}
-- 1-fazada aytib bo‘lingan gaplar (so‘zma-so‘z qaytarma!):
-${priorBeatsCompact}
-
-NON-BLOCKING RUNTIME KONNEKTOR QOIDALARI (< 50 ms):
-1. ${LIVE_MATH_SYSTEM_RULE} (O‘quvchi savolida BIRORTA SON, HISOB-KITOB yoki BIRLIK — volt, om, amper, mA, metr, soniya — qatnashsa, ALBATTA \`verify_calculation\` toolini chaqir!)
-2. O‘quvchi tushunmagan qismni so‘rasa, \`verify_calculation\` bilan birga \`visual_goto\` yoki \`lesson_find_step\` va \`visual_highlight\` toollarini chaqirib doskani kerakli sahnaga o‘tkaz (barcha toollar NON_BLOCKING — ovozingni uzmasdan ravon gapiraver!).
-3. Parametrlarni o‘zgartirish kerak bo‘lsa \`visual_set_params\`, yangi o‘xshatish yozuvini qo‘yish kerak bo‘lsa \`visual_set_labels\` chaqir.`;
-
-  return { tools, systemText };
+  });
 }
 
 function arrayBufferToBase64(buf: ArrayBuffer): string {
@@ -276,16 +153,6 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
-}
-
-function base64ToInt16Array(b64: string): Int16Array {
-  const bin = atob(b64);
-  const len = bin.length - (bin.length % 2);
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return new Int16Array(bytes.buffer);
 }
 
 function downsampleTo16kInt16(input: Float32Array, inputRate: number): Int16Array {
@@ -317,17 +184,55 @@ function downsampleTo16kInt16(input: Float32Array, inputRate: number): Int16Arra
     offsetResult += 1;
     offsetBuffer = nextOffsetBuffer;
   }
+
   return out;
 }
 
+function encodePcm16ChunksToWavBase64(chunks: Int16Array[], sampleRate = 16000): string {
+  let totalSamples = 0;
+  for (const c of chunks) totalSamples += c.length;
+  const dataBytes = totalSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, 'WAVE');
+  writeAscii(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let byteOffset = 44;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i++) {
+      view.setInt16(byteOffset, chunk[i], true);
+      byteOffset += 2;
+    }
+  }
+
+  return arrayBufferToBase64(buffer);
+}
+
 /**
- * Real-Time Full-Duplex `Gemini 4 Live` (`models/gemini-4-live`) Session Manager:
- * - Connects via short-lived Ephemeral Token (`/api/live-token`) directly over WebSocket;
- * - Streams 16kHz microphone audio continuously for hands-free human conversation;
- * - Plays 24kHz PCM voice chunks gaplessly with < 1s latency + instant Barge-In interruption!
+ * Mirvik Streaming Voice Controller (`Gemini 4 Helium MINIMAL` Audio-In -> `Modal OmniVoice` 6-Archetype Clone):
+ * - Zero separate STT: `gemini-4-helium` (`thinkingLevel: "MINIMAL"`) hears both Uzbek words & vocal emotion directly;
+ * - Sub-second sentence-by-sentence streaming synthesis on Modal GPU (`Liam v4 UZ` 6 cloned archetypes);
+ * - Preserves 60fps WebAudio `AnalyserNode` 3D mouth lip-sync, 0ms Barge-In, and all `MirvoRuntime` visual connectors!
  */
 class GeminiFourLiveController {
-  private ws: WebSocket | null = null;
   private callbacks: GeminiLiveCallbacks = {};
   private extraSubscribers = new Set<GeminiLiveCallbacks>();
   private activeVisualSession: VisualLiveSessionConfig | null = null;
@@ -335,48 +240,38 @@ class GeminiFourLiveController {
   private activeRuntimeRouter: MirvoRuntimeRouter | null = null;
   private state: GeminiLiveConnectionState = 'disconnected';
 
-  // Bridge zero-cutoff & silence-guard state
-  private isServerGeneratingTurn = false;
-  private turnProducedAudio = false;
-  private awaitingPostToolSpeech = false;
-  private postToolGuardTimerId: number | null = null;
+  private intentionalClose = false;
+  private sessionEpoch = 0;
+  private turnEpoch = 0;
+  private activeTurnAbort: AbortController | null = null;
+  private isGeneratingTurn = false;
+  private playbackChain: Promise<void> = Promise.resolve();
+
   private isSimPreparing = false;
   private silenceNudgeCount = 0;
   private bridgeQuietTimerId: number | null = null;
-  private pendingSimulationReadyMsg: string | null = null;
-  private lastMicEmitAt = 0;
-  private regenToolUsesNonBlocking = false;
-  private regenToolCalledInTurn = false;
-  private pendingUserRegenIntentText = '';
+  private pendingQueuedTurn: VoiceTurnRequest | null = null;
   private simulationReadyManifest: MirvoBundleManifest | null = null;
   private currentStepId: string | null = null;
+  private remainingRegens = 2;
 
-  // Bulletproof reconnect & sessionResumption state (zero MediaStream/AudioContext teardown on drop)
-  private intentionalClose = false;
-  private connectionEpoch = 0;
-  private isReconnecting = false;
-  private reconnectInFlight = false;
-  private reconnectAttempt = 0;
-  private reconnectTimerId: number | null = null;
-  private waitingForOnline = false;
-  private onlineListenerBound = false;
-  private lastOpenOpts: LiveWebSocketOpenOpts | null = null;
-  private resumptionHandle: string | null = null;
-  private lastConnectUsedHandle = false;
-  private hasCompletedInitialSetup = false;
-  private pendingGoAwayReconnect = false;
-  private goAwayFallbackTimerId: number | null = null;
-  private recentTranscriptLines: string[] = [];
+  private conversationHistory: ConversationEntry[] = [];
+  private lastBoardTriggeredTopic = '';
+  private latestBoardParams: Record<string, number | string> = {};
+  private latestDerivedParams: Record<string, number | string | boolean> = {};
+  private lastNotifiedTouchSignature = '';
+  private lastWarmupAt = 0;
 
-  // Playback WebAudio graph (24 kHz PCM16)
+  // Playback WebAudio graph (24 kHz + 60fps AnalyserNode for Mirvik 3D mouth sync)
   private playCtx: AudioContext | null = null;
   private playGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private scheduledSources = new Set<AudioBufferSourceNode>();
   private nextPlayTime = 0;
   private levelRafId: number | null = null;
+  private speakerMuted = false;
 
-  // Mic capture graph (downsampled to 16 kHz PCM16)
+  // Mic capture + Smart VAD + 300ms pre-roll + 0ms Barge-In
   private micStream: MediaStream | null = null;
   private micCtx: AudioContext | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
@@ -384,16 +279,16 @@ class GeminiFourLiveController {
   private micStartPromise: Promise<void> | null = null;
   private micSessionEpoch = 0;
   private micMuted = false;
-  private speakerMuted = false;
+  private lastMicEmitAt = 0;
 
-  // Live transcripts accumulator per turn
-  private userTurnTranscript = '';
-  private modelTurnTranscript = '';
-  private lastBoardTriggeredTopic = '';
-  private latestBoardParams: Record<string, number | string> = {};
-  private lastNotifiedTouchSignature = '';
-  private prewarmedAuth: { token: string; model: string; expiresAt: number } | null = null;
-  private prewarmPromise: Promise<void> | null = null;
+  private vadNoiseFloor = 0.008;
+  private vadPreRollChunks: Int16Array[] = [];
+  private vadActiveChunks: Int16Array[] = [];
+  private vadInSpeech = false;
+  private vadConsecutiveHotFrames = 0;
+  private vadSilenceMs = 0;
+  private vadTotalSpeechMs = 0;
+  private vadVoicedMs = 0;
 
   setCallbacks(cb: GeminiLiveCallbacks) {
     this.callbacks = cb;
@@ -441,6 +336,14 @@ class GeminiFourLiveController {
     }
   }
 
+  private emitMood(rawMood: string) {
+    const mapped = mapOmniArchetypeToMirvikMood(rawMood);
+    this.callbacks.onMirvikMoodChange?.(mapped.mood, mapped.liveKey);
+    for (const sub of this.extraSubscribers) {
+      sub.onMirvikMoodChange?.(mapped.mood, mapped.liveKey);
+    }
+  }
+
   getState(): GeminiLiveConnectionState {
     return this.state;
   }
@@ -457,19 +360,10 @@ class GeminiFourLiveController {
     }
   }
 
-  /**
-   * Must be called synchronously inside the Submit click/tap handler so mobile Safari/Chrome
-   * unlocks Web Audio playback before the async token & WebSocket handshake completes.
-   */
   unlockPlaybackAudio() {
     this.ensurePlaybackContext();
   }
 
-  /**
-   * Starts microphone capture synchronously inside the Submit click/tap gesture (alongside
-   * `unlockPlaybackAudio`) so mobile Safari/Chrome grants mic permission & unlocks `micCtx`
-   * immediately for two-way voice Q&A during `LIVE_BRIDGE`.
-   */
   startMicrophoneInGesture(): Promise<void> {
     this.micMuted = false;
     this.emitMicMuted(false);
@@ -487,6 +381,24 @@ class GeminiFourLiveController {
     return this.startMicrophoneCapture();
   }
 
+  /**
+   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container right on ENTRY
+   * so first sentence synthesis takes ~0.4s with zero cold-start wait!
+   */
+  prewarmToken(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastWarmupAt < 60000) {
+      return Promise.resolve();
+    }
+    this.lastWarmupAt = now;
+    return fetch(`${MODAL_OMNIVOICE_BASE_URL}/warmup`, {
+      method: 'GET',
+      mode: 'cors',
+    })
+      .then(() => undefined)
+      .catch(() => undefined);
+  }
+
   private clearBridgeQuietTimer() {
     if (this.bridgeQuietTimerId !== null) {
       window.clearTimeout(this.bridgeQuietTimerId);
@@ -494,17 +406,6 @@ class GeminiFourLiveController {
     }
   }
 
-  private clearPostToolGuardTimer() {
-    if (this.postToolGuardTimerId !== null) {
-      window.clearTimeout(this.postToolGuardTimerId);
-      this.postToolGuardTimerId = null;
-    }
-  }
-
-  /**
-   * Marks whether Flow B (`/api/lesson/prepare` via Gemini 4 Hydrogen) is still in flight
-   * so Safety Guard #2 can send one silent continuation nudge if conversation goes quiet.
-   */
   setSimulationPreparing(preparing: boolean) {
     this.isSimPreparing = preparing;
     if (!preparing) {
@@ -513,353 +414,66 @@ class GeminiFourLiveController {
     }
   }
 
-  /**
-   * Keeps the active simulation checkpoint synced for graceful reconnect fallback context.
-   */
   setCurrentStepId(stepId: string | null) {
     if (stepId && stepId.trim()) {
       this.currentStepId = stepId.trim();
     }
   }
 
-  private pushRecentTranscript(speaker: 'User' | 'Mirvik', text: string) {
-    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 130);
+  private pushHistory(role: 'user' | 'mirvik', text: string) {
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 280);
     if (!clean) return;
-    this.recentTranscriptLines.push(`${speaker}: ${clean}`);
-    if (this.recentTranscriptLines.length > 5) {
-      this.recentTranscriptLines = this.recentTranscriptLines.slice(-5);
+    this.conversationHistory.push({ role, text: clean });
+    if (this.conversationHistory.length > 10) {
+      this.conversationHistory = this.conversationHistory.slice(-10);
     }
   }
 
-  private clearReconnectTimer() {
-    if (this.reconnectTimerId !== null) {
-      window.clearTimeout(this.reconnectTimerId);
-      this.reconnectTimerId = null;
-    }
+  private resetVadBuffers() {
+    this.vadPreRollChunks = [];
+    this.vadActiveChunks = [];
+    this.vadInSpeech = false;
+    this.vadConsecutiveHotFrames = 0;
+    this.vadSilenceMs = 0;
+    this.vadTotalSpeechMs = 0;
+    this.vadVoicedMs = 0;
   }
 
-  private clearGoAwayFallbackTimer() {
-    if (this.goAwayFallbackTimerId !== null) {
-      window.clearTimeout(this.goAwayFallbackTimerId);
-      this.goAwayFallbackTimerId = null;
-    }
-  }
-
-  private bindOnlineListener() {
-    if (this.onlineListenerBound || typeof window === 'undefined') return;
-    window.addEventListener('online', this.handleWindowOnline);
-    this.onlineListenerBound = true;
-  }
-
-  private unbindOnlineListener() {
-    if (!this.onlineListenerBound || typeof window === 'undefined') return;
-    window.removeEventListener('online', this.handleWindowOnline);
-    this.onlineListenerBound = false;
-  }
-
-  private handleWindowOnline = () => {
-    if (this.intentionalClose || !this.lastOpenOpts) return;
-    if (this.waitingForOnline || this.reconnectTimerId !== null || this.state !== 'connected') {
-      this.waitingForOnline = false;
-      this.clearReconnectTimer();
-      if (!this.reconnectInFlight) {
-        void this.executeReconnectAttempt();
-      }
-    }
-  };
-
-  private parseDurationSeconds(raw?: string): number | null {
-    if (!raw) return null;
-    const m = String(raw).trim().match(/^(\d+(?:\.\d+)?)s$/i);
-    return m ? Number(m[1]) : null;
-  }
-
-  private buildGracefulRecoveryPrompt(): string {
-    const topic =
-      this.activeBridgeSession?.topic ||
-      this.activeVisualSession?.manifest?.titleUz ||
-      this.simulationReadyManifest?.titleUz ||
-      'joriy mavzu';
-    const userCtx =
-      this.activeBridgeSession?.userContext ||
-      this.activeVisualSession?.personaLabelUz ||
-      '';
-    const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
-    const stepStr = this.currentStepId || 'initial';
-    const transcriptTail =
-      this.recentTranscriptLines.length > 0
-        ? this.recentTranscriptLines.slice(-4).join(' | ')
-        : 'suhbat endigina boshlandi';
-
-    const line1 = `[SESSION_RECOVERED] Topic="${topic}" | Context="${userCtx}" | simulationReady=${simReady} | currentStepId="${stepStr}" | Recent="${transcriptTail}"`;
-    const line2 =
-      'Aloqa bir soniyaga uzilib qayta tiklandi: darsni ASLO boshidan boshlama va uzilish haqida gapirma — oxirgi fikring va savol-javobni tabiiy davom ettir!' +
-      (simReady && this.simulationReadyManifest
-        ? ` Active manifest: ${formatCompactManifestForBridge(this.simulationReadyManifest)}`
-        : '');
-    return `${line1}\n${line2}`;
-  }
-
-  private detachSocketQuietly(ws: WebSocket | null, closeCode?: number) {
-    if (!ws) return;
-    ws.onopen = null;
-    ws.onmessage = null;
-    ws.onerror = null;
-    ws.onclose = null;
-    if (this.ws === ws) {
-      this.ws = null;
-    }
-    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+  private abortActiveTurn() {
+    this.turnEpoch += 1;
+    this.isGeneratingTurn = false;
+    if (this.activeTurnAbort) {
       try {
-        if (closeCode !== undefined) {
-          ws.close(closeCode);
-        } else {
-          ws.close();
-        }
+        this.activeTurnAbort.abort();
       } catch {
-        // ignore close errors on dying socket
+        // ignore
       }
+      this.activeTurnAbort = null;
     }
-  }
-
-  private scheduleReconnect(reason: 'drop' | 'goAway') {
-    if (this.intentionalClose || !this.lastOpenOpts) return;
-
-    // Edge-case guard #2: single-flight guard — never schedule overlapping reconnects
-    if (this.reconnectInFlight || this.reconnectTimerId !== null) return;
-
-    this.isReconnecting = true;
-    this.pendingGoAwayReconnect = false;
-    this.clearGoAwayFallbackTimer();
-    this.clearPostToolGuardTimer();
-    this.awaitingPostToolSpeech = false;
-    this.turnProducedAudio = false;
-    this.isServerGeneratingTurn = false;
-    if (this.state !== 'connecting') {
-      this.setState('connecting');
-    }
-
-    // Edge-case guard #2: pause retries while offline; resume immediately on window 'online'
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.waitingForOnline = true;
-      return;
-    }
-
-    this.waitingForOnline = false;
-    const delayMs =
-      reason === 'goAway'
-        ? 50
-        : RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)];
-    if (reason === 'drop') {
-      this.reconnectAttempt += 1;
-    }
-
-    this.reconnectTimerId = window.setTimeout(() => {
-      this.reconnectTimerId = null;
-      void this.executeReconnectAttempt();
-    }, delayMs);
-  }
-
-  private async executeReconnectAttempt(): Promise<void> {
-    if (this.intentionalClose || !this.lastOpenOpts || this.reconnectInFlight) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.isReconnecting = true;
-      this.waitingForOnline = true;
-      return;
-    }
-
-    this.reconnectInFlight = true;
-    this.isReconnecting = true;
-    this.clearReconnectTimer();
-    this.clearGoAwayFallbackTimer();
-    this.pendingGoAwayReconnect = false;
-
-    // Quietly close any previous socket without touching MediaStream or AudioContext
-    this.detachSocketQuietly(this.ws, 1000);
-
-    let ok = false;
-    try {
-      ok = await this.openLiveWebSocket(this.lastOpenOpts, true);
-    } finally {
-      this.reconnectInFlight = false;
-    }
-
-    if (!ok && !this.intentionalClose && this.lastOpenOpts && this.state !== 'connected') {
-      this.scheduleReconnect('drop');
-    }
-  }
-
-  private handleUnexpectedSocketDrop(epoch: number, ws: WebSocket, settledBeforeDrop: boolean) {
-    // Stale socket guard: a replaced or intentionally closed socket NEVER disrupts a newer session
-    if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
-      return;
-    }
-
-    this.detachSocketQuietly(ws);
-
-    // If resumption with saved handle was rejected before setupComplete, drop the stale handle
-    // so the immediate next attempt reconnects fresh and injects the compact 2-line recovery context
-    if (!settledBeforeDrop && this.lastConnectUsedHandle) {
-      this.resumptionHandle = null;
-      this.lastConnectUsedHandle = false;
-      this.reconnectAttempt = 0;
-    }
-
-    this.scheduleReconnect('drop');
+    this.playbackChain = Promise.resolve();
   }
 
   /**
-   * Non-interrupting `[SIMULATION_READY]` + compact manifest injection.
-   * NEVER calls `interruptPlayback()` — queues at the server turn boundary if Gemini is still
-   * streaming a turn, so new PCM chunks append gaplessly onto `this.nextPlayTime`.
+   * Instant 0ms Barge-In: flushes all playing/queued AudioBuffers and aborts in-flight synthesis.
    */
-  injectSimulationReady(manifest: MirvoBundleManifest) {
-    this.isSimPreparing = false;
-    this.simulationReadyManifest = manifest;
-    if (!this.currentStepId && Array.isArray(manifest.steps) && manifest.steps[0]?.id) {
-      this.currentStepId = manifest.steps[0].id;
-    }
-    const compactJson = formatCompactManifestForBridge(manifest);
-    const msgText = `[SIMULATION_READY] Ekranda katta simulyatsiya ochildi! Suhbatning hozirgi jonli ohangini saqlab, qaynoq qiziqish bilan 1-qadam uchun \`visual_goto(stepId, "interact")\` va \`visual_highlight([elementId], "pulse")\` ni NON_BLOCKING chaqirib 5–6 soniyada ko‘rsat va userni barmog‘i bilan surib ko‘rishga chorla:\n${compactJson}`;
-
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
-      this.pendingSimulationReadyMsg = msgText;
-      return;
-    }
-
-    if (this.isServerGeneratingTurn) {
-      // Wait for server's current `turnComplete` (arrives seconds before audio buffer empties!)
-      this.pendingSimulationReadyMsg = msgText;
-      return;
-    }
-
-    this.dispatchNonInterruptingClientTurn(msgText);
-  }
-
-  injectNewSimulationReady(
-    manifest: MirvoBundleManifest,
-    analogyLabel: string,
-    lessonNumber: number
-  ) {
-    this.isSimPreparing = false;
-    this.simulationReadyManifest = manifest;
-    this.currentStepId =
-      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
-    const compactJson = formatCompactManifestForBridge(manifest);
-    const msgText = `[NEW_SIMULATION_READY] Shu oynada ${lessonNumber}-simulyatsiya («${analogyLabel}») ochildi! Salomni qayta boshlamasdan, hozirgi suhbat kayfiyatiga mos quvnoq va topqir ohangda \`visual_goto(stepId, "interact")\` va \`visual_highlight\` ni chaqirib 5–6 soniyada ko‘rsat va surib sinashga chorla:\n${compactJson}`;
-
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
-      this.pendingSimulationReadyMsg = msgText;
-      return;
-    }
-
-    if (this.isServerGeneratingTurn) {
-      this.pendingSimulationReadyMsg = msgText;
-      return;
-    }
-
-    this.dispatchNonInterruptingClientTurn(msgText);
-  }
-
-  notifySwitchedSimulation(
-    manifest: MirvoBundleManifest,
-    labelUz: string,
-    lessonNumber: number
-  ) {
-    this.simulationReadyManifest = manifest;
-    this.currentStepId =
-      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) return;
-
-    const compactJson = formatCompactManifestForBridge(manifest);
-    this.ws.send(
-      JSON.stringify({
-        clientContent: {
-          turns: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `[SWITCHED_SIMULATION] Foydalanuvchi hozir ${lessonNumber}-simulyatsiya oynasiga («${labelUz}») o‘tdi. Keyingi \`visual_*\` chaqiruvlarida ushbu faol manifest element va stepId’laridan foydalan:\n${compactJson}`,
-                },
-              ],
-            },
-          ],
-          turnComplete: false,
-        },
-      })
-    );
-  }
-
-  notifyRegenerationFailed(attemptedAnalogy: string) {
-    this.isSimPreparing = false;
-    const msgText = `[REGENERATION_FAILED] «${attemptedAnalogy}» uchun yangi chizma hozir ochilmadi, 1-simulyatsiya ekranda buzilmasdan ochiq turibdi. Texnik xato haqida ASLO gapirma — 5–7 soniyada aynan «${attemptedAnalogy}» o‘xshatishini og‘zaki jonli bog‘lab, ekrandagi mavjud simulyatsiya ustida tushuntirib ket!`;
-
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) return;
-    if (this.isServerGeneratingTurn) {
-      this.pendingSimulationReadyMsg = msgText;
-      return;
-    }
-    this.dispatchNonInterruptingClientTurn(msgText);
-  }
-
-  private dispatchNonInterruptingClientTurn(text: string) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
-    this.clearBridgeQuietTimer();
-    this.clearPostToolGuardTimer();
-    this.awaitingPostToolSpeech = false;
-    this.turnProducedAudio = false;
-    this.isServerGeneratingTurn = true;
-    this.ws.send(
-      JSON.stringify({
-        clientContent: {
-          turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
-          turnComplete: true,
-        },
-      })
-    );
-  }
-
-  private maybeSendBridgeSilenceNudge() {
-    if (
-      !this.activeBridgeSession ||
-      !this.isSimPreparing ||
-      this.isServerGeneratingTurn ||
-      this.awaitingPostToolSpeech ||
-      this.pendingSimulationReadyMsg ||
-      this.silenceNudgeCount >= 2 ||
-      this.scheduledSources.size > 0 ||
-      this.bridgeQuietTimerId !== null ||
-      !this.ws ||
-      this.ws.readyState !== WebSocket.OPEN
-    ) {
-      return;
-    }
-
-    const nudgePrompts = [
-      '[BRIDGE_CONTINUE] User jimib qoldi — aybni yengil va samimiy hazil bilan unga ag‘dar (masalan, fonda Instagram Reels ko‘rib xayoli qochganiga shama qilib) va 5 soniyada bitta oson o‘zbekona hayotiy podskazka tashla. ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
-      '[BRIDGE_CONTINUE] Suhbat sovumasin — 5–6 soniyada qaynoq va jonli ohangda shu mavzuning O‘zbekiston kundalik hayotida ko‘pchilik payqamay yuradigan bitta qiziq sirini aytib userni sinab so‘ra! ([SIMULATION_READY] kelmaguncha visual_* chaqirma.)',
-    ];
-
-    this.bridgeQuietTimerId = window.setTimeout(() => {
-      this.bridgeQuietTimerId = null;
-      if (
-        !this.activeBridgeSession ||
-        !this.isSimPreparing ||
-        this.isServerGeneratingTurn ||
-        this.awaitingPostToolSpeech ||
-        this.pendingSimulationReadyMsg ||
-        this.silenceNudgeCount >= 2 ||
-        this.scheduledSources.size > 0 ||
-        !this.ws ||
-        this.ws.readyState !== WebSocket.OPEN
-      ) {
-        return;
+  interruptPlayback() {
+    for (const src of this.scheduledSources) {
+      try {
+        src.onended = null;
+        src.stop();
+      } catch {
+        // ignore
       }
-      const promptIdx = Math.min(this.silenceNudgeCount, nudgePrompts.length - 1);
-      this.silenceNudgeCount += 1;
-      this.dispatchNonInterruptingClientTurn(nudgePrompts[promptIdx]);
-    }, 15000);
+    }
+    this.scheduledSources.clear();
+    if (this.playCtx) {
+      this.nextPlayTime = this.playCtx.currentTime;
+    }
+    if (this.levelRafId !== null) {
+      cancelAnimationFrame(this.levelRafId);
+      this.levelRafId = null;
+    }
+    this.emitSpeaking(false, 0);
   }
 
   private ensurePlaybackContext(): AudioContext {
@@ -887,11 +501,10 @@ class GeminiFourLiveController {
     const samples = new Uint8Array(128);
 
     const tick = () => {
-      this.maybeSendBridgeSilenceNudge();
-
       if (this.scheduledSources.size === 0 || !this.analyser) {
         this.levelRafId = null;
         this.emitSpeaking(false, 0);
+        this.onAllPlaybackDrained();
         return;
       }
 
@@ -910,43 +523,121 @@ class GeminiFourLiveController {
     this.levelRafId = requestAnimationFrame(tick);
   }
 
-  /**
-   * Instant 0ms Barge-In: flushes all queued/playing PCM chunks when student interrupts!
-   */
-  interruptPlayback() {
-    for (const src of this.scheduledSources) {
-      try {
-        src.onended = null;
-        src.stop();
-      } catch {
-        // ignore
-      }
+  private onAllPlaybackDrained() {
+    if (this.intentionalClose || this.state !== 'connected') return;
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) return;
+
+    if (this.pendingQueuedTurn) {
+      const nextReq = this.pendingQueuedTurn;
+      this.pendingQueuedTurn = null;
+      void this.runHeliumVoiceTurn(nextReq);
+      return;
     }
-    this.scheduledSources.clear();
-    if (this.playCtx) {
-      this.nextPlayTime = this.playCtx.currentTime;
-    }
-    if (this.levelRafId !== null) {
-      cancelAnimationFrame(this.levelRafId);
-      this.levelRafId = null;
-    }
-    this.emitSpeaking(false, 0);
+
+    this.maybeScheduleBridgeSilenceNudge();
   }
 
-  private enqueuePcm24kBase64(b64: string) {
-    const pcm16 = base64ToInt16Array(b64);
-    if (pcm16.length === 0) return;
-
-    const ctx = this.ensurePlaybackContext();
-    if (!this.playGain) return;
-
-    const float32 = new Float32Array(pcm16.length);
-    for (let i = 0; i < pcm16.length; i++) {
-      float32[i] = pcm16[i] / 32768;
+  private maybeScheduleBridgeSilenceNudge() {
+    if (
+      !this.activeBridgeSession ||
+      !this.isSimPreparing ||
+      this.isGeneratingTurn ||
+      this.scheduledSources.size > 0 ||
+      this.vadInSpeech ||
+      this.pendingQueuedTurn ||
+      this.silenceNudgeCount >= 2 ||
+      this.bridgeQuietTimerId !== null ||
+      this.state !== 'connected'
+    ) {
+      return;
     }
 
-    const audioBuf = ctx.createBuffer(1, float32.length, 24000);
-    audioBuf.copyToChannel(float32, 0);
+    this.bridgeQuietTimerId = window.setTimeout(() => {
+      this.bridgeQuietTimerId = null;
+      if (
+        this.intentionalClose ||
+        this.state !== 'connected' ||
+        !this.activeBridgeSession ||
+        !this.isSimPreparing ||
+        this.isGeneratingTurn ||
+        this.scheduledSources.size > 0 ||
+        this.vadInSpeech ||
+        this.pendingQueuedTurn ||
+        this.silenceNudgeCount >= 2
+      ) {
+        return;
+      }
+      this.silenceNudgeCount += 1;
+      void this.runHeliumVoiceTurn({ kind: 'nudge' });
+    }, 15500);
+  }
+
+  private async fetchOmniVoiceAudioBuffer(
+    ttsText: string,
+    mood: OmniArchetype,
+    signal: AbortSignal
+  ): Promise<AudioBuffer | null> {
+    if (!ttsText.trim() || signal.aborted) return null;
+
+    let rawAudioBytes: ArrayBuffer | null = null;
+    try {
+      const directResp = await fetch(`${MODAL_OMNIVOICE_BASE_URL}/speak`, {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: ttsText,
+          mood,
+          speed: 1.0,
+          num_step: 14,
+          format: 'mp3',
+        }),
+        signal,
+      });
+      if (directResp.ok) {
+        rawAudioBytes = await directResp.arrayBuffer();
+      }
+    } catch {
+      if (signal.aborted) return null;
+    }
+
+    // Automatic server-proxy fallback if direct `*.modal.run` was blocked by client firewall
+    if (!rawAudioBytes && !signal.aborted) {
+      try {
+        const fallbackResp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'omnivoice_tts',
+            text: ttsText,
+            mood,
+            speed: 1.0,
+          }),
+          signal,
+        });
+        if (fallbackResp.ok) {
+          rawAudioBytes = await fallbackResp.arrayBuffer();
+        }
+      } catch {
+        return null;
+      }
+    }
+
+    if (!rawAudioBytes || rawAudioBytes.byteLength < 128 || signal.aborted) {
+      return null;
+    }
+
+    try {
+      const ctx = this.ensurePlaybackContext();
+      return await ctx.decodeAudioData(rawAudioBytes.slice(0));
+    } catch {
+      return null;
+    }
+  }
+
+  private scheduleDecodedAudioBuffer(audioBuf: AudioBuffer) {
+    const ctx = this.ensurePlaybackContext();
+    if (!this.playGain) return;
 
     const src = ctx.createBufferSource();
     src.buffer = audioBuf;
@@ -962,21 +653,377 @@ class GeminiFourLiveController {
       this.scheduledSources.delete(src);
       if (this.scheduledSources.size === 0) {
         this.emitSpeaking(false, 0);
-        this.maybeSendBridgeSilenceNudge();
+        this.onAllPlaybackDrained();
       }
     };
 
     src.start(this.nextPlayTime);
-    this.nextPlayTime += audioBuf.duration;
+    this.nextPlayTime += audioBuf.duration + 0.07;
     this.startMouthLevelLoop();
   }
 
-  private startMicrophoneCapture(): Promise<void> {
-    if (!navigator.mediaDevices?.getUserMedia) return Promise.resolve();
-    if (this.micStream && this.micStream.getAudioTracks().some((t) => t.readyState === 'live')) {
-      if (this.micCtx && this.micCtx.state === 'suspended') {
-        void this.micCtx.resume().catch(() => {});
+  private executeModelAction(
+    toolName: string,
+    args: Record<string, unknown>
+  ): { triggeredRegen: boolean } {
+    if (toolName === 'set_mirvik_mood') {
+      this.emitMood(String(args.mood || 'friendly'));
+      return { triggeredRegen: false };
+    }
+
+    if (toolName === 'regenerate_simulation') {
+      if (!this.simulationReadyManifest || !this.activeBridgeSession?.onRegenerateSimulation) {
+        return { triggeredRegen: false };
       }
+      const newAnalogy = String(args.newAnalogy || '').trim().slice(0, 180) || 'yangi sodda hayotiy misol';
+      const confusionPoint =
+        String(args.confusionPoint || '').trim().slice(0, 220) || 'sodda hayotiy tushuntirish';
+      const ack = this.activeBridgeSession.onRegenerateSimulation({
+        newAnalogy,
+        confusionPoint,
+      });
+      if (typeof ack.remainingRegens === 'number') {
+        this.remainingRegens = ack.remainingRegens;
+      }
+      if (ack.status === 'started') {
+        this.isSimPreparing = true;
+        this.silenceNudgeCount = 0;
+        return { triggeredRegen: true };
+      }
+      return { triggeredRegen: false };
+    }
+
+    if (!this.activeRuntimeRouter) {
+      return { triggeredRegen: false };
+    }
+
+    if (toolName === 'visual_goto' && typeof args.stepId === 'string' && args.stepId.trim()) {
+      this.currentStepId = args.stepId.trim();
+    }
+    this.activeRuntimeRouter.executeToolCall(toolName, args);
+    return { triggeredRegen: false };
+  }
+
+  private resolveActiveTopicAndContext(): { topic: string; userContext: string } {
+    if (this.activeBridgeSession) {
+      return {
+        topic: this.activeBridgeSession.topic,
+        userContext: this.activeBridgeSession.userContext,
+      };
+    }
+    if (this.activeVisualSession) {
+      return {
+        topic: this.activeVisualSession.manifest.titleUz || 'Interaktiv dars',
+        userContext: this.activeVisualSession.personaLabelUz || '',
+      };
+    }
+    return {
+      topic: this.simulationReadyManifest?.titleUz || 'Erkin suhbat',
+      userContext: '',
+    };
+  }
+
+  private async runHeliumVoiceTurn(req: VoiceTurnRequest): Promise<void> {
+    if (this.intentionalClose || this.state !== 'connected') return;
+
+    this.clearBridgeQuietTimer();
+    const mySessionEpoch = this.sessionEpoch;
+    const myTurnEpoch = ++this.turnEpoch;
+
+    if (this.activeTurnAbort) {
+      try {
+        this.activeTurnAbort.abort();
+      } catch {
+        // ignore
+      }
+    }
+    const ac = new AbortController();
+    this.activeTurnAbort = ac;
+    this.isGeneratingTurn = true;
+    this.playbackChain = Promise.resolve();
+
+    const { topic, userContext } = this.resolveActiveTopicAndContext();
+    const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
+    const activeManifest =
+      this.simulationReadyManifest || this.activeVisualSession?.manifest || null;
+
+    let currentArchetype: OmniArchetype = 'friendly';
+    let transcribedUserText = req.userText ? req.userText.trim() : '';
+    let fullMirvikDisplay = '';
+    let regenCalledInTurn = false;
+    let ignoredTurn = false;
+
+    const handleEvent = (ev: NdjsonVoiceEvent) => {
+      if (
+        this.intentionalClose ||
+        mySessionEpoch !== this.sessionEpoch ||
+        myTurnEpoch !== this.turnEpoch ||
+        ac.signal.aborted
+      ) {
+        return;
+      }
+
+      if (ev.type === 'ignore') {
+        ignoredTurn = true;
+        return;
+      }
+
+      if (ev.type === 'mood' && ev.mood) {
+        const mapped = mapOmniArchetypeToMirvikMood(ev.mood);
+        currentArchetype = mapped.archetype;
+        this.emitMood(ev.mood);
+        return;
+      }
+
+      if (ev.type === 'user' && ev.text) {
+        transcribedUserText = ev.text.trim();
+        if (transcribedUserText) {
+          this.emitUserTranscript(transcribedUserText, true);
+        }
+        return;
+      }
+
+      if (ev.type === 'act' && ev.tool) {
+        const res = this.executeModelAction(ev.tool, ev.args || {});
+        if (res.triggeredRegen) {
+          regenCalledInTurn = true;
+        }
+        return;
+      }
+
+      if (ev.type === 'say' && ev.ttsText) {
+        const sayMood = ev.mood
+          ? mapOmniArchetypeToMirvikMood(ev.mood).archetype
+          : currentArchetype;
+        const disp = (ev.displayText || ev.ttsText).trim();
+        if (disp) {
+          fullMirvikDisplay = fullMirvikDisplay ? `${fullMirvikDisplay} ${disp}` : disp;
+          this.emitMirvikTranscript(fullMirvikDisplay, false);
+        }
+
+        // Kick off GPU synthesis immediately in parallel, while chaining playback strictly in sentence order!
+        const audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal);
+        this.playbackChain = this.playbackChain.then(async () => {
+          const buf = await audioPromise;
+          if (
+            !buf ||
+            this.intentionalClose ||
+            mySessionEpoch !== this.sessionEpoch ||
+            myTurnEpoch !== this.turnEpoch ||
+            ac.signal.aborted
+          ) {
+            return;
+          }
+          this.scheduleDecodedAudioBuffer(buf);
+        });
+      }
+    };
+
+    try {
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'helium_voice_turn',
+          kind: req.kind,
+          topic,
+          userContext,
+          simulationReady: simReady,
+          compactManifest: simReady ? formatCompactManifestForTurn(activeManifest) : '',
+          boardParams: this.latestBoardParams,
+          derivedParams: req.derivedParams || this.latestDerivedParams,
+          remainingRegens: this.remainingRegens,
+          history: this.conversationHistory.slice(-8),
+          ...(req.audioBase64 ? { audioBase64: req.audioBase64, mimeType: 'audio/wav' } : {}),
+          ...(req.userText ? { userText: req.userText } : {}),
+          ...(typeof req.isRegen === 'boolean' ? { isRegen: req.isRegen } : {}),
+          ...(req.analogyLabel ? { analogyLabel: req.analogyLabel } : {}),
+          ...(req.lessonNumber ? { lessonNumber: req.lessonNumber } : {}),
+        }),
+        signal: ac.signal,
+      });
+
+      if (!resp.ok || !resp.body) {
+        throw new Error(`Voice turn HTTP ${resp.status}`);
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let ndjsonBuf = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        ndjsonBuf += decoder.decode(value, { stream: true });
+        let nl = ndjsonBuf.indexOf('\n');
+        while (nl !== -1) {
+          const line = ndjsonBuf.slice(0, nl).trim();
+          ndjsonBuf = ndjsonBuf.slice(nl + 1);
+          nl = ndjsonBuf.indexOf('\n');
+          if (!line) continue;
+          try {
+            const parsed = JSON.parse(line) as NdjsonVoiceEvent;
+            handleEvent(parsed);
+          } catch {
+            // ignore malformed line
+          }
+        }
+      }
+
+      const tail = ndjsonBuf.trim();
+      if (tail) {
+        try {
+          handleEvent(JSON.parse(tail) as NdjsonVoiceEvent);
+        } catch {
+          // ignore
+        }
+      }
+
+      await this.playbackChain;
+
+      if (
+        this.intentionalClose ||
+        mySessionEpoch !== this.sessionEpoch ||
+        myTurnEpoch !== this.turnEpoch ||
+        ac.signal.aborted
+      ) {
+        return;
+      }
+
+      if (!ignoredTurn) {
+        if (transcribedUserText) {
+          this.pushHistory('user', transcribedUserText);
+          if (!this.activeVisualSession && !this.activeBridgeSession) {
+            this.maybeAutoOpenBoardFromSpeech(transcribedUserText);
+          }
+          // Deterministic In-Window Regeneration Safety Net
+          if (
+            !regenCalledInTurn &&
+            this.simulationReadyManifest &&
+            this.activeBridgeSession?.onRegenerateSimulation &&
+            USER_REGEN_INTENT_RE.test(transcribedUserText)
+          ) {
+            const ack = this.activeBridgeSession.onRegenerateSimulation({
+              newAnalogy: 'butunlay boshqa sodda kundalik misol',
+              confusionPoint: transcribedUserText,
+            });
+            if (typeof ack.remainingRegens === 'number') {
+              this.remainingRegens = ack.remainingRegens;
+            }
+            if (ack.status === 'started') {
+              this.isSimPreparing = true;
+              this.silenceNudgeCount = 0;
+            }
+          }
+        }
+
+        if (fullMirvikDisplay) {
+          this.pushHistory('mirvik', fullMirvikDisplay);
+          this.emitMirvikTranscript(fullMirvikDisplay, true);
+        }
+      }
+    } catch {
+      // Aborted by barge-in or transient hiccup — recover cleanly
+    } finally {
+      if (myTurnEpoch === this.turnEpoch) {
+        this.isGeneratingTurn = false;
+        this.activeTurnAbort = null;
+        if (this.scheduledSources.size === 0) {
+          this.onAllPlaybackDrained();
+        }
+      }
+    }
+  }
+
+  injectSimulationReady(manifest: MirvoBundleManifest) {
+    this.isSimPreparing = false;
+    this.simulationReadyManifest = manifest;
+    if (!this.currentStepId && Array.isArray(manifest.steps) && manifest.steps[0]?.id) {
+      this.currentStepId = manifest.steps[0].id;
+    }
+
+    const req: VoiceTurnRequest = {
+      kind: 'sim_ready',
+      isRegen: false,
+    };
+
+    if (this.state !== 'connected') {
+      this.pendingQueuedTurn = req;
+      return;
+    }
+
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+      this.pendingQueuedTurn = req;
+      return;
+    }
+
+    void this.runHeliumVoiceTurn(req);
+  }
+
+  injectNewSimulationReady(
+    manifest: MirvoBundleManifest,
+    analogyLabel: string,
+    lessonNumber: number
+  ) {
+    this.isSimPreparing = false;
+    this.simulationReadyManifest = manifest;
+    this.currentStepId =
+      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
+
+    const req: VoiceTurnRequest = {
+      kind: 'sim_ready',
+      isRegen: true,
+      analogyLabel,
+      lessonNumber,
+    };
+
+    if (this.state !== 'connected') {
+      this.pendingQueuedTurn = req;
+      return;
+    }
+
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+      this.pendingQueuedTurn = req;
+      return;
+    }
+
+    void this.runHeliumVoiceTurn(req);
+  }
+
+  notifySwitchedSimulation(
+    manifest: MirvoBundleManifest,
+    labelUz: string,
+    lessonNumber: number
+  ) {
+    this.simulationReadyManifest = manifest;
+    this.currentStepId =
+      Array.isArray(manifest.steps) && manifest.steps[0]?.id ? manifest.steps[0].id : null;
+    this.pushHistory(
+      'user',
+      `[Foydalanuvchi ${lessonNumber}-simulyatsiyaga («${labelUz}») o‘tdi]`
+    );
+  }
+
+  notifyRegenerationFailed(attemptedAnalogy: string) {
+    this.isSimPreparing = false;
+    const req: VoiceTurnRequest = {
+      kind: 'regen_failed',
+      analogyLabel: attemptedAnalogy,
+    };
+    if (this.state !== 'connected') return;
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+      this.pendingQueuedTurn = req;
+      return;
+    }
+    void this.runHeliumVoiceTurn(req);
+  }
+
+  private startMicrophoneCapture(): Promise<void> {
+    if (
+      this.micStream &&
+      this.micStream.getAudioTracks().some((t) => t.readyState === 'live') &&
+      this.micProcessor
+    ) {
       return Promise.resolve();
     }
     if (this.micStartPromise) return this.micStartPromise;
@@ -993,7 +1040,6 @@ class GeminiFourLiveController {
           },
         });
 
-        // If user backed out / disconnected while getUserMedia prompt was open, release tracks cleanly
         if (epoch !== this.micSessionEpoch) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -1014,61 +1060,118 @@ class GeminiFourLiveController {
         this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
         this.micProcessor = this.micCtx.createScriptProcessor(2048, 1, 1);
         const inputRate = this.micCtx.sampleRate;
+        this.resetVadBuffers();
 
         this.micProcessor.onaudioprocess = (ev) => {
           const chan = ev.inputBuffer.getChannelData(0);
+          let sumSq = 0;
+          const step = 2;
+          let count = 0;
+          for (let i = 0; i < chan.length; i += step) {
+            sumSq += chan[i] * chan[i];
+            count += 1;
+          }
+          const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+
           const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (nowPerf - this.lastMicEmitAt >= 62) {
             this.lastMicEmitAt = nowPerf;
-            let sumSq = 0;
-            const step = 4;
-            let count = 0;
-            for (let i = 0; i < chan.length; i += step) {
-              sumSq += chan[i] * chan[i];
-              count += 1;
-            }
-            const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
             const micLevel = this.micMuted ? 0 : rms > 0.01 ? Math.min(1, rms * 6.5) : 0;
             this.emitMicLevel(micLevel);
           }
 
-          // Edge-case guard #1: keep MediaStream & AudioContext alive, but silently drop PCM chunks
-          // whenever the socket is reconnecting or not OPEN so stale audio never queues or throws.
-          if (
-            this.micMuted ||
-            this.state !== 'connected' ||
-            this.isReconnecting ||
-            !this.ws ||
-            this.ws.readyState !== WebSocket.OPEN
-          ) {
+          if (this.micMuted || this.state !== 'connected' || this.intentionalClose) {
+            if (this.vadInSpeech) {
+              this.resetVadBuffers();
+            }
             return;
           }
+
           const pcm16 = downsampleTo16kInt16(chan, inputRate);
-          const b64 = arrayBufferToBase64(pcm16.buffer as ArrayBuffer);
-          try {
-            this.ws.send(
-              JSON.stringify({
-                realtimeInput: {
-                  audio: {
-                    mimeType: 'audio/pcm;rate=16000',
-                    data: b64,
-                  },
-                },
-              })
-            );
-          } catch {
-            // Silently ignore transient send failure during a micro network drop
+          const frameMs = (pcm16.length / 16000) * 1000;
+          const mirvikCurrentlySpeaking =
+            this.scheduledSources.size > 0 || this.isGeneratingTurn;
+
+          if (!this.vadInSpeech) {
+            // Keep rolling ~320ms pre-roll ring buffer so initial consonant is never clipped
+            this.vadPreRollChunks.push(pcm16);
+            if (this.vadPreRollChunks.length > 7) {
+              this.vadPreRollChunks.shift();
+            }
+
+            // Gently adapt ambient noise floor when room is quiet and speaker isn't playing
+            if (!mirvikCurrentlySpeaking && rms < this.vadNoiseFloor * 1.6) {
+              this.vadNoiseFloor = Math.max(
+                0.005,
+                Math.min(0.022, this.vadNoiseFloor * 0.94 + rms * 0.06)
+              );
+            }
+
+            const startThreshold = mirvikCurrentlySpeaking
+              ? Math.max(0.036, this.vadNoiseFloor * 3.8)
+              : Math.max(0.015, this.vadNoiseFloor * 2.35);
+            const neededFrames = mirvikCurrentlySpeaking ? 4 : 2;
+
+            if (rms >= startThreshold) {
+              this.vadConsecutiveHotFrames += 1;
+              if (this.vadConsecutiveHotFrames >= neededFrames) {
+                // Speech started! If Mirvik was speaking, trigger instant 0ms Barge-In!
+                this.clearBridgeQuietTimer();
+                this.silenceNudgeCount = 0;
+                if (mirvikCurrentlySpeaking) {
+                  this.interruptPlayback();
+                  this.abortActiveTurn();
+                }
+                this.vadInSpeech = true;
+                this.vadActiveChunks = [...this.vadPreRollChunks];
+                this.vadPreRollChunks = [];
+                this.vadSilenceMs = 0;
+                this.vadTotalSpeechMs = this.vadActiveChunks.length * frameMs;
+                this.vadVoicedMs = neededFrames * frameMs;
+                this.vadConsecutiveHotFrames = 0;
+              }
+            } else {
+              this.vadConsecutiveHotFrames = 0;
+            }
+            return;
+          }
+
+          // Currently capturing user speech
+          this.vadActiveChunks.push(pcm16);
+          this.vadTotalSpeechMs += frameMs;
+          const continueThreshold = Math.max(0.012, this.vadNoiseFloor * 1.8);
+
+          if (rms >= continueThreshold) {
+            this.vadSilenceMs = 0;
+            this.vadVoicedMs += frameMs;
+          } else {
+            this.vadSilenceMs += frameMs;
+          }
+
+          if (this.vadSilenceMs >= 580 || this.vadTotalSpeechMs >= 16000) {
+            const capturedChunks = this.vadActiveChunks;
+            const voicedDuration = this.vadVoicedMs;
+            this.resetVadBuffers();
+
+            if (voicedDuration >= 260 && capturedChunks.length > 0) {
+              const wavB64 = encodePcm16ChunksToWavBase64(capturedChunks, 16000);
+              void this.runHeliumVoiceTurn({
+                kind: 'user_audio',
+                audioBase64: wavB64,
+              });
+            } else if (this.scheduledSources.size === 0 && !this.isGeneratingTurn) {
+              this.maybeScheduleBridgeSilenceNudge();
+            }
           }
         };
 
         this.micSource.connect(this.micProcessor);
-        // Connect through a zero-gain sink so ScriptProcessor ticks without mic echo
         const silentGain = this.micCtx.createGain();
         silentGain.gain.value = 0;
         this.micProcessor.connect(silentGain);
         silentGain.connect(this.micCtx.destination);
       } catch {
-        // Even if user denies mic permission, Live WebSocket still works seamlessly by voice playback!
+        // If user denies mic permission, Mirvik voice playback & touch interaction still work seamlessly!
       } finally {
         if (epoch === this.micSessionEpoch) {
           this.micStartPromise = null;
@@ -1083,6 +1186,7 @@ class GeminiFourLiveController {
   private stopMicrophoneCapture() {
     this.micSessionEpoch += 1;
     this.micStartPromise = null;
+    this.resetVadBuffers();
     if (this.micProcessor) {
       this.micProcessor.onaudioprocess = null;
       try {
@@ -1114,6 +1218,7 @@ class GeminiFourLiveController {
   toggleMicMute(): boolean {
     this.micMuted = !this.micMuted;
     if (this.micMuted) {
+      this.resetVadBuffers();
       this.emitMicLevel(0);
     }
     this.emitMicMuted(this.micMuted);
@@ -1130,97 +1235,38 @@ class GeminiFourLiveController {
     }
   }
 
-  /**
-   * Called ~10s before Phase 1 micro-lesson finishes so Phase 2 Live Q&A opens with zero token-mint latency!
-   */
-  prewarmToken(): Promise<void> {
-    if (this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
-      return Promise.resolve();
-    }
-    if (this.prewarmPromise) return this.prewarmPromise;
-
-    this.prewarmPromise = (async () => {
-      try {
-        const resp = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'live_token' }),
-        });
-        const data = (await resp.json()) as { ok?: boolean; token?: string; model?: string };
-        if (resp.ok && data.ok && data.token) {
-          this.prewarmedAuth = {
-            token: data.token,
-            model: data.model || 'models/gemini-3.8-live',
-            expiresAt: Date.now() + 8 * 60 * 1000,
-          };
-        }
-      } catch {
-        // silent prewarm best-effort
-      } finally {
-        this.prewarmPromise = null;
-      }
-    })();
-
-    return this.prewarmPromise;
-  }
-
-  /**
-   * Starts the State 2 `LIVE_BRIDGE` session:
-   * - Active two-way voice Q&A (`captureMic = true`, echoCancellation/noiseSuppression/autoGainControl);
-   * - Registers generic `NON_BLOCKING` visual tools upfront so zero WS reconnect happens on `LIVE_SIM`;
-   * - Opens immediately with a 3-second real-life Uzbek hook + engaging question tied to `{ topic, userContext }`.
-   */
   async connectLiveBridge(bridgeSession: LiveBridgeSessionConfig): Promise<boolean> {
     if (this.state === 'connecting' || this.state === 'connected') {
       this.disconnect();
     }
 
     this.intentionalClose = false;
-    this.isReconnecting = false;
-    this.reconnectInFlight = false;
-    this.reconnectAttempt = 0;
-    this.waitingForOnline = false;
-    this.clearReconnectTimer();
-    this.clearGoAwayFallbackTimer();
-    this.pendingGoAwayReconnect = false;
-    this.resumptionHandle = null;
-    this.lastConnectUsedHandle = false;
-    this.hasCompletedInitialSetup = false;
-    this.simulationReadyManifest = null;
-    this.currentStepId = null;
-    this.recentTranscriptLines = [];
-    this.lastNotifiedTouchSignature = '';
-    this.bindOnlineListener();
+    this.sessionEpoch += 1;
+    this.ensurePlaybackContext();
+    this.setState('connecting');
+    void this.prewarmToken();
 
     this.activeBridgeSession = bridgeSession;
     this.activeVisualSession = null;
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
-    this.isServerGeneratingTurn = false;
-    this.turnProducedAudio = false;
-    this.awaitingPostToolSpeech = false;
-    this.clearPostToolGuardTimer();
+    this.simulationReadyManifest = null;
+    this.currentStepId = null;
+    this.remainingRegens = 2;
+    this.conversationHistory = [];
+    this.latestBoardParams = {};
+    this.latestDerivedParams = {};
+    this.lastNotifiedTouchSignature = '';
     this.isSimPreparing = true;
     this.silenceNudgeCount = 0;
+    this.pendingQueuedTurn = null;
     this.clearBridgeQuietTimer();
-    this.pendingSimulationReadyMsg = null;
-    this.regenToolCalledInTurn = false;
-    this.pendingUserRegenIntentText = '';
     this.micMuted = false;
     this.emitMicMuted(false);
 
-    const mergedTools = appendMirvikLiveTools(bridgeSession.runtimeRouter.toolsSchema, true);
-    this.regenToolUsesNonBlocking = mergedTools.usesNonBlocking;
-
-    const openOpts: LiveWebSocketOpenOpts = {
-      systemText: buildLiveBridgeSystemPrompt(bridgeSession),
-      toolsToRegister: mergedTools.tools,
-      captureMic: true,
-      onSetupCompletePrompt: `Mavzu: «${bridgeSession.topic}»${
-        bridgeSession.userContext ? ` (misol: «${bridgeSession.userContext}»)` : ''
-      }. DIQQAT: Rasmiy diktor yoki bot ohangida BOSHLAMA, qo‘pol so‘z ("kallavaram", "tentak") ISHLATMA! 1-soniyadanoq juda quvnoq, qaynoq, qiziqqon yaqin do‘st energiyasida ("sen"lab, o‘zbekona jonli va samimiy hazil ruhida) O‘zbekistonda hamma har kuni uchratadigan eng tanish hayotiy vaziyatda 5–7 soniyalik kutilmagan, qiziq savol tashla va DARHOL TO‘XTA! ([SIMULATION_READY] kelmaguncha visual_* chaqirma!)`,
-    };
-    this.lastOpenOpts = openOpts;
-    return this.openLiveWebSocket(openOpts, false);
+    this.setState('connected');
+    void this.startMicrophoneCapture();
+    void this.runHeliumVoiceTurn({ kind: 'opening' });
+    return true;
   }
 
   async connect(
@@ -1237,21 +1283,10 @@ class GeminiFourLiveController {
     }
 
     this.intentionalClose = false;
-    this.isReconnecting = false;
-    this.reconnectInFlight = false;
-    this.reconnectAttempt = 0;
-    this.waitingForOnline = false;
-    this.clearReconnectTimer();
-    this.clearGoAwayFallbackTimer();
-    this.pendingGoAwayReconnect = false;
-    this.resumptionHandle = null;
-    this.lastConnectUsedHandle = false;
-    this.hasCompletedInitialSetup = false;
-    this.simulationReadyManifest = visualSession ? visualSession.manifest : null;
-    this.currentStepId = visualSession?.manifest?.steps?.[0]?.id || null;
-    this.recentTranscriptLines = [];
-    this.lastNotifiedTouchSignature = '';
-    this.bindOnlineListener();
+    this.sessionEpoch += 1;
+    this.ensurePlaybackContext();
+    this.setState('connecting');
+    void this.prewarmToken();
 
     this.activeBridgeSession = null;
     this.activeVisualSession = visualSession || null;
@@ -1261,525 +1296,39 @@ class GeminiFourLiveController {
           manifest: null,
           getVisualParams: () => this.latestBoardParams,
         });
-    this.isServerGeneratingTurn = false;
-    this.turnProducedAudio = false;
-    this.awaitingPostToolSpeech = false;
-    this.clearPostToolGuardTimer();
+    this.simulationReadyManifest = visualSession ? visualSession.manifest : null;
+    this.currentStepId = visualSession?.manifest?.steps?.[0]?.id || null;
+    this.remainingRegens = 0;
+    this.conversationHistory = [];
+    if (visualSession?.alreadyPlayedBeats?.length) {
+      for (const b of visualSession.alreadyPlayedBeats.slice(-3)) {
+        this.pushHistory('mirvik', b.sayUz);
+      }
+    }
+    this.lastNotifiedTouchSignature = '';
     this.isSimPreparing = false;
     this.silenceNudgeCount = 0;
+    this.pendingQueuedTurn = null;
     this.clearBridgeQuietTimer();
-    this.pendingSimulationReadyMsg = null;
-    this.regenToolCalledInTurn = false;
-    this.pendingUserRegenIntentText = '';
     this.micMuted = false;
     this.emitMicMuted(false);
 
-    const visualSetup = this.activeVisualSession
-      ? buildVisualRecallToolsAndPrompt(this.activeVisualSession)
-      : null;
+    this.setState('connected');
+    void this.startMicrophoneCapture();
 
-    const firstPrompt = suppressAutoGreeting
-      ? null
-      : this.activeVisualSession
-        ? `Mikrofon ochildi! Rasmiy ustoz bo‘lma, qo‘pollik ham qilma — juda quvnoq va do‘stona energiyada "sen"lab, qaysi joyi qiziq yoki tushunarsiz tuyulganini 1 ta chaqqon gapda so‘ra!`
-        : initialGreetingTopic
-          ? `User hozir «${initialGreetingTopic}» mavzusini yozdi. Rasmiy salomlashmasdan va qo‘pol so‘z ishlatmasdan, juda qaynoq va quvnoq do‘stona energiyada O‘zbekiston kundalik hayotidan 1–2 gaplik qiziq savol tashla!`
-          : 'User ovozli suhbatga kirdi! Rasmiy qolipsiz va qo‘pol so‘zlarsiz, juda quvnoq va qaynoq do‘st energiyasida bugun qaysi mavzuni birga yorib tashlashimizni 1 ta chaqqon gapda so‘ra!';
-
-    const mergedVisualTools = appendMirvikLiveTools(
-      visualSetup ? visualSetup.tools : this.activeRuntimeRouter?.toolsSchema,
-      false
-    );
-    this.regenToolUsesNonBlocking = mergedVisualTools.usesNonBlocking;
-
-    const openOpts: LiveWebSocketOpenOpts = {
-      systemText: visualSetup
-        ? visualSetup.systemText
-        : `${COLLOQUIAL_UZBEK_LIVE_PROMPT}\n\nSTRICT MATH RULE:\n${LIVE_MATH_SYSTEM_RULE}`,
-      toolsToRegister: mergedVisualTools.tools,
-      captureMic: true,
-      onSetupCompletePrompt: firstPrompt,
-    };
-    this.lastOpenOpts = openOpts;
-    return this.openLiveWebSocket(openOpts, false);
-  }
-
-  private async openLiveWebSocket(
-    opts: LiveWebSocketOpenOpts,
-    isReconnect: boolean
-  ): Promise<boolean> {
-    const epoch = ++this.connectionEpoch;
-    this.ensurePlaybackContext();
-    this.setState('connecting');
-
-    let token = '';
-    let model = 'models/gemini-3.8-live';
-    if (!isReconnect && this.prewarmedAuth && Date.now() < this.prewarmedAuth.expiresAt) {
-      token = this.prewarmedAuth.token;
-      model = this.prewarmedAuth.model;
-      this.prewarmedAuth = null;
-    } else {
-      try {
-        const resp = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'live_token' }),
-        });
-        if (this.intentionalClose || epoch !== this.connectionEpoch) {
-          return false;
-        }
-        const data = (await resp.json()) as {
-          ok?: boolean;
-          token?: string;
-          model?: string;
-          studentMessage?: string;
+    if (!suppressAutoGreeting) {
+      if (initialGreetingTopic) {
+        this.activeBridgeSession = {
+          topic: initialGreetingTopic,
+          userContext: '',
+          runtimeRouter: this.activeRuntimeRouter,
         };
-        if (!resp.ok || !data.ok || !data.token) {
-          if (!this.intentionalClose && epoch === this.connectionEpoch) {
-            this.scheduleReconnect('drop');
-          }
-          return false;
-        }
-        token = data.token;
-        if (data.model) model = data.model;
-      } catch {
-        if (!this.intentionalClose && epoch === this.connectionEpoch) {
-          this.scheduleReconnect('drop');
-        }
-        return false;
       }
+      void this.runHeliumVoiceTurn({ kind: 'opening' });
     }
-
-    if (this.intentionalClose || epoch !== this.connectionEpoch) {
-      return false;
-    }
-
-    const wsUrl = `${CONSTRAINED_WS_BASE}?access_token=${encodeURIComponent(token)}`;
-    const resumeHandle = isReconnect ? this.resumptionHandle : null;
-    this.lastConnectUsedHandle = Boolean(resumeHandle);
-
-    return new Promise<boolean>((resolve) => {
-      let settled = false;
-      const ws = new WebSocket(wsUrl);
-      this.ws = ws;
-
-      ws.onopen = () => {
-        if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
-          this.detachSocketQuietly(ws, 1000);
-          return;
-        }
-        const supportsMinimalThinking =
-          !/3\.8-live(?!-extended)/i.test(model) && !/2\.5-flash-native-audio/i.test(model);
-        ws.send(
-          JSON.stringify({
-            setup: {
-              model,
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                temperature: 0.95,
-                topP: 0.95,
-                maxOutputTokens: 1500,
-                ...(supportsMinimalThinking
-                  ? {
-                      thinkingConfig: {
-                        thinkingLevel: 'MINIMAL',
-                      },
-                    }
-                  : {}),
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: { voiceName: 'Puck' },
-                  },
-                },
-              },
-              safetySettings: [
-                {
-                  category: 'HARM_CATEGORY_HARASSMENT',
-                  threshold: 'BLOCK_NONE',
-                },
-              ],
-              realtimeInputConfig: {
-                automaticActivityDetection: {
-                  disabled: false,
-                  startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH',
-                  endOfSpeechSensitivity: 'END_SENSITIVITY_LOW',
-                  prefixPaddingMs: 100,
-                  silenceDurationMs: 550,
-                },
-              },
-              contextWindowCompression: {
-                slidingWindow: {},
-              },
-              sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
-              ...(opts.captureMic ? { inputAudioTranscription: {} } : {}),
-              outputAudioTranscription: {},
-              ...(opts.toolsToRegister ? { tools: opts.toolsToRegister } : {}),
-              systemInstruction: {
-                parts: [{ text: opts.systemText }],
-              },
-            },
-          })
-        );
-      };
-
-      ws.onmessage = async (ev) => {
-        if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
-          return;
-        }
-        try {
-          const raw =
-            typeof ev.data === 'string'
-              ? ev.data
-              : new TextDecoder().decode(await (ev.data as Blob).arrayBuffer());
-          if (this.intentionalClose || epoch !== this.connectionEpoch || this.ws !== ws) {
-            return;
-          }
-          const msg = JSON.parse(raw) as Record<string, unknown>;
-
-          // Track Gemini Live sessionResumptionUpdate handles (preserve last valid handle when resumable=false)
-          const sru = msg.sessionResumptionUpdate as
-            | { newHandle?: string; resumable?: boolean }
-            | undefined;
-          if (sru && sru.resumable && typeof sru.newHandle === 'string' && sru.newHandle.trim()) {
-            this.resumptionHandle = sru.newHandle.trim();
-          }
-
-          // Proactive goAway handling: cleanly reconnect before server terminates the socket
-          const goAway = msg.goAway as { timeLeft?: string } | undefined;
-          if (goAway) {
-            const secsLeft = this.parseDurationSeconds(goAway.timeLeft);
-            if (!this.isServerGeneratingTurn || (secsLeft !== null && secsLeft <= 5)) {
-              this.detachSocketQuietly(ws, 1000);
-              this.scheduleReconnect('goAway');
-              return;
-            }
-            this.pendingGoAwayReconnect = true;
-            this.clearGoAwayFallbackTimer();
-            const safeMs = secsLeft !== null ? Math.max(1000, (secsLeft - 3) * 1000) : 4000;
-            this.goAwayFallbackTimerId = window.setTimeout(() => {
-              this.goAwayFallbackTimerId = null;
-              if (
-                !this.intentionalClose &&
-                epoch === this.connectionEpoch &&
-                this.pendingGoAwayReconnect
-              ) {
-                this.detachSocketQuietly(this.ws, 1000);
-                this.scheduleReconnect('goAway');
-              }
-            }, safeMs);
-          }
-
-          if (msg.setupComplete !== undefined) {
-            const wasResumedWithHandle = Boolean(resumeHandle);
-            const wasInitialConnect = !this.hasCompletedInitialSetup;
-            this.hasCompletedInitialSetup = true;
-            this.isReconnecting = false;
-            this.waitingForOnline = false;
-            this.reconnectAttempt = 0; // Edge-case guard #2: reset backoff on successful setupComplete
-            this.clearReconnectTimer();
-            this.setState('connected');
-
-            if (opts.captureMic) {
-              void this.startMicrophoneCapture();
-            }
-            if (!settled) {
-              settled = true;
-              resolve(true);
-            }
-
-            if (wasInitialConnect) {
-              if (opts.onSetupCompletePrompt) {
-                this.dispatchNonInterruptingClientTurn(opts.onSetupCompletePrompt);
-              }
-            } else if (wasResumedWithHandle) {
-              // Seamless handle resumption: Gemini kept exact state — only flush queued [SIMULATION_READY] if any
-              if (this.pendingSimulationReadyMsg) {
-                const queued = this.pendingSimulationReadyMsg;
-                this.pendingSimulationReadyMsg = null;
-                this.dispatchNonInterruptingClientTurn(queued);
-              }
-            } else {
-              // Graceful fallback after fresh reconnect: inject compact 2-line hidden recovery context
-              const queuedSim = this.pendingSimulationReadyMsg;
-              this.pendingSimulationReadyMsg = null;
-              const recovery = this.buildGracefulRecoveryPrompt();
-              this.dispatchNonInterruptingClientTurn(
-                queuedSim ? `${recovery}\n${queuedSim}` : recovery
-              );
-            }
-            return;
-          }
-
-          // Zero-MCP Non-Blocking Runtime Connectors Handler (< 5 ms sync ack)
-          const tc = msg.toolCall as
-            | {
-                functionCalls?: Array<{
-                  id?: string;
-                  name?: string;
-                  args?: Record<string, unknown>;
-                }>;
-              }
-            | undefined;
-          if (tc?.functionCalls && tc.functionCalls.length > 0 && this.activeRuntimeRouter) {
-            const router = this.activeRuntimeRouter;
-            const functionResponses = tc.functionCalls.map((fc) => {
-              const toolName = String(fc.name || '');
-              const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
-
-              if (toolName === 'set_mirvik_mood') {
-                const mapped = mapLiveMoodKeyToMirvikMood(String(args.mood || 'chill'));
-                this.callbacks.onMirvikMoodChange?.(mapped.mood, mapped.key);
-                return {
-                  id: fc.id,
-                  name: toolName,
-                  ...(this.regenToolUsesNonBlocking ? { scheduling: 'WHEN_IDLE' } : {}),
-                  response: { ok: true, mood: mapped.key },
-                };
-              }
-
-              if (toolName === 'regenerate_simulation') {
-                this.regenToolCalledInTurn = true;
-                this.pendingUserRegenIntentText = '';
-                const newAnalogy = String(args.newAnalogy || '').trim().slice(0, 180);
-                const confusionPoint = String(args.confusionPoint || '').trim().slice(0, 220);
-
-                if (!this.simulationReadyManifest || !this.activeBridgeSession?.onRegenerateSimulation) {
-                  return {
-                    id: fc.id,
-                    name: toolName,
-                    ...(this.regenToolUsesNonBlocking ? { scheduling: 'SILENT' } : {}),
-                    response: { ok: false, status: 'not_ready_yet' },
-                  };
-                }
-
-                const ack = this.activeBridgeSession.onRegenerateSimulation({
-                  newAnalogy: newAnalogy || 'yangi sodda hayotiy misol',
-                  confusionPoint: confusionPoint || 'sodda hayotiy tushuntirish',
-                });
-                if (ack.status === 'started') {
-                  this.isSimPreparing = true;
-                  this.silenceNudgeCount = 0;
-                }
-
-                return {
-                  id: fc.id,
-                  name: toolName,
-                  ...(this.regenToolUsesNonBlocking
-                    ? {
-                        scheduling:
-                          ack.status === 'already_generating' || ack.status === 'not_ready_yet'
-                            ? 'SILENT'
-                            : 'WHEN_IDLE',
-                      }
-                    : {}),
-                  response: {
-                    ok: ack.status === 'started',
-                    status: ack.status,
-                    ...(typeof ack.remainingRegens === 'number'
-                      ? { remainingRegens: ack.remainingRegens }
-                      : {}),
-                  },
-                };
-              }
-
-              if (toolName === 'visual_goto' && typeof args.stepId === 'string' && args.stepId.trim()) {
-                this.currentStepId = args.stepId.trim();
-              }
-              const executed = router.executeToolCall(toolName, args);
-              return {
-                id: fc.id,
-                name: toolName,
-                scheduling: executed.scheduling,
-                response: executed.response,
-              };
-            });
-
-            if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
-              const expectsSpeechAfterTool = functionResponses.some(
-                (fr) => fr.scheduling !== 'SILENT'
-              );
-              if (expectsSpeechAfterTool && !this.turnProducedAudio) {
-                this.awaitingPostToolSpeech = true;
-                this.isServerGeneratingTurn = true;
-                this.clearPostToolGuardTimer();
-                this.postToolGuardTimerId = window.setTimeout(() => {
-                  this.postToolGuardTimerId = null;
-                  if (this.awaitingPostToolSpeech) {
-                    this.awaitingPostToolSpeech = false;
-                    this.isServerGeneratingTurn = false;
-                    if (this.pendingSimulationReadyMsg) {
-                      const queued = this.pendingSimulationReadyMsg;
-                      this.pendingSimulationReadyMsg = null;
-                      this.dispatchNonInterruptingClientTurn(queued);
-                    } else {
-                      this.maybeSendBridgeSilenceNudge();
-                    }
-                  }
-                }, 2400);
-              }
-              ws.send(JSON.stringify({ toolResponse: { functionResponses } }));
-            }
-            return;
-          }
-
-          const sc = msg.serverContent as
-            | {
-                interrupted?: boolean;
-                turnComplete?: boolean;
-                inputTranscription?: { text?: string };
-                outputTranscription?: { text?: string };
-                modelTurn?: {
-                  parts?: Array<{
-                    text?: string;
-                    thought?: boolean;
-                    inlineData?: { mimeType?: string; data?: string };
-                  }>;
-                };
-              }
-            | undefined;
-
-          if (!sc) return;
-
-          if (sc.interrupted) {
-            this.clearBridgeQuietTimer();
-            this.clearPostToolGuardTimer();
-            this.awaitingPostToolSpeech = false;
-            this.turnProducedAudio = false;
-            this.interruptPlayback();
-          }
-
-          if (sc.inputTranscription?.text) {
-            this.clearBridgeQuietTimer();
-            this.silenceNudgeCount = 0;
-            this.userTurnTranscript += sc.inputTranscription.text;
-            const trimmedInput = this.userTurnTranscript.trim();
-            if (this.simulationReadyManifest && USER_REGEN_INTENT_RE.test(trimmedInput)) {
-              this.pendingUserRegenIntentText = trimmedInput;
-            }
-            this.emitUserTranscript(trimmedInput, false);
-          }
-
-          if (sc.outputTranscription?.text) {
-            this.clearBridgeQuietTimer();
-            this.clearPostToolGuardTimer();
-            this.awaitingPostToolSpeech = false;
-            this.isServerGeneratingTurn = true;
-            this.modelTurnTranscript += sc.outputTranscription.text;
-            this.emitMirvikTranscript(this.modelTurnTranscript.trim(), false);
-          }
-
-          if (sc.modelTurn?.parts) {
-            for (const part of sc.modelTurn.parts) {
-              if (part.inlineData?.data) {
-                this.clearBridgeQuietTimer();
-                this.clearPostToolGuardTimer();
-                this.awaitingPostToolSpeech = false;
-                this.turnProducedAudio = true;
-                this.isServerGeneratingTurn = true;
-                this.enqueuePcm24kBase64(part.inlineData.data);
-              }
-            }
-          }
-
-          if (sc.turnComplete) {
-            if (this.awaitingPostToolSpeech && !this.turnProducedAudio) {
-              // Empty pre-speech turnComplete right after NON_BLOCKING toolCall (`set_mirvik_mood` etc.):
-              // do NOT dispatch queued [SIMULATION_READY] or silence nudges on top of incoming speech!
-              return;
-            }
-            this.clearPostToolGuardTimer();
-            this.awaitingPostToolSpeech = false;
-            this.turnProducedAudio = false;
-            this.isServerGeneratingTurn = false;
-            const finalUser = this.userTurnTranscript.trim();
-            const finalModel = this.modelTurnTranscript.trim();
-            if (finalUser) {
-              this.pushRecentTranscript('User', finalUser);
-              this.emitUserTranscript(finalUser, true);
-              if (this.simulationReadyManifest && USER_REGEN_INTENT_RE.test(finalUser)) {
-                this.pendingUserRegenIntentText = finalUser;
-              }
-              if (!this.activeVisualSession && !this.activeBridgeSession) {
-                this.maybeAutoOpenBoardFromSpeech(finalUser);
-              }
-            }
-            if (finalModel) {
-              this.pushRecentTranscript('Mirvik', finalModel);
-              this.emitMirvikTranscript(finalModel, true);
-            }
-
-            // Deterministic In-Window Regeneration Safety Net:
-            // If the learner asked for a new/different simulation (or didn't like/understand Sim 1)
-            // and the model spoke without calling `regenerate_simulation`, fire it automatically!
-            if (
-              !this.regenToolCalledInTurn &&
-              this.pendingUserRegenIntentText &&
-              this.simulationReadyManifest &&
-              this.activeBridgeSession?.onRegenerateSimulation
-            ) {
-              const userIntent = this.pendingUserRegenIntentText;
-              this.pendingUserRegenIntentText = '';
-              const ack = this.activeBridgeSession.onRegenerateSimulation({
-                newAnalogy: 'butunlay boshqa kundalik hayotiy misol',
-                confusionPoint: userIntent,
-              });
-              if (ack.status === 'started') {
-                this.isSimPreparing = true;
-                this.silenceNudgeCount = 0;
-              }
-            }
-            this.regenToolCalledInTurn = false;
-
-            this.userTurnTranscript = '';
-            this.modelTurnTranscript = '';
-
-            // If server warned goAway mid-turn, now is the cleanest boundary to swap sockets!
-            if (this.pendingGoAwayReconnect) {
-              this.detachSocketQuietly(ws, 1000);
-              this.scheduleReconnect('goAway');
-              return;
-            }
-
-            // Zero-cutoff handshake: if [SIMULATION_READY] arrived while server was mid-turn,
-            // dispatch it now while WebAudio buffer is still playing so voice stitches gaplessly!
-            if (this.pendingSimulationReadyMsg) {
-              const queued = this.pendingSimulationReadyMsg;
-              this.pendingSimulationReadyMsg = null;
-              this.dispatchNonInterruptingClientTurn(queued);
-            } else {
-              // Safety Guard #2: check if buffered audio is running dry (< 1.5s) while Hydrogen is still running
-              this.maybeSendBridgeSilenceNudge();
-            }
-          }
-        } catch {
-          // ignore non-JSON frame
-        }
-      };
-
-      ws.onerror = () => {
-        const wasSettled = settled;
-        if (!settled) {
-          settled = true;
-          resolve(false);
-        }
-        // Accidental drop: DO NOT kill AudioContext, MediaStream, or LIVE_SIM — trigger single-flight auto-reconnect
-        this.handleUnexpectedSocketDrop(epoch, ws, wasSettled);
-      };
-
-      ws.onclose = () => {
-        const wasSettled = settled;
-        if (!settled) {
-          settled = true;
-          resolve(false);
-        }
-        this.handleUnexpectedSocketDrop(epoch, ws, wasSettled);
-      };
-    });
+    return true;
   }
 
-  /**
-   * Detects when the learner verbally asks to draw/simulate a new topic on the board during a Live call.
-   */
   private maybeAutoOpenBoardFromSpeech(spokenText: string) {
     const clean = spokenText.trim();
     if (clean.length < 8) return;
@@ -1793,35 +1342,21 @@ class GeminiFourLiveController {
     }
   }
 
-  /**
-   * Sends a text message over the active `gemini-4-live` WebSocket so Mirvik responds in < 1s real-time voice!
-   */
   sendTextTurn(text: string, isSystemCue = false) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !text.trim()) return;
+    if (this.state !== 'connected' || !text.trim()) return;
     this.interruptPlayback();
+    this.abortActiveTurn();
+    const clean = text.trim();
     if (!isSystemCue) {
-      const clean = text.trim();
       this.lastBoardTriggeredTopic = clean.toLowerCase();
-      if (this.simulationReadyManifest && USER_REGEN_INTENT_RE.test(clean)) {
-        this.pendingUserRegenIntentText = clean;
-      }
+      this.emitUserTranscript(clean, true);
     }
-    this.ws.send(
-      JSON.stringify({
-        clientContent: {
-          turns: [{ role: 'user', parts: [{ text: text.trim() }] }],
-          turnComplete: true,
-        },
-      })
-    );
+    void this.runHeliumVoiceTurn({
+      kind: 'user_text',
+      userText: clean,
+    });
   }
 
-  /**
-   * Co-Playable Unicorn Loop (< 0.5s Live Voice Reaction):
-   * Triggered ~420ms after the learner drags/releases an interactive SVG element on canvas.
-   * Flushes any outdated playback and dispatches `[USER_TOUCH_UPDATE]` so Mirvik immediately
-   * sees the new physical state & reacts in natural, playful Uzbek voice.
-   */
   notifyUserTouchAction(
     params: Record<string, number>,
     derived: Record<string, number | string | boolean>
@@ -1835,39 +1370,24 @@ class GeminiFourLiveController {
     if (Object.keys(numericSnap).length > 0) {
       this.latestBoardParams = { ...this.latestBoardParams, ...numericSnap };
     }
+    this.latestDerivedParams = { ...(derived || {}) };
 
     const signature = JSON.stringify(params || {});
     if (signature === this.lastNotifiedTouchSignature) return;
     this.lastNotifiedTouchSignature = signature;
 
     this.clearBridgeQuietTimer();
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.isReconnecting) {
-      return;
-    }
+    if (this.state !== 'connected' || this.intentionalClose) return;
 
     this.interruptPlayback();
-    this.isServerGeneratingTurn = true;
-    const cue = `[USER_TOUCH_UPDATE] User hozir simulyatsiyani barmog‘i bilan surdi! Yangi qiymatlar: ${JSON.stringify(
-      params
-    )}, natija: ${JSON.stringify(
-      derived
-    )}. Suhbatning hozirgi jonli kayfiyatiga mos qaynoq, hozirjavob va samimiy hazilkash energiyada 5–6 soniyada aynan shu o‘zgarishga reaksiya ber va keyingi sinovni tashla! (JSON kalit nomlarini o‘qima!)`;
-
-    this.ws.send(
-      JSON.stringify({
-        clientContent: {
-          turns: [{ role: 'user', parts: [{ text: cue }] }],
-          turnComplete: true,
-        },
-      })
-    );
+    this.abortActiveTurn();
+    void this.runHeliumVoiceTurn({
+      kind: 'user_touch',
+      derivedParams: derived,
+    });
   }
 
-  /**
-   * Silently updates Mirvik with the student's live slider/simulation values (`turnComplete: false`)
-   * so Mirvik sees what's on the board without interrupting!
-   */
-  sendBoardTelemetryContext(topic: string, payload: Record<string, unknown>) {
+  sendBoardTelemetryContext(_topic: string, payload: Record<string, unknown>) {
     const numericSnap: Record<string, number | string> = {};
     for (const [k, v] of Object.entries(payload || {})) {
       if (typeof v === 'number' || typeof v === 'string') {
@@ -1877,69 +1397,31 @@ class GeminiFourLiveController {
     if (Object.keys(numericSnap).length > 0) {
       this.latestBoardParams = { ...this.latestBoardParams, ...numericSnap };
     }
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(
-      JSON.stringify({
-        clientContent: {
-          turns: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `[Doska holati yangilandi — «${topic}»: ${JSON.stringify(payload)}]`,
-                },
-              ],
-            },
-          ],
-          turnComplete: false,
-        },
-      })
-    );
   }
 
   disconnect(errorUz?: string) {
     this.intentionalClose = true;
-    this.connectionEpoch += 1;
-    this.isReconnecting = false;
-    this.reconnectInFlight = false;
-    this.reconnectAttempt = 0;
-    this.waitingForOnline = false;
-    this.clearReconnectTimer();
-    this.clearGoAwayFallbackTimer();
-    this.pendingGoAwayReconnect = false;
-    this.unbindOnlineListener();
-    this.lastOpenOpts = null;
-    this.resumptionHandle = null;
-    this.lastConnectUsedHandle = false;
-    this.hasCompletedInitialSetup = false;
+    this.sessionEpoch += 1;
+    this.abortActiveTurn();
+    this.clearBridgeQuietTimer();
+    this.pendingQueuedTurn = null;
     this.simulationReadyManifest = null;
     this.currentStepId = null;
-    this.recentTranscriptLines = [];
+    this.conversationHistory = [];
     this.lastNotifiedTouchSignature = '';
 
     this.interruptPlayback();
     this.stopMicrophoneCapture();
-    this.detachSocketQuietly(this.ws, 1000);
+
     if (this.activeRuntimeRouter) {
       const routerToFlush = this.activeRuntimeRouter;
       this.activeRuntimeRouter = null;
-      // Async post-Q&A flush — runs strictly AFTER live voice conversation ends
       void routerToFlush.sessionContext.flushSessionSummary({ reason: 'live_qa_end' });
     }
     this.activeVisualSession = null;
     this.activeBridgeSession = null;
-    this.isServerGeneratingTurn = false;
-    this.turnProducedAudio = false;
-    this.awaitingPostToolSpeech = false;
-    this.clearPostToolGuardTimer();
     this.isSimPreparing = false;
     this.silenceNudgeCount = 0;
-    this.clearBridgeQuietTimer();
-    this.pendingSimulationReadyMsg = null;
-    this.regenToolCalledInTurn = false;
-    this.pendingUserRegenIntentText = '';
-    this.userTurnTranscript = '';
-    this.modelTurnTranscript = '';
     this.setState(errorUz ? 'error' : 'disconnected', errorUz);
   }
 }

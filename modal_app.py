@@ -27,28 +27,64 @@ EMOTION_SPECS: Dict[str, Dict[str, Any]] = {
     "friendly": {
         "wav": "/refs/ref_friendly.wav",
         "txt": "/refs/ref_friendly.txt",
-        "default_text": "Salom do‘stim! Kel, javobning ma’nosini birga topamiz: to‘g‘ri fikrlab, xulosa chiqarishdan qo‘rqma!",
+        "default_text": "Gap yo‘q jigar! Qo‘shning svarka yoqsa, uydagi chiroq pirillab o‘ynaydi-yu — nega shunaqa bo‘lishini hozir bittada ushlaymiz!",
         "speed_mul": 1.0,
+    },
+    "teasing": {
+        "wav": "/refs/ref_teasing.wav",
+        "txt": "/refs/ref_teasing.txt",
+        "default_text": "[laughter] O‘zingdan yangi fizika kashf qilding-ku, uka! Kechasi uchgacha Instagramda rils ko‘raverib miya ham qotibdi-da, ko‘zingni och!",
+        "speed_mul": 1.02,
     },
     "angry": {
         "wav": "/refs/ref_angry.wav",
         "txt": "/refs/ref_angry.txt",
-        "default_text": "Hoy shoshma! Kalla qani, dangasaxon?! Qayta qara-chi, oddiy xatoni nega ko‘rmayapsan?!",
-        "speed_mul": 1.07,
+        "default_text": "Hoy shoshma, men senga tayyor javob beradigan shpargalka emasman! Orqa partada telefon titkilab o‘tirding-ku, endi bahona qilmay kallangni ishlat!",
+        "speed_mul": 1.06,
+    },
+    "deadpan": {
+        "wav": "/refs/ref_deadpan.wav",
+        "txt": "/refs/ref_deadpan.txt",
+        "default_text": "[sigh] Ehhh... boyagi javobingdan keyin serverim ham tutab ketdi-yu. Choyxonada osh yeb o‘tirganing yo‘q, diqqatingni bitta joyga yig‘ib eshit.",
+        "speed_mul": 0.95,
     },
     "celebrate": {
         "wav": "/refs/ref_celebrate.wav",
         "txt": "/refs/ref_celebrate.txt",
-        "default_text": "Yashavor, zo‘r chiqdi! Ana, to‘g‘ri javobni o‘zing topding-ku, qoyil qoldim senga!",
+        "default_text": "Ohooo, yashavor jigar, ana endi haqiqiy kino boshlandi! Miyang qiziganda Gentradek tortarkan-ku, eng qiyin joyini bittada urding!",
         "speed_mul": 1.04,
     },
     "calm": {
         "wav": "/refs/ref_calm.wav",
         "txt": "/refs/ref_calm.txt",
-        "default_text": "Shoshma, xavotir olma... Sekin o‘ylab ko‘ramiz, hamma narsa hozir o‘z joyiga tushadi.",
+        "default_text": "To‘xta, shoshilmasdan o‘ylab qara... Telefon zaryadi bir foiz qolganda qanday tejamkor rejimga o‘tsa, bu yerda ham quvvat xuddi shunday saqlanadi.",
         "speed_mul": 0.94,
     },
 }
+
+MOOD_TO_ARCHETYPE: Dict[str, str] = {
+    "friendly": "friendly",
+    "teacher": "friendly",
+    "teasing": "teasing",
+    "laugh": "teasing",
+    "angry": "angry",
+    "rage": "angry",
+    "deadpan": "deadpan",
+    "annoyed": "deadpan",
+    "sleepy": "deadpan",
+    "celebrate": "celebrate",
+    "eureka": "celebrate",
+    "shocked": "celebrate",
+    "hype": "celebrate",
+    "calm": "calm",
+    "chill": "calm",
+    "thinking": "calm",
+}
+
+
+def _resolve_emotion_archetype(raw_mood: Optional[str]) -> str:
+    key = (raw_mood or "friendly").strip().lower()
+    return MOOD_TO_ARCHETYPE.get(key, "friendly")
 
 refs_volume = modal.Volume.from_name("mirvik-voice-refs", create_if_missing=True)
 
@@ -256,7 +292,7 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
     image=omnivoice_image,
     gpu=["L4", "A10G", "T4"],
     volumes={"/refs": refs_volume},
-    scaledown_window=15,
+    scaledown_window=180,
     enable_memory_snapshot=True,
     timeout=180,
 )
@@ -282,6 +318,10 @@ class MirvikOmniVoice:
 
         vol_base_wav = "/refs/voicelab-speech.wav"
         try:
+            refs_volume.reload()
+        except Exception:
+            pass
+        try:
             if not os.path.isfile(vol_base_wav) and os.path.isfile(MIRVIK_REF_WAV_REMOTE):
                 shutil.copyfile(MIRVIK_REF_WAV_REMOTE, vol_base_wav)
                 refs_volume.commit()
@@ -306,14 +346,25 @@ class MirvikOmniVoice:
         print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | building EMOTION_BANK...", flush=True)
 
         t1 = time.time()
-        base_wav = vol_base_wav if os.path.isfile(vol_base_wav) else MIRVIK_REF_WAV_REMOTE
+        ref_friendly_wav = EMOTION_SPECS["friendly"]["wav"]
+        if os.path.isfile(ref_friendly_wav):
+            base_wav = ref_friendly_wav
+            base_ref_text = EMOTION_SPECS["friendly"]["default_text"]
+        elif os.path.isfile(vol_base_wav):
+            base_wav = vol_base_wav
+            base_ref_text = EMOTION_SPECS["friendly"]["default_text"]
+        else:
+            base_wav = MIRVIK_REF_WAV_REMOTE
+            base_ref_text = MIRVIK_REF_TEXT
+
         base_prompt = self.model.create_voice_clone_prompt(
             ref_audio=base_wav,
-            ref_text=MIRVIK_REF_TEXT,
+            ref_text=base_ref_text,
             preprocess_prompt=True,
         )
         self.mirvik_prompt = base_prompt
         self.emotion_bank: Dict[str, Any] = {}
+        self.dedicated_refs: List[str] = []
         for mood_key, spec in EMOTION_SPECS.items():
             wav_path = spec["wav"]
             txt_path = spec["txt"]
@@ -332,6 +383,7 @@ class MirvikOmniVoice:
                     ref_text=ref_txt,
                     preprocess_prompt=True,
                 )
+                self.dedicated_refs.append(mood_key)
             else:
                 self.emotion_bank[mood_key] = base_prompt
 
@@ -353,13 +405,13 @@ class MirvikOmniVoice:
         if not chunks:
             return None
 
-        mood_key = mood if mood in EMOTION_SPECS else "friendly"
+        mood_key = _resolve_emotion_archetype(mood)
         prompt_obj = self.emotion_bank.get(mood_key, self.mirvik_prompt)
         has_dedicated_ref = os.path.isfile(EMOTION_SPECS[mood_key]["wav"])
         speed_mul = 1.0 if has_dedicated_ref else float(EMOTION_SPECS[mood_key]["speed_mul"])
 
         safe_speed = max(0.75, min(1.45, float(speed or 1.0) * speed_mul))
-        safe_steps = max(8, min(32, int(num_step or 12)))
+        safe_steps = max(8, min(32, int(num_step or 14)))
 
         prompts = [prompt_obj for _ in chunks]
         langs = ["uz" for _ in chunks]
@@ -407,9 +459,9 @@ class MirvikOmniVoice:
         clean_text = (text or "").strip()[:1200]
         if not clean_text:
             return b"", "audio/mpeg"
-        eff_mood = mood if mood in EMOTION_SPECS else "friendly"
+        eff_mood = _resolve_emotion_archetype(mood)
         eff_speed = round(max(0.75, min(1.45, float(speed or 1.0))), 2)
-        eff_steps = max(8, min(32, int(num_step or 12)))
+        eff_steps = max(8, min(32, int(num_step or 14)))
         fmt = "wav" if out_format == "wav" else "mp3"
 
         cache_key = f"{fmt}:{eff_mood}:{eff_speed}:{eff_steps}:{clean_text}"
@@ -496,6 +548,7 @@ class MirvikOmniVoice:
                 "warm": True,
                 "gpu": getattr(self, "gpu_name", "cuda"),
                 "sampleRate": getattr(self, "sample_rate", 24000),
+                "archetypes": getattr(self, "dedicated_refs", []),
             }
 
         @gpu_web.post("/speak")
@@ -505,12 +558,12 @@ class MirvikOmniVoice:
             raw_text = (payload.text or "").strip()
             if not raw_text:
                 raise HTTPException(status_code=400, detail="Text is required")
-            eff_mood = (payload.ttsMood or payload.mood or "friendly").strip().lower()
+            eff_mood = _resolve_emotion_archetype(payload.ttsMood or payload.mood or "friendly")
             out_fmt = "wav" if (payload.format or "mp3").lower() == "wav" else "mp3"
             audio_bytes, mime = self._synthesize_encoded(
                 text=raw_text,
                 speed=float(payload.speed or 1.0),
-                num_step=int(payload.num_step or 12),
+                num_step=int(payload.num_step or 14),
                 mood=eff_mood,
                 out_format=out_fmt,
             )
@@ -541,10 +594,7 @@ class MirvikOmniVoice:
             return {}
         texts = [str(it.get("text", "")).strip() for it in items]
         ids = [str(it.get("id", f"clip_{i}")) for i, it in enumerate(items)]
-        moods = [
-            str(it.get("mood", "friendly")) if str(it.get("mood", "friendly")) in EMOTION_SPECS else "friendly"
-            for it in items
-        ]
+        moods = [_resolve_emotion_archetype(str(it.get("mood", "friendly"))) for it in items]
         prompts = [self.emotion_bank.get(m, self.mirvik_prompt) for m in moods]
         speeds = [
             max(
