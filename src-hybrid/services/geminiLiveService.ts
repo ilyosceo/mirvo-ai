@@ -13,11 +13,22 @@ export type GeminiLiveConnectionState =
 
 export type MirvikLiveMoodKey = 'chill' | 'laugh' | 'annoyed' | 'rage' | 'hype';
 
+export type LiveSpeakerRole = 'idle' | 'user' | 'mirvik';
+
+export interface LiveCaptionState {
+  speaker: LiveSpeakerRole;
+  phase: 'idle' | 'listening' | 'thinking' | 'speaking';
+  fullText: string;
+  revealedChars: number;
+  isStreaming: boolean;
+}
+
 export interface GeminiLiveCallbacks {
   onStateChange?: (state: GeminiLiveConnectionState, errorUz?: string) => void;
   onSpeakingChange?: (isSpeaking: boolean, mouthLevel: number) => void;
   onMicLevelChange?: (micLevel: number) => void;
   onMicStateChange?: (isMicMuted: boolean) => void;
+  onCaptionChange?: (caption: LiveCaptionState) => void;
   onUserTranscript?: (text: string, isFinal: boolean) => void;
   onMirvikTranscript?: (text: string, isFinal: boolean) => void;
   onMirvikMoodChange?: (mood: MirvikMood, rawMoodKey: MirvikLiveMoodKey) => void;
@@ -95,6 +106,27 @@ interface NdjsonVoiceEvent {
   index?: number;
   displayText?: string;
   ttsText?: string;
+}
+
+interface ScheduledCaptionSegment {
+  text: string;
+  startTime: number;
+  duration: number;
+}
+
+interface BrowserSpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: {
+    results: ArrayLike<{ isFinal: boolean; 0?: { transcript?: string } }>;
+  }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
 }
 
 function mapOmniArchetypeToMirvikMood(raw: string): {
@@ -287,6 +319,12 @@ class GeminiFourLiveController {
   private manualRecordPeakRms = 0;
   private manualRecordStartedAt = 0;
 
+  // Real-time synchronized captions (User SpeechRecognition live typing + Mirvik AudioBuffer karaoke reveal)
+  private mirvikCaptionSegments: ScheduledCaptionSegment[] = [];
+  private lastCaptionSignature = '';
+  private speechRecognition: BrowserSpeechRecognitionLike | null = null;
+  private liveUserInterimText = '';
+
   setCallbacks(cb: GeminiLiveCallbacks) {
     this.callbacks = cb;
   }
@@ -330,6 +368,141 @@ class GeminiFourLiveController {
     this.callbacks.onMirvikTranscript?.(text, isFinal);
     for (const sub of this.extraSubscribers) {
       sub.onMirvikTranscript?.(text, isFinal);
+    }
+  }
+
+  private emitCaption(next: LiveCaptionState) {
+    const sig = `${next.speaker}|${next.phase}|${next.revealedChars}|${next.isStreaming ? 1 : 0}|${next.fullText}`;
+    if (sig === this.lastCaptionSignature) return;
+    this.lastCaptionSignature = sig;
+    this.callbacks.onCaptionChange?.(next);
+    for (const sub of this.extraSubscribers) {
+      sub.onCaptionChange?.(next);
+    }
+  }
+
+  private startBrowserSpeechRecognition() {
+    this.stopBrowserSpeechRecognition();
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) return;
+
+    try {
+      const recog = new SR();
+      recog.lang = 'uz-UZ';
+      recog.continuous = true;
+      recog.interimResults = true;
+      recog.maxAlternatives = 1;
+      recog.onresult = (ev) => {
+        if (!this.isRecordingUserAudio) return;
+        let combined = '';
+        for (let i = 0; i < ev.results.length; i++) {
+          const piece = ev.results[i]?.[0]?.transcript || '';
+          if (piece) {
+            combined += piece;
+          }
+        }
+        const clean = combined.replace(/\s+/g, ' ').trim();
+        this.liveUserInterimText = clean;
+        if (clean) {
+          this.emitUserTranscript(clean, false);
+          this.emitCaption({
+            speaker: 'user',
+            phase: 'listening',
+            fullText: clean,
+            revealedChars: clean.length,
+            isStreaming: true,
+          });
+        }
+      };
+      recog.onerror = () => {
+        // Silently ignore (WAV capture to Gemini Helium still handles 100% of audio)
+      };
+      recog.onend = () => {
+        if (this.speechRecognition === recog) {
+          this.speechRecognition = null;
+        }
+      };
+      this.speechRecognition = recog;
+      recog.start();
+    } catch {
+      this.speechRecognition = null;
+    }
+  }
+
+  private stopBrowserSpeechRecognition() {
+    if (!this.speechRecognition) return;
+    const recog = this.speechRecognition;
+    this.speechRecognition = null;
+    recog.onresult = null;
+    recog.onerror = null;
+    recog.onend = null;
+    try {
+      recog.stop();
+    } catch {
+      try {
+        recog.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private syncMirvikAudioCaptionFrame(finalize = false) {
+    if (this.mirvikCaptionSegments.length === 0) return;
+    const fullText = this.mirvikCaptionSegments.map((s) => s.text).join(' ');
+    if (!fullText) return;
+
+    if (finalize || !this.playCtx) {
+      this.emitCaption({
+        speaker: 'mirvik',
+        phase: 'idle',
+        fullText,
+        revealedChars: fullText.length,
+        isStreaming: false,
+      });
+      return;
+    }
+
+    const now = this.playCtx.currentTime;
+    let revealed = 0;
+    let startedAny = false;
+
+    for (let i = 0; i < this.mirvikCaptionSegments.length; i++) {
+      const seg = this.mirvikCaptionSegments[i];
+      const sep = i > 0 ? 1 : 0;
+      if (now < seg.startTime) {
+        break;
+      }
+      startedAny = true;
+      const segDur = Math.max(0.18, seg.duration);
+      const elapsed = now - seg.startTime;
+      if (elapsed >= segDur) {
+        revealed += sep + seg.text.length;
+      } else {
+        const progress = Math.max(0, Math.min(1, elapsed / segDur));
+        const rawIdx = Math.max(1, Math.ceil(seg.text.length * progress));
+        // Reveal cleanly in natural word/syllable flow synced to exact audio time
+        const nextSpace = seg.text.indexOf(' ', rawIdx);
+        const smoothIdx =
+          nextSpace > 0 && nextSpace - rawIdx <= 3 ? nextSpace : rawIdx;
+        revealed += sep + Math.min(seg.text.length, smoothIdx);
+        break;
+      }
+    }
+
+    if (startedAny) {
+      this.emitCaption({
+        speaker: 'mirvik',
+        phase: 'speaking',
+        fullText,
+        revealedChars: Math.min(fullText.length, revealed),
+        isStreaming: true,
+      });
     }
   }
 
@@ -472,6 +645,7 @@ class GeminiFourLiveController {
       }
     }
     this.scheduledSources.clear();
+    this.mirvikCaptionSegments = [];
     if (this.playCtx) {
       this.nextPlayTime = this.playCtx.currentTime;
     }
@@ -510,6 +684,7 @@ class GeminiFourLiveController {
       if (this.scheduledSources.size === 0 || !this.analyser) {
         this.levelRafId = null;
         this.emitSpeaking(false, 0);
+        this.syncMirvikAudioCaptionFrame(true);
         this.onAllPlaybackDrained();
         return;
       }
@@ -523,6 +698,7 @@ class GeminiFourLiveController {
       const rms = Math.sqrt(sumSq / samples.length);
       const level = rms > 0.008 ? Math.min(1, rms * 4.8) : 0.1;
       this.emitSpeaking(true, level);
+      this.syncMirvikAudioCaptionFrame(false);
       this.levelRafId = requestAnimationFrame(tick);
     };
 
@@ -603,7 +779,7 @@ class GeminiFourLiveController {
     }
   }
 
-  private scheduleDecodedAudioBuffer(audioBuf: AudioBuffer) {
+  private scheduleDecodedAudioBuffer(audioBuf: AudioBuffer, captionText = '') {
     const ctx = this.ensurePlaybackContext();
     if (!this.playGain) return;
 
@@ -616,16 +792,27 @@ class GeminiFourLiveController {
       this.nextPlayTime = now + 0.025;
     }
 
+    const startTime = this.nextPlayTime;
+    const cleanCaption = captionText.replace(/\s+/g, ' ').trim();
+    if (cleanCaption) {
+      this.mirvikCaptionSegments.push({
+        text: cleanCaption,
+        startTime,
+        duration: audioBuf.duration,
+      });
+    }
+
     this.scheduledSources.add(src);
     src.onended = () => {
       this.scheduledSources.delete(src);
       if (this.scheduledSources.size === 0) {
         this.emitSpeaking(false, 0);
+        this.syncMirvikAudioCaptionFrame(true);
         this.onAllPlaybackDrained();
       }
     };
 
-    src.start(this.nextPlayTime);
+    src.start(startTime);
     this.nextPlayTime += audioBuf.duration + 0.07;
     this.startMouthLevelLoop();
   }
@@ -709,6 +896,17 @@ class GeminiFourLiveController {
     this.activeTurnAbort = ac;
     this.isGeneratingTurn = true;
     this.playbackChain = Promise.resolve();
+    this.mirvikCaptionSegments = [];
+
+    if (req.kind !== 'user_audio') {
+      this.emitCaption({
+        speaker: 'mirvik',
+        phase: 'thinking',
+        fullText: '',
+        revealedChars: 0,
+        isStreaming: true,
+      });
+    }
 
     const { topic, userContext } = this.resolveActiveTopicAndContext();
     const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
@@ -747,6 +945,15 @@ class GeminiFourLiveController {
         transcribedUserText = ev.text.trim();
         if (transcribedUserText) {
           this.emitUserTranscript(transcribedUserText, true);
+          if (this.mirvikCaptionSegments.length === 0) {
+            this.emitCaption({
+              speaker: 'user',
+              phase: 'idle',
+              fullText: transcribedUserText,
+              revealedChars: transcribedUserText.length,
+              isStreaming: false,
+            });
+          }
         }
         return;
       }
@@ -786,7 +993,7 @@ class GeminiFourLiveController {
           ) {
             return;
           }
-          this.scheduleDecodedAudioBuffer(buf);
+          this.scheduleDecodedAudioBuffer(buf, disp);
         });
       }
     };
@@ -1099,6 +1306,7 @@ class GeminiFourLiveController {
   }
 
   private stopMicrophoneCapture() {
+    this.stopBrowserSpeechRecognition();
     this.micSessionEpoch += 1;
     this.micStartPromise = null;
     this.resetManualRecordBuffers();
@@ -1165,10 +1373,19 @@ class GeminiFourLiveController {
     this.manualRecordPeakRms = 0;
     this.manualRecordStartedAt =
       typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.liveUserInterimText = '';
     this.isRecordingUserAudio = true;
     this.micMuted = false;
     this.emitMicLevel(0.06);
     this.emitMicMuted(false);
+    this.emitCaption({
+      speaker: 'user',
+      phase: 'listening',
+      fullText: '',
+      revealedChars: 0,
+      isStreaming: true,
+    });
+    this.startBrowserSpeechRecognition();
     return false;
   }
 
@@ -1176,6 +1393,7 @@ class GeminiFourLiveController {
    * Stops manual voice capture and immediately sends the recorded 16kHz WAV to Mirvik (`0ms` wait!).
    */
   finishManualRecordingAndSend(): boolean {
+    this.stopBrowserSpeechRecognition();
     if (!this.isRecordingUserAudio) {
       this.micMuted = true;
       this.emitMicLevel(0);
@@ -1186,8 +1404,10 @@ class GeminiFourLiveController {
     const capturedChunks = this.manualRecordChunks;
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
+    const capturedLiveText = this.liveUserInterimText;
 
     this.resetManualRecordBuffers();
+    this.liveUserInterimText = '';
     this.micMuted = true;
     this.emitMicLevel(0);
     this.emitMicMuted(true);
@@ -1199,13 +1419,39 @@ class GeminiFourLiveController {
       totalMs >= 200 &&
       peakRms >= 0.004
     ) {
+      if (capturedLiveText) {
+        this.emitCaption({
+          speaker: 'user',
+          phase: 'idle',
+          fullText: capturedLiveText,
+          revealedChars: capturedLiveText.length,
+          isStreaming: false,
+        });
+      } else {
+        this.emitCaption({
+          speaker: 'mirvik',
+          phase: 'thinking',
+          fullText: '',
+          revealedChars: 0,
+          isStreaming: true,
+        });
+      }
       const wavB64 = encodePcm16ChunksToWavBase64(capturedChunks, 16000);
       void this.runHeliumVoiceTurn({
         kind: 'user_audio',
         audioBase64: wavB64,
       });
-    } else if (this.scheduledSources.size === 0 && !this.isGeneratingTurn) {
-      this.onAllPlaybackDrained();
+    } else {
+      this.emitCaption({
+        speaker: 'idle',
+        phase: 'idle',
+        fullText: '',
+        revealedChars: 0,
+        isStreaming: false,
+      });
+      if (this.scheduledSources.size === 0 && !this.isGeneratingTurn) {
+        this.onAllPlaybackDrained();
+      }
     }
 
     return true;
@@ -1407,6 +1653,16 @@ class GeminiFourLiveController {
 
     this.interruptPlayback();
     this.stopMicrophoneCapture();
+    this.mirvikCaptionSegments = [];
+    this.liveUserInterimText = '';
+    this.lastCaptionSignature = '';
+    this.emitCaption({
+      speaker: 'idle',
+      phase: 'idle',
+      fullText: '',
+      revealedChars: 0,
+      isStreaming: false,
+    });
 
     if (this.activeRuntimeRouter) {
       const routerToFlush = this.activeRuntimeRouter;

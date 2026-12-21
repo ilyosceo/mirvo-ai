@@ -31,6 +31,7 @@ import {
 } from './services/firebaseClient';
 import {
   geminiLiveController,
+  type LiveCaptionState,
   type RegenerateSimulationAckStatus,
   type RegenerateSimulationRequest,
 } from './services/geminiLiveService';
@@ -54,7 +55,15 @@ interface SessionSimulationItem {
 const IFRAME_READY_TIMEOUT_MS = 3000;
 const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
-const PREPARE_RETRY_DELAYS_MS = [1500] as const;
+const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
+
+const EMPTY_CAPTION_STATE: LiveCaptionState = {
+  speaker: 'idle',
+  phase: 'idle',
+  fullText: '',
+  revealedChars: 0,
+  isStreaming: false,
+};
 
 function inferMoodFromTutorText(text: string): MirvikMood | null {
   const lower = text.toLowerCase();
@@ -131,6 +140,7 @@ export const App: React.FC = () => {
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [micLevel, setMicLevel] = useState<number>(0);
   const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
+  const [liveCaption, setLiveCaption] = useState<LiveCaptionState>(EMPTY_CAPTION_STATE);
   const [mirvikMood, setMirvikMood] = useState<MirvikMood>('friendly');
   const [reactionNonce, setReactionNonce] = useState<number>(1);
   const [simulations, setSimulations] = useState<SessionSimulationItem[]>([]);
@@ -235,6 +245,7 @@ export const App: React.FC = () => {
     setAudioLevel(0);
     setMicLevel(0);
     setIsMicMuted(true);
+    setLiveCaption(EMPTY_CAPTION_STATE);
     setMirvikMood('friendly');
     setActiveTopic('');
     setActiveUserContext('');
@@ -295,11 +306,15 @@ export const App: React.FC = () => {
       onMicStateChange: (muted) => {
         setIsMicMuted(muted);
       },
+      onCaptionChange: (nextCaption) => {
+        setLiveCaption(nextCaption);
+      },
       onStateChange: (nextState) => {
         if (nextState === 'disconnected') {
           setIsSpeaking(false);
           setAudioLevel(0);
           setMicLevel(0);
+          setLiveCaption(EMPTY_CAPTION_STATE);
         }
       },
       onMirvikMoodChange: (nextMood) => {
@@ -1556,27 +1571,96 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {/* 4. DEDICATED FLOATING MICROPHONE BUTTON (Tap or Hold to Talk — plus tapping anywhere on screen toggles Mic!) */}
+      {/* 4. BOTTOM SYNCHRONIZED LIVE SPEAKER CAPTION + RED MICROPHONE BUTTON */}
       <div
         data-no-stage-tap="1"
-        className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 flex items-center justify-center"
+        className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2.5 sm:gap-3 w-[min(90vw,540px)]"
         style={{
-          bottom: 'max(20px, env(safe-area-inset-bottom))',
+          bottom: 'max(18px, env(safe-area-inset-bottom))',
         }}
       >
+        {(isMicListening ||
+          liveCaption.speaker !== 'idle' ||
+          liveCaption.fullText.length > 0) && (
+          <div
+            aria-live="polite"
+            className="w-full max-w-full px-3.5 py-2.5 sm:px-4 sm:py-2.5 rounded-[20px] bg-white/92 backdrop-blur-md border border-[#ECE8E1] shadow-[0_12px_32px_rgba(15,23,42,0.08)] flex items-start gap-2.5 transition-all duration-200"
+          >
+            {isMicListening || liveCaption.speaker === 'user' ? (
+              <span className="mt-0.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[11.5px] sm:text-[12px] font-bold shrink-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full bg-[#EF4444] ${
+                    isMicListening ? 'animate-pulse' : ''
+                  }`}
+                />
+                Siz
+              </span>
+            ) : (
+              <span className="mt-0.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-[11.5px] sm:text-[12px] font-bold shrink-0">
+                <span
+                  className={`w-1.5 h-1.5 rounded-full bg-[#14B8A6] ${
+                    liveCaption.isStreaming || isSpeaking ? 'animate-pulse' : ''
+                  }`}
+                />
+                Mirvik
+              </span>
+            )}
+
+            <p className="flex-1 min-w-0 text-[13.5px] sm:text-[14.5px] leading-[1.45] font-medium text-[#0F172A] break-words">
+              {isMicListening ? (
+                liveCaption.speaker === 'user' && liveCaption.fullText ? (
+                  <>
+                    <span>{liveCaption.fullText}</span>
+                    <span className="inline-block w-[2px] h-[14px] ml-1 align-[-2px] bg-[#EF4444] animate-pulse" />
+                  </>
+                ) : (
+                  <span className="text-[#64748B]">
+                    Gapiring, sizni eshityapman...
+                    <span className="inline-block w-[2px] h-[14px] ml-1 align-[-2px] bg-[#EF4444] animate-pulse" />
+                  </span>
+                )
+              ) : liveCaption.phase === 'thinking' && !liveCaption.fullText ? (
+                <span className="inline-flex items-center gap-1 text-[#64748B]">
+                  <span>Javob tayyorlanmoqda</span>
+                  <span className="inline-flex gap-0.5 ml-0.5">
+                    <span className="w-1 h-1 rounded-full bg-[#14B8A6] animate-bounce" />
+                    <span
+                      className="w-1 h-1 rounded-full bg-[#14B8A6] animate-bounce"
+                      style={{ animationDelay: '120ms' }}
+                    />
+                    <span
+                      className="w-1 h-1 rounded-full bg-[#14B8A6] animate-bounce"
+                      style={{ animationDelay: '240ms' }}
+                    />
+                  </span>
+                </span>
+              ) : (
+                <>
+                  <span>
+                    {liveCaption.fullText.slice(0, liveCaption.revealedChars)}
+                  </span>
+                  {liveCaption.isStreaming && (
+                    <span className="inline-block w-[2px] h-[14px] ml-0.5 align-[-2px] bg-[#0D9488] animate-pulse" />
+                  )}
+                </>
+              )}
+            </p>
+          </div>
+        )}
+
         <div className="relative flex items-center justify-center">
           {isMicListening && (
             <>
               <span
-                className="pointer-events-none absolute inset-0 rounded-full bg-[#10B981]/25 animate-ping"
-                style={{ animationDuration: '1.5s' }}
+                className="pointer-events-none absolute inset-0 rounded-full bg-[#EF4444]/35 animate-ping"
+                style={{ animationDuration: '1.35s' }}
               />
               <span
                 className="pointer-events-none absolute inset-0 rounded-full transition-transform duration-75"
                 style={{
                   transform: `scale(${micPulseScale.toFixed(3)})`,
                   background:
-                    'radial-gradient(circle, rgba(16,185,129,0.34) 0%, rgba(13,148,136,0.12) 70%, rgba(13,148,136,0) 100%)',
+                    'radial-gradient(circle, rgba(239,68,68,0.42) 0%, rgba(220,38,38,0.16) 70%, rgba(220,38,38,0) 100%)',
                 }}
               />
             </>
@@ -1591,25 +1675,23 @@ export const App: React.FC = () => {
             aria-label={
               isMicListening
                 ? 'Mikrofon yoniq — javob olish uchun bosing'
-                : 'Gapirish uchun mikrofonni bosing'
+                : 'Gapirish uchun qizil mikrofonni bosing'
             }
             title={
               isMicListening
-                ? 'Eshitilmoqda — yuborish uchun bosing'
+                ? 'Siz gapiryapsiz — yuborish uchun bosing'
                 : 'Gapirish uchun bosing (yoki ekranning istalgan joyini bosing)'
             }
-            className={`pointer-events-auto relative z-10 w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
+            className={`pointer-events-auto relative z-10 w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full flex items-center justify-center text-white transition-all duration-150 active:scale-95 cursor-pointer ${
               isMicListening
-                ? 'text-white shadow-[0_12px_34px_rgba(13,148,136,0.42)] scale-105'
-                : 'bg-white/96 hover:bg-white border border-[#DCE5E1] text-[#0F2922] shadow-[0_10px_28px_rgba(15,23,42,0.11)] hover:border-[#10B981]/60'
+                ? 'shadow-[0_14px_38px_rgba(220,38,38,0.52)] scale-105 ring-4 ring-[#FCA5A5]/65'
+                : 'shadow-[0_10px_28px_rgba(239,68,68,0.36)] hover:scale-105'
             }`}
-            style={
-              isMicListening
-                ? {
-                    background: 'linear-gradient(135deg, #10B981 0%, #0D9488 100%)',
-                  }
-                : undefined
-            }
+            style={{
+              background: isMicListening
+                ? 'linear-gradient(135deg, #FF3B30 0%, #B91C1C 100%)'
+                : 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)',
+            }}
           >
             <Mic
               className={`w-6 h-6 transition-transform ${

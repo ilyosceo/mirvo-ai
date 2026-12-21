@@ -974,7 +974,7 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelName)}:streamGenerateContent?alt=sse`;
   const headerTimeoutMs = opts.headerTimeoutMs || 90000;
   const deadlineTs = opts.deadlineTs || Date.now() + 170000;
-  const maxPasses = opts.maxPasses || 2;
+  const maxPasses = opts.maxPasses || 3;
 
   let lastStatus = 502;
   let lastDetail = `${modelName} javob qaytarmadi.`;
@@ -982,7 +982,8 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
   for (let pass = 0; pass < maxPasses; pass++) {
     if (pass > 0) {
       if (Date.now() + 20000 >= deadlineTs) break;
-      await new Promise((r) => setTimeout(r, 2000));
+      const backoffMs = pass === 1 ? 3500 : 7000;
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
 
     const slots = getSequentialAttemptSlots(keys.length);
@@ -1228,38 +1229,74 @@ export default async function handler(req, res) {
         hydrogenMediumBundle: true,
       }),
     };
-    const genRes = await callGeminiHydrogenQuotaSafe(DEFAULT_GEMINI_MODEL, hydrogenPayload, {
-      headerTimeoutMs: 90000,
-      deadlineTs: requestStartTs + 115000,
-      maxPasses: 2,
-    });
 
-    if (!genRes.ok) {
-      res.status(genRes.status || 502).json({
-        ok: false,
-        error: genRes.detail || 'Visual generation failed',
+    let genRes = null;
+    let rawText = '';
+    let streamError = null;
+    for (let streamAttempt = 0; streamAttempt < 2; streamAttempt++) {
+      if (streamAttempt > 0) {
+        if (Date.now() + 25000 >= overallDeadlineTs) break;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      genRes = await callGeminiHydrogenQuotaSafe(DEFAULT_GEMINI_MODEL, hydrogenPayload, {
+        headerTimeoutMs: 90000,
+        deadlineTs: requestStartTs + 135000,
+        maxPasses: 3,
       });
-      return;
+
+      if (!genRes.ok) {
+        console.error('[lesson_prepare] upstream failed:', genRes.status, genRes.detail);
+        res.status(genRes.status || 502).json({
+          ok: false,
+          error: genRes.detail || 'Visual generation failed',
+        });
+        return;
+      }
+
+      const bodyBudgetMs = Math.max(40000, overallDeadlineTs - Date.now());
+      const bodyStreamTimer = setTimeout(() => {
+        try {
+          genRes.abortController?.abort();
+        } catch {
+          // ignore
+        }
+      }, bodyBudgetMs);
+
+      try {
+        const sseBody = await genRes.resp.text();
+        clearTimeout(bodyStreamTimer);
+        const extracted = extractTextFromGeminiSse(sseBody);
+        rawText = extracted.text;
+        streamError = extracted.streamError;
+      } catch (err) {
+        clearTimeout(bodyStreamTimer);
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.error('[lesson_prepare] stream read error:', errMsg);
+        if (streamAttempt === 0 && Date.now() + 30000 < overallDeadlineTs) {
+          continue;
+        }
+        res.status(502).json({
+          ok: false,
+          error: errMsg,
+        });
+        return;
+      }
+
+      if (!rawText && streamError && Number(streamError.code) === 503 && streamAttempt === 0) {
+        console.error('[lesson_prepare] in-stream 503, retrying once:', streamError.message);
+        continue;
+      }
+      break;
     }
 
-    const bodyBudgetMs = Math.max(45000, overallDeadlineTs - Date.now());
-    const bodyStreamTimer = setTimeout(() => {
-      try {
-        genRes.abortController?.abort();
-      } catch {
-        // ignore
-      }
-    }, bodyBudgetMs);
-
     try {
-      const sseBody = await genRes.resp.text();
-      clearTimeout(bodyStreamTimer);
-      const { text: rawText, streamError } = extractTextFromGeminiSse(sseBody);
       if (!rawText && streamError) {
         const errCode = Number(streamError.code) || 503;
+        const errDetail = `[${DEFAULT_GEMINI_MODEL}] Stream error ${errCode}: ${String(streamError.message || '').slice(0, 220)}`;
+        console.error('[lesson_prepare] stream error:', errDetail);
         res.status(errCode >= 400 && errCode < 600 ? errCode : 503).json({
           ok: false,
-          error: `[${DEFAULT_GEMINI_MODEL}] Stream error ${errCode}: ${String(streamError.message || '').slice(0, 220)}`,
+          error: errDetail,
         });
         return;
       }
@@ -1280,6 +1317,7 @@ export default async function handler(req, res) {
       // Strictly validate before returning (never cache)
       const validation = validatePreparedLessonBundle(cleanHtml, normalizedManifest);
       if (!validation.valid) {
+        console.error('[lesson_prepare] validation failed:', validation.reason);
         res.status(502).json({
           ok: false,
           error: `Validation failed: ${validation.reason}`,
@@ -1300,10 +1338,11 @@ export default async function handler(req, res) {
       });
       return;
     } catch (err) {
-      clearTimeout(bodyStreamTimer);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error('[lesson_prepare] unexpected error:', errMsg);
       res.status(502).json({
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: errMsg,
       });
       return;
     }
