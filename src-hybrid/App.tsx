@@ -7,7 +7,6 @@ import {
   History,
   LogOut,
   Mic,
-  MicOff,
   RefreshCw,
 } from 'lucide-react';
 import {
@@ -131,7 +130,7 @@ export const App: React.FC = () => {
   const [isSpeaking, setIsSpeaking] = useState<boolean>(false);
   const [audioLevel, setAudioLevel] = useState<number>(0);
   const [micLevel, setMicLevel] = useState<number>(0);
-  const [isMicMuted, setIsMicMuted] = useState<boolean>(false);
+  const [isMicMuted, setIsMicMuted] = useState<boolean>(true);
   const [mirvikMood, setMirvikMood] = useState<MirvikMood>('friendly');
   const [reactionNonce, setReactionNonce] = useState<number>(1);
   const [simulations, setSimulations] = useState<SessionSimulationItem[]>([]);
@@ -167,6 +166,8 @@ export const App: React.FC = () => {
   const userTouchTimerRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<number>(0);
   const prewarmTriggeredRef = useRef<boolean>(false);
+  const micHoldStartedRecordingRef = useRef<boolean>(false);
+  const stageTapRef = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
 
   simulationsRef.current = simulations;
   activeTopicRef.current = activeTopic;
@@ -233,7 +234,7 @@ export const App: React.FC = () => {
     setIsSpeaking(false);
     setAudioLevel(0);
     setMicLevel(0);
-    setIsMicMuted(false);
+    setIsMicMuted(true);
     setMirvikMood('friendly');
     setActiveTopic('');
     setActiveUserContext('');
@@ -491,9 +492,86 @@ export const App: React.FC = () => {
     setReactionNonce((n) => n + 1);
   }, []);
 
-  const handleToggleMic = useCallback(() => {
-    const nextMuted = geminiLiveController.toggleMicMute();
-    setIsMicMuted(nextMuted);
+  // Listen for clean stage taps forwarded from the full-screen simulation iframe (`MIRVO_STAGE_TAP`)
+  useEffect(() => {
+    if (stage === 'ENTRY') return;
+    const handleIframeStageTap = (ev: MessageEvent) => {
+      if (!ev.data || ev.data.type !== 'MIRVO_STAGE_TAP') return;
+      const nextMuted = geminiLiveController.toggleMicMute();
+      setIsMicMuted(nextMuted);
+    };
+    window.addEventListener('message', handleIframeStageTap);
+    return () => window.removeEventListener('message', handleIframeStageTap);
+  }, [stage]);
+
+  const handleMicButtonPointerDown = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    if (!geminiLiveController.isUserRecording()) {
+      micHoldStartedRecordingRef.current = true;
+      const nextMuted = geminiLiveController.startManualRecording();
+      setIsMicMuted(nextMuted);
+    } else {
+      micHoldStartedRecordingRef.current = false;
+      const nextMuted = geminiLiveController.finishManualRecordingAndSend();
+      setIsMicMuted(nextMuted);
+    }
+  }, []);
+
+  const handleMicButtonPointerUp = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (!micHoldStartedRecordingRef.current) return;
+    micHoldStartedRecordingRef.current = false;
+    if (geminiLiveController.getManualRecordingElapsedMs() >= 450) {
+      const nextMuted = geminiLiveController.finishManualRecordingAndSend();
+      setIsMicMuted(nextMuted);
+    }
+  }, []);
+
+  const handleMicButtonKeyDown = useCallback((e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      const nextMuted = geminiLiveController.toggleMicMute();
+      setIsMicMuted(nextMuted);
+    }
+  }, []);
+
+  const handleStagePointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[data-no-stage-tap="1"]')) {
+      stageTapRef.current = null;
+      return;
+    }
+    stageTapRef.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      moved: false,
+    };
+  }, []);
+
+  const handleStagePointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const cur = stageTapRef.current;
+    if (!cur || cur.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - cur.x, e.clientY - cur.y) > 10) {
+      cur.moved = true;
+    }
+  }, []);
+
+  const handleStagePointerUp = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const cur = stageTapRef.current;
+    if (!cur || cur.id !== e.pointerId) return;
+    stageTapRef.current = null;
+    const target = e.target as HTMLElement | null;
+    if (
+      !cur.moved &&
+      Math.hypot(e.clientX - cur.x, e.clientY - cur.y) <= 10 &&
+      !target?.closest('[data-no-stage-tap="1"]')
+    ) {
+      const nextMuted = geminiLiveController.toggleMicMute();
+      setIsMicMuted(nextMuted);
+    }
   }, []);
 
   const handleInputChange = useCallback((val: string) => {
@@ -1220,11 +1298,13 @@ export const App: React.FC = () => {
   // 2. Top-Left: `←` Back + Frosted Topic Pill (+ `1 | 2` switch ONLY if Sim 2 exists)
   // 3. Audio-Reactive 3D Mirvik + Circular `🎤` (Center in Bridge -> Bottom-Right Corner in Sim)
   // =========================================================================
-  const isUserTalkingNow = !isSpeaking && !isMicMuted && micLevel > 0.045;
+  const isMicListening = !isMicMuted;
+  const isUserTalkingNow = isMicListening && !isSpeaking && micLevel > 0.04;
   const auraScaleOuter =
-    1 + (isSpeaking ? audioLevel * 0.36 : isUserTalkingNow ? micLevel * 0.22 : 0.04);
+    1 + (isSpeaking ? audioLevel * 0.36 : isMicListening ? 0.1 + micLevel * 0.28 : 0.04);
   const auraScaleInner =
-    1 + (isSpeaking ? audioLevel * 0.2 : isUserTalkingNow ? micLevel * 0.12 : 0.02);
+    1 + (isSpeaking ? audioLevel * 0.2 : isMicListening ? 0.06 + micLevel * 0.16 : 0.02);
+  const micPulseScale = isMicListening ? 1.16 + Math.min(0.55, micLevel * 0.6) : 1;
   const bounceY = isSpeaking ? -(audioLevel * 7) : 0;
   const mascotScale = 1 + (isSpeaking ? audioLevel * 0.045 : 0);
   const isSimRevealed = stage === 'LIVE_SIM';
@@ -1234,7 +1314,13 @@ export const App: React.FC = () => {
 
   return (
     <main
-      className="mirvo-root mirvo-live-stage select-none relative w-full overflow-hidden"
+      onPointerDown={handleStagePointerDown}
+      onPointerMove={handleStagePointerMove}
+      onPointerUp={handleStagePointerUp}
+      onPointerCancel={() => {
+        stageTapRef.current = null;
+      }}
+      className="mirvo-root mirvo-live-stage select-none relative w-full overflow-hidden cursor-pointer"
       style={{ background: '#FAF8F5', padding: 0 }}
     >
       <style>{`
@@ -1355,6 +1441,7 @@ export const App: React.FC = () => {
 
       {/* 2. TOP-LEFT MINIMAL HEADER: `←` Back + Topic Name Pill (+ `1 | 2` Switch ONLY if Sim 2 exists) */}
       <header
+        data-no-stage-tap="1"
         className="pointer-events-none absolute z-40 flex items-center gap-2 sm:gap-2.5 max-w-[calc(100vw-32px)]"
         style={{
           top: 'max(14px, env(safe-area-inset-top))',
@@ -1420,9 +1507,9 @@ export const App: React.FC = () => {
         )}
       </header>
 
-      {/* 3. AUDIO-REACTIVE 3D MIRVIK + CIRCULAR MIC (Center in LIVE_BRIDGE -> Bottom-Right Corner in LIVE_SIM) */}
+      {/* 3. AUDIO-REACTIVE 3D MIRVIK (Center in LIVE_BRIDGE -> Bottom-Right Corner in LIVE_SIM; tappable to talk!) */}
       <div
-        className={`mirvo-stage-mirvik pointer-events-none ${
+        className={`mirvo-stage-mirvik pointer-events-auto cursor-pointer ${
           isSimRevealed ? 'mirvo-stage-mirvik--corner' : 'mirvo-stage-mirvik--center'
         }`}
       >
@@ -1434,7 +1521,7 @@ export const App: React.FC = () => {
               transform: `scale(${auraScaleOuter.toFixed(3)})`,
               background:
                 'radial-gradient(circle, rgba(20,184,166,0.28) 0%, rgba(56,189,248,0.16) 46%, rgba(250,248,245,0) 74%)',
-              opacity: isSpeaking || isUserTalkingNow ? 0.96 : 0.55,
+              opacity: isSpeaking || isMicListening ? 0.96 : 0.55,
             }}
           />
           {/* Inner Soft Halo Ring */}
@@ -1445,7 +1532,7 @@ export const App: React.FC = () => {
               background:
                 'radial-gradient(circle, rgba(255,255,255,0.92) 40%, rgba(45,212,191,0.22) 100%)',
               boxShadow:
-                isSpeaking || isUserTalkingNow
+                isSpeaking || isMicListening
                   ? '0 14px 36px rgba(20, 184, 166, 0.24)'
                   : '0 10px 26px rgba(15, 23, 42, 0.06)',
             }}
@@ -1466,28 +1553,69 @@ export const App: React.FC = () => {
               size={172}
             />
           </div>
+        </div>
+      </div>
 
-          {/* Crisp Circular Microphone Button tucked at Mirvik's Bottom-Right */}
+      {/* 4. DEDICATED FLOATING MICROPHONE BUTTON (Tap or Hold to Talk — plus tapping anywhere on screen toggles Mic!) */}
+      <div
+        data-no-stage-tap="1"
+        className="pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 flex items-center justify-center"
+        style={{
+          bottom: 'max(20px, env(safe-area-inset-bottom))',
+        }}
+      >
+        <div className="relative flex items-center justify-center">
+          {isMicListening && (
+            <>
+              <span
+                className="pointer-events-none absolute inset-0 rounded-full bg-[#10B981]/25 animate-ping"
+                style={{ animationDuration: '1.5s' }}
+              />
+              <span
+                className="pointer-events-none absolute inset-0 rounded-full transition-transform duration-75"
+                style={{
+                  transform: `scale(${micPulseScale.toFixed(3)})`,
+                  background:
+                    'radial-gradient(circle, rgba(16,185,129,0.34) 0%, rgba(13,148,136,0.12) 70%, rgba(13,148,136,0) 100%)',
+                }}
+              />
+            </>
+          )}
           <button
             type="button"
-            onClick={handleToggleMic}
-            aria-label={isMicMuted ? 'Mikrofonni yoqish' : 'Mikrofonni o‘chirish'}
-            title={isMicMuted ? 'Mikrofonni yoqish' : 'Mikrofonni o‘chirish'}
-            className={`mirvo-stage-mic pointer-events-auto absolute bottom-2 right-2 z-20 w-10 h-10 rounded-full flex items-center justify-center active:scale-95 cursor-pointer ${
-              isMicMuted
-                ? 'bg-[#F1F5F9] border border-[#CBD5E1] text-[#94A3B8] shadow-[0_4px_14px_rgba(15,23,42,0.08)]'
-                : 'bg-white hover:bg-[#F8FAFC] border border-[#E7E5E4] text-[#475569] shadow-[0_6px_18px_rgba(15,23,42,0.1)]'
+            onPointerDown={handleMicButtonPointerDown}
+            onPointerUp={handleMicButtonPointerUp}
+            onPointerCancel={handleMicButtonPointerUp}
+            onKeyDown={handleMicButtonKeyDown}
+            aria-pressed={isMicListening}
+            aria-label={
+              isMicListening
+                ? 'Mikrofon yoniq — javob olish uchun bosing'
+                : 'Gapirish uchun mikrofonni bosing'
+            }
+            title={
+              isMicListening
+                ? 'Eshitilmoqda — yuborish uchun bosing'
+                : 'Gapirish uchun bosing (yoki ekranning istalgan joyini bosing)'
+            }
+            className={`pointer-events-auto relative z-10 w-14 h-14 sm:w-[60px] sm:h-[60px] rounded-full flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
+              isMicListening
+                ? 'text-white shadow-[0_12px_34px_rgba(13,148,136,0.42)] scale-105'
+                : 'bg-white/96 hover:bg-white border border-[#DCE5E1] text-[#0F2922] shadow-[0_10px_28px_rgba(15,23,42,0.11)] hover:border-[#10B981]/60'
             }`}
+            style={
+              isMicListening
+                ? {
+                    background: 'linear-gradient(135deg, #10B981 0%, #0D9488 100%)',
+                  }
+                : undefined
+            }
           >
-            {isMicMuted ? (
-              <MicOff className="w-[17px] h-[17px]" />
-            ) : (
-              <Mic
-                className={`w-[17px] h-[17px] transition-colors ${
-                  isUserTalkingNow ? 'text-[#0D9488]' : 'text-[#64748B]'
-                }`}
-              />
-            )}
+            <Mic
+              className={`w-6 h-6 transition-transform ${
+                isUserTalkingNow ? 'scale-110' : 'scale-100'
+              }`}
+            />
           </button>
         </div>
       </div>

@@ -900,6 +900,68 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       });
     }
   });
+
+  var stageTapDown = null;
+  function isInteractiveSimTarget(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    if (
+      el.closest(
+        '[data-m-drag], input, button, select, textarea, a, label, [role="button"], [role="slider"], [onclick]'
+      )
+    ) {
+      return true;
+    }
+    try {
+      var cur = el;
+      for (var depth = 0; depth < 4 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
+        var cs = window.getComputedStyle(cur).cursor;
+        if (cs === 'pointer' || cs === 'grab' || cs === 'grabbing' || cs === 'ew-resize' || cs === 'ns-resize') {
+          return true;
+        }
+        cur = cur.parentElement;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  document.addEventListener('pointerdown', function (ev) {
+    if (ev.button !== undefined && ev.button !== 0) return;
+    if (isInteractiveSimTarget(ev.target)) {
+      stageTapDown = null;
+      return;
+    }
+    stageTapDown = {
+      id: ev.pointerId,
+      x: ev.clientX,
+      y: ev.clientY,
+      moved: false
+    };
+  });
+
+  document.addEventListener('pointermove', function (ev) {
+    if (!stageTapDown || ev.pointerId !== stageTapDown.id) return;
+    if (Math.hypot(ev.clientX - stageTapDown.x, ev.clientY - stageTapDown.y) > 10) {
+      stageTapDown.moved = true;
+    }
+  });
+
+  document.addEventListener('pointerup', function (ev) {
+    if (!stageTapDown || ev.pointerId !== stageTapDown.id) return;
+    var wasCleanTap =
+      !stageTapDown.moved &&
+      Math.hypot(ev.clientX - stageTapDown.x, ev.clientY - stageTapDown.y) <= 10 &&
+      !isInteractiveSimTarget(ev.target);
+    stageTapDown = null;
+    if (wasCleanTap && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({ type: 'MIRVO_STAGE_TAP', v: 1 }, '*');
+      } catch (e) {}
+    }
+  });
+
+  document.addEventListener('pointercancel', function () {
+    stageTapDown = null;
+  });
 })();
 </script>`;
 

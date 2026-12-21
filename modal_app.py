@@ -273,7 +273,7 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
             "-codec:a",
             "libmp3lame",
             "-b:a",
-            "96k",
+            "128k",
             "-f",
             "mp3",
             "pipe:1",
@@ -360,7 +360,7 @@ class MirvikOmniVoice:
         base_prompt = self.model.create_voice_clone_prompt(
             ref_audio=base_wav,
             ref_text=base_ref_text,
-            preprocess_prompt=True,
+            preprocess_prompt=False,
         )
         self.mirvik_prompt = base_prompt
         self.emotion_bank: Dict[str, Any] = {}
@@ -381,7 +381,7 @@ class MirvikOmniVoice:
                 self.emotion_bank[mood_key] = self.model.create_voice_clone_prompt(
                     ref_audio=wav_path,
                     ref_text=ref_txt,
-                    preprocess_prompt=True,
+                    preprocess_prompt=False,
                 )
                 self.dedicated_refs.append(mood_key)
             else:
@@ -411,7 +411,7 @@ class MirvikOmniVoice:
         speed_mul = 1.0 if has_dedicated_ref else float(EMOTION_SPECS[mood_key]["speed_mul"])
 
         safe_speed = max(0.75, min(1.45, float(speed or 1.0) * speed_mul))
-        safe_steps = max(8, min(32, int(num_step or 14)))
+        safe_steps = max(8, min(32, int(num_step or 24)))
 
         prompts = [prompt_obj for _ in chunks]
         langs = ["uz" for _ in chunks]
@@ -421,8 +421,8 @@ class MirvikOmniVoice:
             voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
             speed=safe_speed,
             num_step=safe_steps,
-            guidance_scale=2.0,
-            denoise=True,
+            guidance_scale=2.5,
+            denoise=False,
             postprocess_output=True,
         )
 
@@ -461,7 +461,7 @@ class MirvikOmniVoice:
             return b"", "audio/mpeg"
         eff_mood = _resolve_emotion_archetype(mood)
         eff_speed = round(max(0.75, min(1.45, float(speed or 1.0))), 2)
-        eff_steps = max(8, min(32, int(num_step or 14)))
+        eff_steps = max(8, min(32, int(num_step or 24)))
         fmt = "wav" if out_format == "wav" else "mp3"
 
         cache_key = f"{fmt}:{eff_mood}:{eff_speed}:{eff_steps}:{clean_text}"
@@ -536,7 +536,7 @@ class MirvikOmniVoice:
             mood: Optional[str] = "friendly"
             ttsMood: Optional[str] = None
             speed: Optional[float] = 1.0
-            num_step: Optional[int] = 12
+            num_step: Optional[int] = 24
             format: Optional[str] = "mp3"
 
         @gpu_web.get("/health")
@@ -563,7 +563,7 @@ class MirvikOmniVoice:
             audio_bytes, mime = self._synthesize_encoded(
                 text=raw_text,
                 speed=float(payload.speed or 1.0),
-                num_step=int(payload.num_step or 14),
+                num_step=int(payload.num_step or 24),
                 mood=eff_mood,
                 out_format=out_fmt,
             )

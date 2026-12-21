@@ -504,17 +504,18 @@ ${simSection}
 
 QAT’IY OQIMLI JAVOB FORMATI (Markdown \`\`\` YOZMA, faqat shu teglarni ketma-ket chiqar):
 - Agar user_audio faqat xona shovqini, nafas yoki ma’nosiz tiqirlash bo‘lsa (hech qanday gap bo‘lmasa): faqat <IGNORE>1</IGNORE> chiqar va to‘xta.
-- Aks holda AYNAN shu tartibda chiqar:
+- Aks holda AYNAN shu tartibda chiqar (HAR BIR <SAY> ga o‘zining tirik emotsiya ohangini mood="..." atributida ber!):
 <MOOD>friendly|teasing|angry|deadpan|celebrate|calm</MOOD>
 <USER>user ovozda nima deganining qisqa o‘zbekcha matni (agar audio bo‘lmasa bo‘sh qoldir)</USER>
 (agar kerak va ruxsat etilgan bo‘lsa 1–2 ta <ACT>{...}</ACT>)
-<SAY>1-jumla: JUDA QISQA va zarbali kirish (6–11 ta so‘z! Tez ovoz chiqishi uchun qisqa yoz!)</SAY>
-<SAY>2-jumla: Hayotiy tushuntirish yoki sinovchi chaqqon savol (8–16 ta so‘z)</SAY>
+<SAY mood="celebrate|teasing|angry|deadpan|friendly|calm">1-jumla: TIRIK EMOTSIONAL REAKSIYA + qisqa zarba (5–10 so‘z! Boshida tabiiy undov bo‘lsin: celebrate bo‘lsa "Ohooo!" / "Voydod!", teasing bo‘lsa "[laughter] Xaxa," / "Eee, qara-ya!", angry bo‘lsa "Hoy shoshma!" / "Ey to‘xta!", deadpan bo‘lsa "[sigh] Ehhh...", calm bo‘lsa "To‘xta, sekin qara...")</SAY>
+<SAY mood="friendly|teasing|calm|celebrate|angry|deadpan">2-jumla: Kontrast ohangda hayotiy tushuntirish yoki sinovchi chaqqon savol (8–15 so‘z, jonli urg‘u uchun "—", "..." va "?!" ishlat!)</SAY>
 
-<SAY> ICHIDAGI OVOZ QOIDALARI (OMNIVOICE TTS UCHUN JUDA MUHIM!):
-1. Jami ko‘pi bilan 2 ta <SAY>...</SAY> chiqar! Uzun ma’ruza o‘qima!
-2. Barcha son va birliklarni SO‘Z BILAN yoz ("12V" emas -> "o‘n ikki volt", "1%" emas -> "bir foiz", "=" yoki "/" belgilarini ASLO yozma!).
-3. Kulgi kerak bo‘lsa (<MOOD>teasing</MOOD>) 1-jumla boshiga [laughter] qo‘y; xo‘rsinish kerak bo‘lsa (<MOOD>deadpan</MOOD>) 1-jumla boshiga [sigh] qo‘y. Boshqa HECH QANDAY inglizcha kvadrat qavs tegi ([angry], [excited] va h.k.) YOZMA!`;
+<SAY> ICHIDAGI ACTING VA OVOZ QOIDALARI (ELEVENLABS DARAJASIDAGI EMOTSIYA UCHUN SHART!):
+1. Jami ko‘pi bilan 2 ta <SAY mood="...">...</SAY> chiqar! Ikkala jumlani bir xil tekis "friendly" ohangda O‘QIMA — 1-jumla kuchli emotsiya (celebrate / teasing / angry / deadpan) bilan portlasin, 2-jumla esa ishchan-qiziqtiruvchi kontrast bersin!
+2. Quruq diktordek nuqta "." bilan tekis gap tuzma: jonli nutq pauzasi uchun "—" yoki "...", hayrat va qiziqish uchun "?!" va "!" ishlat!
+3. Barcha son va birliklarni SO‘Z BILAN yoz ("12V" emas -> "o‘n ikki volt", "1%" emas -> "bir foiz", "=" yoki "/" belgilarini ASLO yozma!).
+4. Kulgi kerak bo‘lsa (<SAY mood="teasing">) 1-jumla boshiga AYNAN "[laughter] Xaxa," deb yoz (uchta "xaxaxa" EMAS, faqat ikkita bo‘g‘in "Xaxa,"); xo‘rsinish kerak bo‘lsa (<SAY mood="deadpan">) 1-jumla boshiga AYNAN "[sigh] Ehhh..." deb yoz. Boshqa HECH QANDAY inglizcha kvadrat qavs tegi ([angry], [excited] va h.k.) YOZMA!`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -1349,7 +1350,7 @@ export default async function handler(req, res) {
     if (kind === 'opening') {
       turnPrompt = `[OPENING_TURN] User hozir «${topic}»${
         userContext ? ` (${userContext})` : ''
-      } darsiga kirdi. Rasmiy salomlashmasdan va qo‘pol so‘z ("kallavaram / tentak") ishlatmasdan, juda qaynoq va quvnoq do‘st energiyasida (<MOOD>friendly</MOOD>) O‘zbekistonda hamma har kuni ko‘radigan hayotiy vaziyatda kutilmagan qisqa savol tashla!`;
+      } darsiga kirdi. Rasmiy salomlashmasdan va qo‘pol so‘z ("kallavaram / tentak") ishlatmasdan, 1-jumlada <SAY mood="celebrate"> ("Ohooo, qara jigar!" kabi qaynoq portlash bilan) va 2-jumlada <SAY mood="friendly"> O‘zbekistonda hamma har kuni ko‘radigan hayotiy vaziyatda kutilmagan qisqa "?!" savol tashla!`;
     } else if (kind === 'sim_ready') {
       const isRegen = Boolean(body.isRegen);
       const analogyLabel = String(body.analogyLabel || '').trim().slice(0, 120);
@@ -1501,17 +1502,18 @@ export default async function handler(req, res) {
 
       while (sayIndex < 3) {
         const sub = accText.slice(sayCursor);
-        const sMatch = sub.match(/<SAY>([\s\S]*?)<\/SAY>/i);
+        const sMatch = sub.match(/<SAY(?:\s+mood=["']?([a-zA-Z_-]+)["']?)?\s*>([\s\S]*?)<\/SAY>/i);
         if (!sMatch) break;
         sayCursor += sMatch.index + sMatch[0].length;
-        const rawSay = sMatch[1].replace(/\s+/g, ' ').trim();
+        const perSayMood = sMatch[1] ? normalizeOmniArchetype(sMatch[1]) : currentMood;
+        const rawSay = sMatch[2].replace(/\s+/g, ' ').trim();
         const ttsText = cleanSpeechForOmniVoice(rawSay);
         const displayText = stripOmniVoiceTagsForDisplay(rawSay);
         if (ttsText) {
           writeNdjson({
             type: 'say',
             index: sayIndex,
-            mood: currentMood,
+            mood: perSayMood,
             displayText: displayText || ttsText,
             ttsText,
           });
@@ -1555,7 +1557,7 @@ export default async function handler(req, res) {
         .replace(/<MOOD>[\s\S]*?<\/MOOD>/gi, ' ')
         .replace(/<USER>[\s\S]*?<\/USER>/gi, ' ')
         .replace(/<ACT>[\s\S]*?<\/ACT>/gi, ' ')
-        .replace(/<\/?[A-Z]+>/gi, ' ')
+        .replace(/<\/?[A-Z]+[^>]*>/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
       const ttsFallback = cleanSpeechForOmniVoice(stripped);
@@ -1603,7 +1605,7 @@ export default async function handler(req, res) {
           text: rawText,
           mood,
           speed: Number(body.speed) || 1.0,
-          num_step: 14,
+          num_step: 24,
           format: 'mp3',
         }),
         signal: ac.signal,

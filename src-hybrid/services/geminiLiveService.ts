@@ -271,24 +271,21 @@ class GeminiFourLiveController {
   private levelRafId: number | null = null;
   private speakerMuted = false;
 
-  // Mic capture + Smart VAD + 300ms pre-roll + 0ms Barge-In
+  // Mic capture — Manual Push/Tap-to-Talk ONLY (Zero automatic background VAD!)
   private micStream: MediaStream | null = null;
   private micCtx: AudioContext | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private micProcessor: ScriptProcessorNode | null = null;
   private micStartPromise: Promise<void> | null = null;
   private micSessionEpoch = 0;
-  private micMuted = false;
+  private micMuted = true;
   private lastMicEmitAt = 0;
 
-  private vadNoiseFloor = 0.008;
-  private vadPreRollChunks: Int16Array[] = [];
-  private vadActiveChunks: Int16Array[] = [];
-  private vadInSpeech = false;
-  private vadConsecutiveHotFrames = 0;
-  private vadSilenceMs = 0;
-  private vadTotalSpeechMs = 0;
-  private vadVoicedMs = 0;
+  private isRecordingUserAudio = false;
+  private manualRecordChunks: Int16Array[] = [];
+  private manualRecordDurationMs = 0;
+  private manualRecordPeakRms = 0;
+  private manualRecordStartedAt = 0;
 
   setCallbacks(cb: GeminiLiveCallbacks) {
     this.callbacks = cb;
@@ -352,6 +349,16 @@ class GeminiFourLiveController {
     return this.micMuted;
   }
 
+  isUserRecording(): boolean {
+    return this.isRecordingUserAudio;
+  }
+
+  getManualRecordingElapsedMs(): number {
+    if (!this.isRecordingUserAudio) return 0;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return Math.max(0, now - this.manualRecordStartedAt);
+  }
+
   private setState(next: GeminiLiveConnectionState, errUz?: string) {
     this.state = next;
     this.callbacks.onStateChange?.(next, errUz);
@@ -365,8 +372,9 @@ class GeminiFourLiveController {
   }
 
   startMicrophoneInGesture(): Promise<void> {
-    this.micMuted = false;
-    this.emitMicMuted(false);
+    this.isRecordingUserAudio = false;
+    this.micMuted = true;
+    this.emitMicMuted(true);
     if (!this.micCtx && typeof window !== 'undefined') {
       const Ctx =
         window.AudioContext ||
@@ -429,14 +437,12 @@ class GeminiFourLiveController {
     }
   }
 
-  private resetVadBuffers() {
-    this.vadPreRollChunks = [];
-    this.vadActiveChunks = [];
-    this.vadInSpeech = false;
-    this.vadConsecutiveHotFrames = 0;
-    this.vadSilenceMs = 0;
-    this.vadTotalSpeechMs = 0;
-    this.vadVoicedMs = 0;
+  private resetManualRecordBuffers() {
+    this.manualRecordChunks = [];
+    this.manualRecordDurationMs = 0;
+    this.manualRecordPeakRms = 0;
+    this.manualRecordStartedAt = 0;
+    this.isRecordingUserAudio = false;
   }
 
   private abortActiveTurn() {
@@ -525,51 +531,13 @@ class GeminiFourLiveController {
 
   private onAllPlaybackDrained() {
     if (this.intentionalClose || this.state !== 'connected') return;
-    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) return;
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.isRecordingUserAudio) return;
 
     if (this.pendingQueuedTurn) {
       const nextReq = this.pendingQueuedTurn;
       this.pendingQueuedTurn = null;
       void this.runHeliumVoiceTurn(nextReq);
-      return;
     }
-
-    this.maybeScheduleBridgeSilenceNudge();
-  }
-
-  private maybeScheduleBridgeSilenceNudge() {
-    if (
-      !this.activeBridgeSession ||
-      !this.isSimPreparing ||
-      this.isGeneratingTurn ||
-      this.scheduledSources.size > 0 ||
-      this.vadInSpeech ||
-      this.pendingQueuedTurn ||
-      this.silenceNudgeCount >= 2 ||
-      this.bridgeQuietTimerId !== null ||
-      this.state !== 'connected'
-    ) {
-      return;
-    }
-
-    this.bridgeQuietTimerId = window.setTimeout(() => {
-      this.bridgeQuietTimerId = null;
-      if (
-        this.intentionalClose ||
-        this.state !== 'connected' ||
-        !this.activeBridgeSession ||
-        !this.isSimPreparing ||
-        this.isGeneratingTurn ||
-        this.scheduledSources.size > 0 ||
-        this.vadInSpeech ||
-        this.pendingQueuedTurn ||
-        this.silenceNudgeCount >= 2
-      ) {
-        return;
-      }
-      this.silenceNudgeCount += 1;
-      void this.runHeliumVoiceTurn({ kind: 'nudge' });
-    }, 15500);
   }
 
   private async fetchOmniVoiceAudioBuffer(
@@ -589,7 +557,7 @@ class GeminiFourLiveController {
           text: ttsText,
           mood,
           speed: 1.0,
-          num_step: 14,
+          num_step: 24,
           format: 'mp3',
         }),
         signal,
@@ -795,6 +763,10 @@ class GeminiFourLiveController {
         const sayMood = ev.mood
           ? mapOmniArchetypeToMirvikMood(ev.mood).archetype
           : currentArchetype;
+        if (ev.mood) {
+          currentArchetype = sayMood;
+          this.emitMood(ev.mood);
+        }
         const disp = (ev.displayText || ev.ttsText).trim();
         if (disp) {
           fullMirvikDisplay = fullMirvikDisplay ? `${fullMirvikDisplay} ${disp}` : disp;
@@ -952,7 +924,7 @@ class GeminiFourLiveController {
       return;
     }
 
-    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.isRecordingUserAudio) {
       this.pendingQueuedTurn = req;
       return;
     }
@@ -982,7 +954,7 @@ class GeminiFourLiveController {
       return;
     }
 
-    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.isRecordingUserAudio) {
       this.pendingQueuedTurn = req;
       return;
     }
@@ -1011,7 +983,7 @@ class GeminiFourLiveController {
       analogyLabel: attemptedAnalogy,
     };
     if (this.state !== 'connected') return;
-    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.vadInSpeech) {
+    if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.isRecordingUserAudio) {
       this.pendingQueuedTurn = req;
       return;
     }
@@ -1060,9 +1032,17 @@ class GeminiFourLiveController {
         this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
         this.micProcessor = this.micCtx.createScriptProcessor(2048, 1, 1);
         const inputRate = this.micCtx.sampleRate;
-        this.resetVadBuffers();
 
         this.micProcessor.onaudioprocess = (ev) => {
+          if (
+            !this.isRecordingUserAudio ||
+            this.micMuted ||
+            this.state !== 'connected' ||
+            this.intentionalClose
+          ) {
+            return;
+          }
+
           const chan = ev.inputBuffer.getChannelData(0);
           let sumSq = 0;
           const step = 2;
@@ -1074,94 +1054,23 @@ class GeminiFourLiveController {
           const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
 
           const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          if (nowPerf - this.lastMicEmitAt >= 62) {
+          if (nowPerf - this.lastMicEmitAt >= 55) {
             this.lastMicEmitAt = nowPerf;
-            const micLevel = this.micMuted ? 0 : rms > 0.01 ? Math.min(1, rms * 6.5) : 0;
+            const micLevel = rms > 0.008 ? Math.min(1, rms * 6.8) : 0.05;
             this.emitMicLevel(micLevel);
-          }
-
-          if (this.micMuted || this.state !== 'connected' || this.intentionalClose) {
-            if (this.vadInSpeech) {
-              this.resetVadBuffers();
-            }
-            return;
           }
 
           const pcm16 = downsampleTo16kInt16(chan, inputRate);
           const frameMs = (pcm16.length / 16000) * 1000;
-          const mirvikCurrentlySpeaking =
-            this.scheduledSources.size > 0 || this.isGeneratingTurn;
-
-          if (!this.vadInSpeech) {
-            // Keep rolling ~320ms pre-roll ring buffer so initial consonant is never clipped
-            this.vadPreRollChunks.push(pcm16);
-            if (this.vadPreRollChunks.length > 7) {
-              this.vadPreRollChunks.shift();
-            }
-
-            // Gently adapt ambient noise floor when room is quiet and speaker isn't playing
-            if (!mirvikCurrentlySpeaking && rms < this.vadNoiseFloor * 1.6) {
-              this.vadNoiseFloor = Math.max(
-                0.005,
-                Math.min(0.022, this.vadNoiseFloor * 0.94 + rms * 0.06)
-              );
-            }
-
-            const startThreshold = mirvikCurrentlySpeaking
-              ? Math.max(0.036, this.vadNoiseFloor * 3.8)
-              : Math.max(0.015, this.vadNoiseFloor * 2.35);
-            const neededFrames = mirvikCurrentlySpeaking ? 4 : 2;
-
-            if (rms >= startThreshold) {
-              this.vadConsecutiveHotFrames += 1;
-              if (this.vadConsecutiveHotFrames >= neededFrames) {
-                // Speech started! If Mirvik was speaking, trigger instant 0ms Barge-In!
-                this.clearBridgeQuietTimer();
-                this.silenceNudgeCount = 0;
-                if (mirvikCurrentlySpeaking) {
-                  this.interruptPlayback();
-                  this.abortActiveTurn();
-                }
-                this.vadInSpeech = true;
-                this.vadActiveChunks = [...this.vadPreRollChunks];
-                this.vadPreRollChunks = [];
-                this.vadSilenceMs = 0;
-                this.vadTotalSpeechMs = this.vadActiveChunks.length * frameMs;
-                this.vadVoicedMs = neededFrames * frameMs;
-                this.vadConsecutiveHotFrames = 0;
-              }
-            } else {
-              this.vadConsecutiveHotFrames = 0;
-            }
-            return;
+          this.manualRecordChunks.push(pcm16);
+          this.manualRecordDurationMs += frameMs;
+          if (rms > this.manualRecordPeakRms) {
+            this.manualRecordPeakRms = rms;
           }
 
-          // Currently capturing user speech
-          this.vadActiveChunks.push(pcm16);
-          this.vadTotalSpeechMs += frameMs;
-          const continueThreshold = Math.max(0.012, this.vadNoiseFloor * 1.8);
-
-          if (rms >= continueThreshold) {
-            this.vadSilenceMs = 0;
-            this.vadVoicedMs += frameMs;
-          } else {
-            this.vadSilenceMs += frameMs;
-          }
-
-          if (this.vadSilenceMs >= 580 || this.vadTotalSpeechMs >= 16000) {
-            const capturedChunks = this.vadActiveChunks;
-            const voicedDuration = this.vadVoicedMs;
-            this.resetVadBuffers();
-
-            if (voicedDuration >= 260 && capturedChunks.length > 0) {
-              const wavB64 = encodePcm16ChunksToWavBase64(capturedChunks, 16000);
-              void this.runHeliumVoiceTurn({
-                kind: 'user_audio',
-                audioBase64: wavB64,
-              });
-            } else if (this.scheduledSources.size === 0 && !this.isGeneratingTurn) {
-              this.maybeScheduleBridgeSilenceNudge();
-            }
+          // Safety cap: auto-send if user leaves mic open continuously for 25s
+          if (this.manualRecordDurationMs >= 25000) {
+            this.finishManualRecordingAndSend();
           }
         };
 
@@ -1172,6 +1081,12 @@ class GeminiFourLiveController {
         silentGain.connect(this.micCtx.destination);
       } catch {
         // If user denies mic permission, Mirvik voice playback & touch interaction still work seamlessly!
+        if (this.isRecordingUserAudio) {
+          this.resetManualRecordBuffers();
+          this.micMuted = true;
+          this.emitMicLevel(0);
+          this.emitMicMuted(true);
+        }
       } finally {
         if (epoch === this.micSessionEpoch) {
           this.micStartPromise = null;
@@ -1186,7 +1101,7 @@ class GeminiFourLiveController {
   private stopMicrophoneCapture() {
     this.micSessionEpoch += 1;
     this.micStartPromise = null;
-    this.resetVadBuffers();
+    this.resetManualRecordBuffers();
     if (this.micProcessor) {
       this.micProcessor.onaudioprocess = null;
       try {
@@ -1215,14 +1130,92 @@ class GeminiFourLiveController {
     this.emitMicLevel(0);
   }
 
-  toggleMicMute(): boolean {
-    this.micMuted = !this.micMuted;
-    if (this.micMuted) {
-      this.resetVadBuffers();
-      this.emitMicLevel(0);
+  /**
+   * Starts explicit manual voice capture ONLY when user presses Mic or taps the screen.
+   * Immediately stops Mirvik (`0ms` Barge-In) if Mirvik was talking!
+   */
+  startManualRecording(): boolean {
+    if (this.intentionalClose || this.state !== 'connected') {
+      return true;
     }
-    this.emitMicMuted(this.micMuted);
-    return this.micMuted;
+
+    this.ensurePlaybackContext();
+    this.clearBridgeQuietTimer();
+
+    if (this.scheduledSources.size > 0 || this.isGeneratingTurn) {
+      this.interruptPlayback();
+      this.abortActiveTurn();
+    }
+
+    if (!this.micCtx && typeof window !== 'undefined') {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (Ctx) {
+        this.micCtx = new Ctx();
+      }
+    }
+    if (this.micCtx && this.micCtx.state === 'suspended') {
+      void this.micCtx.resume().catch(() => {});
+    }
+    void this.startMicrophoneCapture();
+
+    this.manualRecordChunks = [];
+    this.manualRecordDurationMs = 0;
+    this.manualRecordPeakRms = 0;
+    this.manualRecordStartedAt =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.isRecordingUserAudio = true;
+    this.micMuted = false;
+    this.emitMicLevel(0.06);
+    this.emitMicMuted(false);
+    return false;
+  }
+
+  /**
+   * Stops manual voice capture and immediately sends the recorded 16kHz WAV to Mirvik (`0ms` wait!).
+   */
+  finishManualRecordingAndSend(): boolean {
+    if (!this.isRecordingUserAudio) {
+      this.micMuted = true;
+      this.emitMicLevel(0);
+      this.emitMicMuted(true);
+      return true;
+    }
+
+    const capturedChunks = this.manualRecordChunks;
+    const totalMs = this.manualRecordDurationMs;
+    const peakRms = this.manualRecordPeakRms;
+
+    this.resetManualRecordBuffers();
+    this.micMuted = true;
+    this.emitMicLevel(0);
+    this.emitMicMuted(true);
+
+    if (
+      this.state === 'connected' &&
+      !this.intentionalClose &&
+      capturedChunks.length > 0 &&
+      totalMs >= 200 &&
+      peakRms >= 0.004
+    ) {
+      const wavB64 = encodePcm16ChunksToWavBase64(capturedChunks, 16000);
+      void this.runHeliumVoiceTurn({
+        kind: 'user_audio',
+        audioBase64: wavB64,
+      });
+    } else if (this.scheduledSources.size === 0 && !this.isGeneratingTurn) {
+      this.onAllPlaybackDrained();
+    }
+
+    return true;
+  }
+
+  toggleMicMute(): boolean {
+    if (!this.isRecordingUserAudio) {
+      return this.startManualRecording();
+    }
+    return this.finishManualRecordingAndSend();
   }
 
   setSpeakerMuted(muted: boolean) {
@@ -1260,8 +1253,9 @@ class GeminiFourLiveController {
     this.silenceNudgeCount = 0;
     this.pendingQueuedTurn = null;
     this.clearBridgeQuietTimer();
-    this.micMuted = false;
-    this.emitMicMuted(false);
+    this.resetManualRecordBuffers();
+    this.micMuted = true;
+    this.emitMicMuted(true);
 
     this.setState('connected');
     void this.startMicrophoneCapture();
@@ -1310,8 +1304,9 @@ class GeminiFourLiveController {
     this.silenceNudgeCount = 0;
     this.pendingQueuedTurn = null;
     this.clearBridgeQuietTimer();
-    this.micMuted = false;
-    this.emitMicMuted(false);
+    this.resetManualRecordBuffers();
+    this.micMuted = true;
+    this.emitMicMuted(true);
 
     this.setState('connected');
     void this.startMicrophoneCapture();
