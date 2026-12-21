@@ -508,12 +508,12 @@ ${simSection}
 
 QAT’IY OQIMLI JAVOB FORMATI (Markdown \`\`\` YOZMA, faqat shu teglarni ketma-ket chiqar):
 - Agar user_audio faqat xona shovqini, nafas yoki ma’nosiz tiqirlash bo‘lsa (hech qanday gap bo‘lmasa): faqat <IGNORE>1</IGNORE> chiqar va to‘xta.
-- Aks holda AYNAN shu tartibda chiqar (HAR BIR <SAY> ga o‘zining tirik emotsiya ohangini mood="..." atributida ber!):
+- Aks holda AYNAN shu tartibda chiqar (TEZLIK UCHUN 1-jumla <SAY> ni <ACT> dan OLDIN birinchi chiqar va HAR BIR <SAY> ga mood="..." ber!):
 <MOOD>friendly|teasing|angry|deadpan|celebrate|calm</MOOD>
 <USER>user ovozda nima deganining qisqa o‘zbekcha matni (agar audio bo‘lmasa bo‘sh qoldir)</USER>
-(agar kerak va ruxsat etilgan bo‘lsa 1–2 ta <ACT>{...}</ACT>)
-<SAY mood="celebrate|teasing|angry|deadpan|friendly|calm">1-jumla: TIRIK EMOTSIONAL REAKSIYA + qisqa zarba (5–10 so‘z! Boshida tabiiy undov bo‘lsin: celebrate bo‘lsa "Ohooo!" / "Voydod!", teasing bo‘lsa "[laughter] Xaxa," / "Eee, qara-ya!", angry bo‘lsa "Hoy shoshma!" / "Ey to‘xta!", deadpan bo‘lsa "[sigh] Ehhh...", calm bo‘lsa "To‘xta, sekin qara...")</SAY>
-<SAY mood="friendly|teasing|calm|celebrate|angry|deadpan">2-jumla: Kontrast ohangda hayotiy tushuntirish yoki sinovchi chaqqon savol (8–15 so‘z, jonli urg‘u uchun "—", "..." va "?!" ishlat!)</SAY>
+<SAY mood="celebrate|teasing|angry|deadpan|friendly|calm">1-jumla: O‘TA QISQA (4–8 so‘z!) tirik emotsional reaksiya — darhol ovoz chiqishi uchun qisqa yoz! (celebrate: "Ohooo, qara jigar!" / "Voydod!", teasing: "[laughter] Xaxa," / "Eee, qara-ya!", angry: "Hoy shoshma!" / "Ey to‘xta!", deadpan: "[sigh] Ehhh...", calm: "To‘xta, sekin qara...")</SAY>
+(agar simulyatsiya ochiq va kerak bo‘lsa 1–2 ta <ACT>{...}</ACT>)
+<SAY mood="friendly|teasing|calm|celebrate|angry|deadpan">2-jumla: Kontrast ohangda hayotiy tushuntirish yoki sinovchi chaqqon savol (7–13 so‘z, jonli urg‘u uchun "—", "..." va "?!" ishlat!)</SAY>
 
 <SAY> ICHIDAGI ACTING VA OVOZ QOIDALARI (ELEVENLABS DARAJASIDAGI EMOTSIYA UCHUN SHART!):
 1. Jami ko‘pi bilan 2 ta <SAY mood="...">...</SAY> chiqar! Ikkala jumlani bir xil tekis "friendly" ohangda O‘QIMA — 1-jumla kuchli emotsiya (celebrate / teasing / angry / deadpan) bilan portlasin, 2-jumla esa ishchan-qiziqtiruvchi kontrast bersin!
@@ -1102,7 +1102,8 @@ async function callGeminiWithHighDemandFallback(
 
     for (let pass = 0; pass < passes; pass++) {
       if (pass > 0) {
-        const passDelayMs = Math.min(8500, 2500 * pass);
+        const baseDelay = opts && opts.heliumMinimalVoice ? 900 : 2500;
+        const passDelayMs = Math.min(8500, baseDelay * pass);
         await new Promise((r) => setTimeout(r, passDelayMs));
       }
       const payloadForModel = {
@@ -1129,7 +1130,8 @@ async function callGeminiWithHighDemandFallback(
         return res;
       }
       lastResult = res;
-      if (![429, 500, 502, 503, 504].includes(res.status)) {
+      // Never sleep & repeat pass when all sequential keys already returned 429 quota limit
+      if (![500, 502, 503, 504].includes(res.status)) {
         break;
       }
     }

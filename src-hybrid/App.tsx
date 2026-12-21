@@ -1571,20 +1571,18 @@ export const App: React.FC = () => {
             aria-live="polite"
             className="flex-1 min-w-0 flex items-center gap-2 sm:gap-2.5"
           >
-            {isMicListening || liveCaption.speaker === 'user' ? (
+            {isMicListening ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[11.5px] sm:text-[12px] font-bold shrink-0">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full bg-[#EF4444] ${
-                    isMicListening ? 'animate-pulse' : ''
-                  }`}
-                />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#EF4444] animate-pulse" />
                 Siz
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-[11.5px] sm:text-[12px] font-bold shrink-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#6EE7B7] text-[#059669] text-[11.5px] sm:text-[12px] font-bold shrink-0">
                 <span
-                  className={`w-1.5 h-1.5 rounded-full bg-[#14B8A6] ${
-                    liveCaption.isStreaming || isSpeaking ? 'animate-pulse' : ''
+                  className={`w-1.5 h-1.5 rounded-full bg-[#10B981] ${
+                    liveCaption.isStreaming || isSpeaking || liveCaption.phase === 'thinking'
+                      ? 'animate-pulse'
+                      : ''
                   }`}
                 />
                 Mirvik

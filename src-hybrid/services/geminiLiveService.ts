@@ -220,6 +220,42 @@ function downsampleTo16kInt16(input: Float32Array, inputRate: number): Int16Arra
   return out;
 }
 
+function trimSilenceFromPcm16Chunks(chunks: Int16Array[]): Int16Array[] {
+  if (chunks.length <= 2) return chunks;
+  const SILENCE_PEAK_THRESHOLD = 280; // ~0.0085 normalized amplitude
+  let firstActive = 0;
+  while (firstActive < chunks.length - 1) {
+    const c = chunks[firstActive];
+    let loud = false;
+    for (let i = 0; i < c.length; i += 4) {
+      if (Math.abs(c[i]) >= SILENCE_PEAK_THRESHOLD) {
+        loud = true;
+        break;
+      }
+    }
+    if (loud) break;
+    firstActive += 1;
+  }
+
+  let lastActive = chunks.length - 1;
+  while (lastActive > firstActive) {
+    const c = chunks[lastActive];
+    let loud = false;
+    for (let i = 0; i < c.length; i += 4) {
+      if (Math.abs(c[i]) >= SILENCE_PEAK_THRESHOLD) {
+        loud = true;
+        break;
+      }
+    }
+    if (loud) break;
+    lastActive -= 1;
+  }
+
+  const startIdx = Math.max(0, firstActive - 1);
+  const endIdx = Math.min(chunks.length, lastActive + 2);
+  return chunks.slice(startIdx, endIdx);
+}
+
 function encodePcm16ChunksToWavBase64(chunks: Int16Array[], sampleRate = 16000): string {
   let totalSamples = 0;
   for (const c of chunks) totalSamples += c.length;
@@ -566,9 +602,9 @@ class GeminiFourLiveController {
    * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container right on ENTRY
    * so first sentence synthesis takes ~0.4s with zero cold-start wait!
    */
-  prewarmToken(): Promise<void> {
+  prewarmToken(minIntervalMs = 60000): Promise<void> {
     const now = Date.now();
-    if (now - this.lastWarmupAt < 60000) {
+    if (now - this.lastWarmupAt < minIntervalMs) {
       return Promise.resolve();
     }
     this.lastWarmupAt = now;
@@ -719,9 +755,16 @@ class GeminiFourLiveController {
   private async fetchOmniVoiceAudioBuffer(
     ttsText: string,
     mood: OmniArchetype,
-    signal: AbortSignal
+    signal: AbortSignal,
+    sentenceIndex = 0
   ): Promise<AudioBuffer | null> {
     if (!ttsText.trim() || signal.aborted) return null;
+
+    // Ultra-low-latency first sentence: direct 24kHz WAV (0ms ffmpeg spawn) + 18 steps (~0.42s on L4);
+    // 2nd sentence synthesizes in parallel at full 24 steps while 1st sentence is already speaking!
+    const fastFirst = sentenceIndex === 0;
+    const stepCount = fastFirst ? 18 : 24;
+    const audioFormat = fastFirst ? 'wav' : 'mp3';
 
     let rawAudioBytes: ArrayBuffer | null = null;
     try {
@@ -733,8 +776,8 @@ class GeminiFourLiveController {
           text: ttsText,
           mood,
           speed: 1.0,
-          num_step: 24,
-          format: 'mp3',
+          num_step: stepCount,
+          format: audioFormat,
         }),
         signal,
       });
@@ -898,15 +941,13 @@ class GeminiFourLiveController {
     this.playbackChain = Promise.resolve();
     this.mirvikCaptionSegments = [];
 
-    if (req.kind !== 'user_audio') {
-      this.emitCaption({
-        speaker: 'mirvik',
-        phase: 'thinking',
-        fullText: '',
-        revealedChars: 0,
-        isStreaming: true,
-      });
-    }
+    this.emitCaption({
+      speaker: 'mirvik',
+      phase: 'thinking',
+      fullText: '',
+      revealedChars: 0,
+      isStreaming: true,
+    });
 
     const { topic, userContext } = this.resolveActiveTopicAndContext();
     const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
@@ -945,15 +986,6 @@ class GeminiFourLiveController {
         transcribedUserText = ev.text.trim();
         if (transcribedUserText) {
           this.emitUserTranscript(transcribedUserText, true);
-          if (this.mirvikCaptionSegments.length === 0) {
-            this.emitCaption({
-              speaker: 'user',
-              phase: 'idle',
-              fullText: transcribedUserText,
-              revealedChars: transcribedUserText.length,
-              isStreaming: false,
-            });
-          }
         }
         return;
       }
@@ -981,7 +1013,8 @@ class GeminiFourLiveController {
         }
 
         // Kick off GPU synthesis immediately in parallel, while chaining playback strictly in sentence order!
-        const audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal);
+        const sayIdx = typeof ev.index === 'number' ? ev.index : 0;
+        const audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal, sayIdx);
         this.playbackChain = this.playbackChain.then(async () => {
           const buf = await audioPromise;
           if (
@@ -1016,14 +1049,14 @@ class GeminiFourLiveController {
       ...(req.lessonNumber ? { lessonNumber: req.lessonNumber } : {}),
     });
 
-    let turnFailedWithBusy = false;
+    let turnFailedStatus = 0;
 
     try {
       let resp: Response | null = null;
       for (let attempt = 0; attempt < 2; attempt++) {
         if (attempt > 0) {
           await new Promise<void>((resolve) => {
-            const tid = window.setTimeout(resolve, 2200);
+            const tid = window.setTimeout(resolve, 1100);
             ac.signal.addEventListener(
               'abort',
               () => {
@@ -1048,8 +1081,8 @@ class GeminiFourLiveController {
       }
 
       if (!resp || !resp.ok || !resp.body) {
-        turnFailedWithBusy = true;
-        throw new Error(`Voice turn HTTP ${resp?.status ?? 0}`);
+        turnFailedStatus = resp?.status ?? 503;
+        throw new Error(`Voice turn HTTP ${turnFailedStatus}`);
       }
 
       const reader = resp.body.getReader();
@@ -1128,7 +1161,7 @@ class GeminiFourLiveController {
         }
       }
     } catch {
-      // Aborted by barge-in or transient Helium 503 — never leave "Javob tayyorlanmoqda..." stuck!
+      // Aborted by barge-in or transient Helium 429/503 — never leave "Javob tayyorlanmoqda..." stuck!
       if (
         !ac.signal.aborted &&
         !this.intentionalClose &&
@@ -1136,13 +1169,17 @@ class GeminiFourLiveController {
         myTurnEpoch === this.turnEpoch &&
         this.mirvikCaptionSegments.length === 0
       ) {
+        const errMsg =
+          turnFailedStatus === 429
+            ? 'Gemini Helium bepul kvota limiti to‘ldi (429) — yangi API kalit qo‘shing yoki limit yangilanishini kuting.'
+            : turnFailedStatus > 0
+              ? 'Gemini Helium hozir biroz band — qizil tugmani bosib turib qayta gapiring!'
+              : '';
         this.emitCaption({
           speaker: 'mirvik',
           phase: 'idle',
-          fullText: turnFailedWithBusy
-            ? 'Gemini Helium biroz band — qizil tugmani bosib turib qayta gapiring!'
-            : '',
-          revealedChars: turnFailedWithBusy ? 72 : 0,
+          fullText: errMsg,
+          revealedChars: errMsg.length,
           isStreaming: false,
         });
       }
@@ -1155,7 +1192,7 @@ class GeminiFourLiveController {
             !ac.signal.aborted &&
             !this.intentionalClose &&
             this.mirvikCaptionSegments.length === 0 &&
-            !turnFailedWithBusy &&
+            turnFailedStatus === 0 &&
             !fullMirvikDisplay
           ) {
             this.emitCaption({
@@ -1407,6 +1444,8 @@ class GeminiFourLiveController {
 
     this.ensurePlaybackContext();
     this.clearBridgeQuietTimer();
+    // Pre-heat Modal OmniVoice GPU while user is holding the button so release -> TTS has 0ms cold start!
+    void this.prewarmToken(22000);
 
     if (this.scheduledSources.size > 0 || this.isGeneratingTurn) {
       this.interruptPlayback();
@@ -1462,7 +1501,6 @@ class GeminiFourLiveController {
     const capturedChunks = this.manualRecordChunks;
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
-    const capturedLiveText = this.liveUserInterimText;
 
     this.resetManualRecordBuffers();
     this.liveUserInterimText = '';
@@ -1477,24 +1515,16 @@ class GeminiFourLiveController {
       totalMs >= 160 &&
       peakRms >= 0.0025
     ) {
-      if (capturedLiveText) {
-        this.emitCaption({
-          speaker: 'user',
-          phase: 'idle',
-          fullText: capturedLiveText,
-          revealedChars: capturedLiveText.length,
-          isStreaming: false,
-        });
-      } else {
-        this.emitCaption({
-          speaker: 'mirvik',
-          phase: 'thinking',
-          fullText: '',
-          revealedChars: 0,
-          isStreaming: true,
-        });
-      }
-      const wavB64 = encodePcm16ChunksToWavBase64(capturedChunks, 16000);
+      // 0ms instant green turn handoff: the exact instant user releases the mic, flip left badge to green "Mirvik"!
+      this.emitCaption({
+        speaker: 'mirvik',
+        phase: 'thinking',
+        fullText: '',
+        revealedChars: 0,
+        isStreaming: true,
+      });
+      const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
+      const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
       void this.runHeliumVoiceTurn({
         kind: 'user_audio',
         audioBase64: wavB64,
