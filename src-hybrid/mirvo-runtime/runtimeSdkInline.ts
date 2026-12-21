@@ -61,7 +61,17 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     cursor: grabbing !important;
     filter: drop-shadow(0 0 12px rgba(224, 86, 43, 0.62));
   }
-  html[data-m-mode="view"] [data-m-drag] {
+  [data-m-toggle] {
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [data-m-toggle]:hover {
+    filter: drop-shadow(0 0 8px rgba(13, 148, 136, 0.42));
+  }
+  html[data-m-mode="view"] [data-m-drag],
+  html[data-m-mode="view"] [data-m-toggle] {
     cursor: default;
     pointer-events: none;
   }
@@ -157,10 +167,10 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
 
   var SAFE_BOUNDS = {
     minX: 48,
-    maxX: 912,
+    maxX: 1152,
     minY: 48,
-    maxY: 512,
-    mascotSafePx: 140
+    maxY: 652,
+    mascotSafePx: 0
   };
 
   function clampNum(val, lo, hi) {
@@ -589,6 +599,54 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     el.addEventListener('pointercancel', finishPointer);
   }
 
+  function bindToggle(targetOrSelector, paramKeyOrOpts) {
+    var el =
+      typeof targetOrSelector === 'string'
+        ? document.querySelector(targetOrSelector)
+        : targetOrSelector;
+    if (!el || !paramKeyOrOpts) return;
+
+    var isFn = typeof paramKeyOrOpts === 'function';
+    var paramKey =
+      typeof paramKeyOrOpts === 'string'
+        ? paramKeyOrOpts
+        : !isFn && paramKeyOrOpts.paramKey
+          ? String(paramKeyOrOpts.paramKey)
+          : '';
+    el.setAttribute('data-m-toggle', paramKey || 'custom');
+
+    var downPt = null;
+    el.addEventListener('pointerdown', function (ev) {
+      if (state.mode === 'view') return;
+      if (ev.button !== undefined && ev.button !== 0) return;
+      ev.stopPropagation();
+      downPt = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
+    });
+    el.addEventListener('pointerup', function (ev) {
+      if (!downPt || ev.pointerId !== downPt.id || state.mode === 'view') return;
+      var dist = Math.hypot(ev.clientX - downPt.x, ev.clientY - downPt.y);
+      downPt = null;
+      if (dist > 12) return;
+      ev.stopPropagation();
+      if (isFn) {
+        paramKeyOrOpts(cloneSafeRenderState());
+        return;
+      }
+      if (!paramKey) return;
+      var m = getManifest();
+      var spec = m && m.params && m.params[paramKey];
+      var lo = spec && Number.isFinite(Number(spec.min)) ? Number(spec.min) : 0;
+      var hi = spec && Number.isFinite(Number(spec.max)) ? Number(spec.max) : 1;
+      var cur = Number(state.params[paramKey]);
+      var mid = (lo + hi) / 2;
+      var nextVal = Number.isFinite(cur) && cur > mid ? lo : hi;
+      setUserParam(paramKey, nextVal, true);
+    });
+    el.addEventListener('pointercancel', function () {
+      downPt = null;
+    });
+  }
+
   function cancelActiveTween() {
     if (tweenRaf !== null) {
       cancelAnimationFrame(tweenRaf);
@@ -940,6 +998,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       getState: cloneSafeRenderState,
       setUserParam: setUserParam,
       bindDrag: bindDrag,
+      bindToggle: bindToggle,
       clientToSvg: clientToSvgPoint,
       clamp: clampNum,
       arrowPoints: computeArrowPoints,
@@ -976,6 +1035,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     },
     setUserParam: setUserParam,
     bindDrag: bindDrag,
+    bindToggle: bindToggle,
     clientToSvg: clientToSvgPoint,
     clamp: clampNum,
     arrowPoints: computeArrowPoints,
@@ -1023,68 +1083,6 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
         state: cloneState()
       });
     }
-  });
-
-  var stageTapDown = null;
-  function isInteractiveSimTarget(el) {
-    if (!el || typeof el.closest !== 'function') return false;
-    if (
-      el.closest(
-        '[data-m-drag], input, button, select, textarea, a, label, [role="button"], [role="slider"], [onclick]'
-      )
-    ) {
-      return true;
-    }
-    try {
-      var cur = el;
-      for (var depth = 0; depth < 4 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
-        var cs = window.getComputedStyle(cur).cursor;
-        if (cs === 'pointer' || cs === 'grab' || cs === 'grabbing' || cs === 'ew-resize' || cs === 'ns-resize') {
-          return true;
-        }
-        cur = cur.parentElement;
-      }
-    } catch (e) {}
-    return false;
-  }
-
-  document.addEventListener('pointerdown', function (ev) {
-    if (ev.button !== undefined && ev.button !== 0) return;
-    if (isInteractiveSimTarget(ev.target)) {
-      stageTapDown = null;
-      return;
-    }
-    stageTapDown = {
-      id: ev.pointerId,
-      x: ev.clientX,
-      y: ev.clientY,
-      moved: false
-    };
-  });
-
-  document.addEventListener('pointermove', function (ev) {
-    if (!stageTapDown || ev.pointerId !== stageTapDown.id) return;
-    if (Math.hypot(ev.clientX - stageTapDown.x, ev.clientY - stageTapDown.y) > 10) {
-      stageTapDown.moved = true;
-    }
-  });
-
-  document.addEventListener('pointerup', function (ev) {
-    if (!stageTapDown || ev.pointerId !== stageTapDown.id) return;
-    var wasCleanTap =
-      !stageTapDown.moved &&
-      Math.hypot(ev.clientX - stageTapDown.x, ev.clientY - stageTapDown.y) <= 10 &&
-      !isInteractiveSimTarget(ev.target);
-    stageTapDown = null;
-    if (wasCleanTap && window.parent && window.parent !== window) {
-      try {
-        window.parent.postMessage({ type: 'MIRVO_STAGE_TAP', v: 1 }, '*');
-      } catch (e) {}
-    }
-  });
-
-  document.addEventListener('pointercancel', function () {
-    stageTapDown = null;
   });
 })();
 </script>`;

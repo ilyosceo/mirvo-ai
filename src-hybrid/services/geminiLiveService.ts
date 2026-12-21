@@ -998,32 +998,58 @@ class GeminiFourLiveController {
       }
     };
 
-    try {
-      const resp = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'helium_voice_turn',
-          kind: req.kind,
-          topic,
-          userContext,
-          simulationReady: simReady,
-          compactManifest: simReady ? formatCompactManifestForTurn(activeManifest) : '',
-          boardParams: this.latestBoardParams,
-          derivedParams: req.derivedParams || this.latestDerivedParams,
-          remainingRegens: this.remainingRegens,
-          history: this.conversationHistory.slice(-8),
-          ...(req.audioBase64 ? { audioBase64: req.audioBase64, mimeType: 'audio/wav' } : {}),
-          ...(req.userText ? { userText: req.userText } : {}),
-          ...(typeof req.isRegen === 'boolean' ? { isRegen: req.isRegen } : {}),
-          ...(req.analogyLabel ? { analogyLabel: req.analogyLabel } : {}),
-          ...(req.lessonNumber ? { lessonNumber: req.lessonNumber } : {}),
-        }),
-        signal: ac.signal,
-      });
+    const payloadJson = JSON.stringify({
+      mode: 'helium_voice_turn',
+      kind: req.kind,
+      topic,
+      userContext,
+      simulationReady: simReady,
+      compactManifest: simReady ? formatCompactManifestForTurn(activeManifest) : '',
+      boardParams: this.latestBoardParams,
+      derivedParams: req.derivedParams || this.latestDerivedParams,
+      remainingRegens: this.remainingRegens,
+      history: this.conversationHistory.slice(-8),
+      ...(req.audioBase64 ? { audioBase64: req.audioBase64, mimeType: 'audio/wav' } : {}),
+      ...(req.userText ? { userText: req.userText } : {}),
+      ...(typeof req.isRegen === 'boolean' ? { isRegen: req.isRegen } : {}),
+      ...(req.analogyLabel ? { analogyLabel: req.analogyLabel } : {}),
+      ...(req.lessonNumber ? { lessonNumber: req.lessonNumber } : {}),
+    });
 
-      if (!resp.ok || !resp.body) {
-        throw new Error(`Voice turn HTTP ${resp.status}`);
+    let turnFailedWithBusy = false;
+
+    try {
+      let resp: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+          await new Promise<void>((resolve) => {
+            const tid = window.setTimeout(resolve, 2200);
+            ac.signal.addEventListener(
+              'abort',
+              () => {
+                window.clearTimeout(tid);
+                resolve();
+              },
+              { once: true }
+            );
+          });
+          if (ac.signal.aborted || myTurnEpoch !== this.turnEpoch) return;
+        }
+        resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payloadJson,
+          signal: ac.signal,
+        });
+        if (resp.ok && resp.body) break;
+        if (resp.status !== 503 && resp.status !== 504 && resp.status !== 502) {
+          break;
+        }
+      }
+
+      if (!resp || !resp.ok || !resp.body) {
+        turnFailedWithBusy = true;
+        throw new Error(`Voice turn HTTP ${resp?.status ?? 0}`);
       }
 
       const reader = resp.body.getReader();
@@ -1102,12 +1128,44 @@ class GeminiFourLiveController {
         }
       }
     } catch {
-      // Aborted by barge-in or transient hiccup — recover cleanly
+      // Aborted by barge-in or transient Helium 503 — never leave "Javob tayyorlanmoqda..." stuck!
+      if (
+        !ac.signal.aborted &&
+        !this.intentionalClose &&
+        mySessionEpoch === this.sessionEpoch &&
+        myTurnEpoch === this.turnEpoch &&
+        this.mirvikCaptionSegments.length === 0
+      ) {
+        this.emitCaption({
+          speaker: 'mirvik',
+          phase: 'idle',
+          fullText: turnFailedWithBusy
+            ? 'Gemini Helium biroz band — qizil tugmani bosib turib qayta gapiring!'
+            : '',
+          revealedChars: turnFailedWithBusy ? 72 : 0,
+          isStreaming: false,
+        });
+      }
     } finally {
       if (myTurnEpoch === this.turnEpoch) {
         this.isGeneratingTurn = false;
         this.activeTurnAbort = null;
         if (this.scheduledSources.size === 0) {
+          if (
+            !ac.signal.aborted &&
+            !this.intentionalClose &&
+            this.mirvikCaptionSegments.length === 0 &&
+            !turnFailedWithBusy &&
+            !fullMirvikDisplay
+          ) {
+            this.emitCaption({
+              speaker: 'idle',
+              phase: 'idle',
+              fullText: '',
+              revealedChars: 0,
+              isStreaming: false,
+            });
+          }
           this.onAllPlaybackDrained();
         }
       }
@@ -1416,8 +1474,8 @@ class GeminiFourLiveController {
       this.state === 'connected' &&
       !this.intentionalClose &&
       capturedChunks.length > 0 &&
-      totalMs >= 200 &&
-      peakRms >= 0.004
+      totalMs >= 160 &&
+      peakRms >= 0.0025
     ) {
       if (capturedLiveText) {
         this.emitCaption({

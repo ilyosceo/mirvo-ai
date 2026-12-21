@@ -191,17 +191,18 @@ HARD EDITORIAL ILLUSTRATION, SCIENTIFIC & GEOMETRY BOUNDARIES:
 2. ULTRA-CLEAN FULL-SCREEN CANVAS & SAFE ZONES (ZERO TEXT CLUTTER, ZERO DUPLICATE TITLE):
    - Full-bleed canvas: \`html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #FAF8F5; font-family: system-ui, -apple-system, sans-serif; color: #0F172A; }\` with responsive \`<svg viewBox="0 0 1200 700" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block">\`.
    - DO NOT render any page title, \`<h1>\`, or large topic heading inside the SVG or HTML — the host app ALREADY renders the topic pill in the top-left corner!
-   - STRICT SAFE ZONES:
-     * TOP-LEFT HEADER SAFE ZONE (\`x < 320\` and \`y < 92\` in \`1200×700\`): keep completely empty for the host \`← Topic\` pill.
-     * BOTTOM-RIGHT MIRVIK SAFE ZONE (\`x > 960\` and \`y > 500\` in \`1200×700\`): keep completely empty of \`<text>\`, cards, legends, or handles so the floating Mirvik mascot never covers anything!
+   - STRICT SAFE ZONE:
+     * TOP-LEFT HEADER SAFE ZONE (\`x < 320\` and \`y < 92\` in \`1200×700\`): keep completely empty for the host \`← Topic\` pill. (The voice dock sits below the iframe, so the rest of \`1200×700\` is 100% unobstructed!)
    - Minimal Uzbek micro-labels ONLY (1–3 words per callout pill with thin dashed/solid leader lines \`<line>\`, ZERO paragraphs; at most 1 compact live readout card in top-right \`y <= 210\` if helpful).
 3. EXPLICIT <polygon> VECTORS, CLEAN SUBSCRIPTS & PATH-BOUND MOTION:
    - NEVER use SVG \`<marker>\`, \`orient="auto"\`, \`marker-end\`, or \`marker-start\`. Draw every vector arrow explicitly with a \`<line>\`/\`<path>\` shaft + computed \`<polygon>\` arrowhead, strictly clamped with \`Math.min\`/\`Math.max\` inside \`[56..1144] × [56..644]\`.
    - CLEAN MATH TYPOGRAPHY: NEVER output raw ASCII \`^\` or \`_\` in visible text, and NEVER confuse digit \`₉\` with letter \`g\`! Use \`<tspan baseline-shift="sub" font-size="74%">a</tspan>\` / \`<tspan baseline-shift="sub" font-size="74%">g</tspan>\` or clean Unicode (\`²\`, \`³\`, \`₀\`, \`₁\`, \`₂\`, \`·\`, \`ρ\`).
    - Bind moving particles/waves/signals cleanly in \`requestAnimationFrame\` (using \`path.getPointAtLength(d)\` for path flows).
-4. ZERO HTML CONTROLS & DIRECT-TOUCH CO-PLAYABLE SVG DRAG:
-   - NO external CDNs/libraries. NO HTML \`<input>\`, slider, or \`<button>\` elements!
-   - Make the primary SVG object or tactile grab handle directly draggable with a finger or mouse via \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: ..., maxCoord: ... })\` (with a clean visual grab badge like subtle up/down or left/right chevrons on the handle) so dragging smoothly manipulates the live physics/system!
+4. UNIVERSAL DIRECT MANIPULATION ON THE OBJECTS THEMSELVES (ZERO HTML SLIDERS OR SEPARATE CONTROL BARS!):
+   - NO external CDNs/libraries. NO HTML \`<input>\`, slider, or \`<button>\` elements, and NO fake SVG slider track bars detached from the real object!
+   - Make **2–3 actual physical parts of the illustrated object directly manipulable** using \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: ..., maxCoord: ... })\` AND \`ctx.bindToggle(svgEl, '<boolParamKey>')\` (for 0/1 switches):
+     * Example pattern across ANY domain: drag the battery itself up/down to change voltage, stretch the resistor zigzag left/right to add coils/resistance, click the wire to cut/reconnect the circuit (0 or 1); OR drag the ship/object deeper, stretch a lens thicker/thinner, click a valve/switch/gate to open/close; OR drag triangle vertices / piston / lever directly!
+     * Give each directly draggable or clickable physical part a generous invisible hit area + subtle tactile cue (soft hover glow or tiny directional chevron/dot) so the learner immediately feels they can grab or tap the object itself!
    - Every key in \`manifest.elements\` MUST match an actual \`data-m-id="<id>"\` in the DOM/SVG, and every key in \`manifest.slots\` MUST match \`data-m-slot="<slot>"\`.
    - STRICT KEY & MATH SAFETY: Every key read from \`state.params.<key>\` or \`state.derived.<key>\` inside \`derive(params)\` and \`render(state)\` MUST match the EXACT key declared in \`<MANIFEST>\` \`params\` / returned by \`derive(params)\`; guard all denominators with \`Math.max(0.001, ...)\` so no \`undefined\`, \`NaN\`, or negative SVG dimensions ever occur.
    - Register \`window.MirvoRuntime.define({ init: function(root, ctx){}, derive: function(params){ return {}; }, render: function(state){} });\` with 3–4 meaningful \`manifest.steps\`, zero comments, and ALWAYS close \`</html></BUNDLE>\` cleanly.`;
@@ -1451,6 +1452,7 @@ export default async function handler(req, res) {
       {
         heliumMinimalVoice: true,
         fallbackModels: [],
+        primaryRetryPasses: 2,
         timeoutMs: 14000,
       }
     );
