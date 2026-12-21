@@ -75,11 +75,59 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   var bundleDef = null;
   var domReady = false;
   var initialized = false;
+  var bootError = null;
   var hlTimer = null;
   var tweenRaf = null;
   var tweenResolve = null;
   var boundSliders = [];
   var lastUserEmitAt = 0;
+
+  try {
+    if (typeof SVGGeometryElement !== 'undefined' && SVGGeometryElement.prototype && SVGGeometryElement.prototype.getPointAtLength) {
+      var origGetPointAtLength = SVGGeometryElement.prototype.getPointAtLength;
+      SVGGeometryElement.prototype.getPointAtLength = function (dist) {
+        var total = 0;
+        try {
+          total = Number(this.getTotalLength());
+          if (!Number.isFinite(total) || total < 0) total = 0;
+        } catch (e) {
+          total = 0;
+        }
+        var d = Number(dist);
+        if (!Number.isFinite(d)) d = 0;
+        if (d < 0) d = 0;
+        if (total > 0 && d > total) d = total;
+        try {
+          return origGetPointAtLength.call(this, d);
+        } catch (e) {
+          return { x: 0, y: 0 };
+        }
+      };
+    }
+  } catch (e) {}
+
+  try {
+    if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.setAttribute) {
+      var origSetAttr = Element.prototype.setAttribute;
+      var NON_NEG_SVG_ATTRS = { width: 1, height: 1, r: 1, rx: 1, ry: 1 };
+      var NUM_SVG_ATTRS = { x: 1, y: 1, x1: 1, y1: 1, x2: 1, y2: 1, cx: 1, cy: 1, width: 1, height: 1, r: 1, rx: 1, ry: 1 };
+      Element.prototype.setAttribute = function (name, value) {
+        if (this && this.namespaceURI === 'http://www.w3.org/2000/svg' && NUM_SVG_ATTRS[name]) {
+          var str = String(value);
+          if (str === 'NaN' || str === 'undefined' || str === 'null' || str === 'Infinity' || str === '-Infinity') {
+            return origSetAttr.call(this, name, '0');
+          }
+          if (NON_NEG_SVG_ATTRS[name]) {
+            var n = Number(value);
+            if (Number.isFinite(n) && n < 0) {
+              return origSetAttr.call(this, name, '0');
+            }
+          }
+        }
+        return origSetAttr.call(this, name, value);
+      };
+    }
+  } catch (e) {}
 
   var state = {
     stepId: '',
@@ -225,11 +273,50 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       } catch (e) {}
     }
   }
+  function wrapSafeNumericMap(obj) {
+    if (typeof Proxy === 'undefined') return obj;
+    return new Proxy(obj, {
+      get: function (target, prop, receiver) {
+        if (
+          typeof prop === 'symbol' ||
+          prop === 'toJSON' ||
+          prop === 'then' ||
+          prop === 'valueOf' ||
+          prop === 'toString' ||
+          prop === 'constructor' ||
+          prop === '__proto__'
+        ) {
+          return Reflect.get(target, prop, receiver);
+        }
+        if (Object.prototype.hasOwnProperty.call(target, prop)) {
+          var v = target[prop];
+          if (typeof v === 'number' && !Number.isFinite(v)) return 0;
+          if (v !== undefined) return v;
+          return 0;
+        }
+        if (prop in target) {
+          return Reflect.get(target, prop, receiver);
+        }
+        return 0;
+      }
+    });
+  }
+
   function cloneState() {
     return {
       stepId: state.stepId,
       params: Object.assign({}, state.params),
       derived: Object.assign({}, state.derived),
+      labels: Object.assign({}, state.labels),
+      mode: state.mode
+    };
+  }
+
+  function cloneSafeRenderState() {
+    return {
+      stepId: state.stepId,
+      params: wrapSafeNumericMap(Object.assign({}, state.params)),
+      derived: wrapSafeNumericMap(Object.assign({}, state.derived)),
       labels: Object.assign({}, state.labels),
       mode: state.mode
     };
@@ -285,11 +372,30 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   }
 
   function recomputeDerived() {
+    var m = getManifest();
+    var out = {};
     if (bundleDef && typeof bundleDef.derive === 'function') {
-      state.derived = bundleDef.derive(Object.assign({}, state.params)) || {};
-    } else {
-      state.derived = {};
+      try {
+        var raw = bundleDef.derive(wrapSafeNumericMap(Object.assign({}, state.params)));
+        if (raw && typeof raw === 'object') {
+          var rKeys = Object.keys(raw);
+          for (var i = 0; i < rKeys.length; i++) {
+            var rk = rKeys[i];
+            var rv = raw[rk];
+            out[rk] = typeof rv === 'number' && !Number.isFinite(rv) ? 0 : rv;
+          }
+        }
+      } catch (e) {}
     }
+    var declaredDerived = (m && m.derived) || {};
+    var dKeys = Object.keys(declaredDerived);
+    for (var j = 0; j < dKeys.length; j++) {
+      var dk = dKeys[j];
+      if (out[dk] === undefined || (typeof out[dk] === 'number' && !Number.isFinite(out[dk]))) {
+        out[dk] = 0;
+      }
+    }
+    state.derived = out;
   }
 
   function syncSlotsToDom() {
@@ -329,7 +435,13 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     syncSlotsToDom();
     syncSlidersToDom();
     if (bundleDef && typeof bundleDef.render === 'function') {
-      bundleDef.render(cloneState());
+      try {
+        bundleDef.render(cloneSafeRenderState());
+      } catch (err) {
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[MirvoRuntime] render recovered:', err);
+        }
+      }
     }
     sanitizeSvgTypography();
   }
@@ -400,11 +512,11 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
 
     function applyDragPoint(pt, isFinal) {
       if (isFn) {
-        opts(pt, cloneState(), Boolean(isFinal));
+        opts(pt, cloneSafeRenderState(), Boolean(isFinal));
         return;
       }
       if (typeof opts.mapPoint === 'function' && paramKey) {
-        var mapped = opts.mapPoint(pt, cloneState());
+        var mapped = opts.mapPoint(pt, cloneSafeRenderState());
         setUserParam(paramKey, mapped, Boolean(isFinal));
         return;
       }
@@ -825,7 +937,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
           }
         });
       },
-      getState: cloneState,
+      getState: cloneSafeRenderState,
       setUserParam: setUserParam,
       bindDrag: bindDrag,
       clientToSvg: clientToSvgPoint,
@@ -836,7 +948,14 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
 
     var rootEl = document.getElementById('mirvo-root') || document.body;
     if (typeof bundleDef.init === 'function') {
-      bundleDef.init(rootEl, ctx);
+      try {
+        bundleDef.init(rootEl, ctx);
+      } catch (err) {
+        bootError = String(err && err.message ? err.message : err);
+        initialized = false;
+        postEvt({ type: 'error', message: 'init failed: ' + bootError });
+        return;
+      }
     }
     flushRender();
     guardBottomRightMascotZone();
@@ -892,7 +1011,12 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       port.start();
     }
 
-    if (initialized) {
+    if (bootError) {
+      postEvt({
+        type: 'error',
+        message: 'init failed: ' + bootError
+      });
+    } else if (initialized) {
       postEvt({
         type: 'ready',
         bundleId: getManifest().bundleId,

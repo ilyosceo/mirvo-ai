@@ -58,7 +58,9 @@ function normalizePreparedManifest(rawManifest, topicKey, topicTitle) {
       if (!sp || typeof sp !== 'object') continue;
       const min = Number.isFinite(Number(sp.min)) ? Number(sp.min) : 0;
       const max = Number.isFinite(Number(sp.max)) ? Number(sp.max) : 100;
-      const def = Number.isFinite(Number(sp.default)) ? Number(sp.default) : min;
+      const rawDef =
+        sp.default !== undefined ? sp.default : sp.value !== undefined ? sp.value : sp.initial;
+      const def = Number.isFinite(Number(rawDef)) ? Number(rawDef) : min;
       const step = Number.isFinite(Number(sp.step)) && Number(sp.step) > 0 ? Number(sp.step) : 1;
       params[k] = {
         labelUz: String(sp.labelUz || k).slice(0, 36),
@@ -201,6 +203,7 @@ HARD EDITORIAL ILLUSTRATION, SCIENTIFIC & GEOMETRY BOUNDARIES:
    - NO external CDNs/libraries. NO HTML \`<input>\`, slider, or \`<button>\` elements!
    - Make the primary SVG object or tactile grab handle directly draggable with a finger or mouse via \`ctx.bindDrag(svgEl, { paramKey: '<paramKey>', axis: 'x'|'y', minCoord: ..., maxCoord: ... })\` (with a clean visual grab badge like subtle up/down or left/right chevrons on the handle) so dragging smoothly manipulates the live physics/system!
    - Every key in \`manifest.elements\` MUST match an actual \`data-m-id="<id>"\` in the DOM/SVG, and every key in \`manifest.slots\` MUST match \`data-m-slot="<slot>"\`.
+   - STRICT KEY & MATH SAFETY: Every key read from \`state.params.<key>\` or \`state.derived.<key>\` inside \`derive(params)\` and \`render(state)\` MUST match the EXACT key declared in \`<MANIFEST>\` \`params\` / returned by \`derive(params)\`; guard all denominators with \`Math.max(0.001, ...)\` so no \`undefined\`, \`NaN\`, or negative SVG dimensions ever occur.
    - Register \`window.MirvoRuntime.define({ init: function(root, ctx){}, derive: function(params){ return {}; }, render: function(state){} });\` with 3–4 meaningful \`manifest.steps\`, zero comments, and ALWAYS close \`</html></BUNDLE>\` cleanly.`;
 }
 
