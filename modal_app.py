@@ -290,31 +290,30 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
 
 @app.cls(
     image=omnivoice_image,
-    gpu=["L4", "A10G", "T4"],
+    gpu="L4",
+    memory=16384,
     volumes={"/refs": refs_volume},
-    scaledown_window=180,
+    min_containers=0,
+    scaledown_window=300,
     enable_memory_snapshot=True,
+    experimental_options={"enable_gpu_snapshot": True},
     timeout=180,
 )
 @modal.concurrent(max_inputs=8)
 class MirvikOmniVoice:
     @modal.enter(snap=True)
-    def preload_cpu_snapshot(self):
-        # IMPORTANT: Never import torch/omnivoice inside CPU snap=True, otherwise libcuda caches 0 GPUs!
+    def load_model_and_gpu_snapshot(self):
+        """Loads OmniVoice + all 6 Liam emotion embeddings directly onto L4 VRAM and freezes GPU snapshot."""
+        import shutil
+        import time
         import fastapi  # noqa: F401
         import numpy  # noqa: F401
         import pydantic  # noqa: F401
         import soundfile  # noqa: F401
-
-        self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
-
-    @modal.enter(snap=False)
-    def load_model(self):
-        print("[MirvikOmniVoice] Restored snapshot, loading OmniVoice onto CUDA...", flush=True)
-        import shutil
-        import time
         import torch
         from omnivoice import OmniVoice, OmniVoiceConfig
+
+        print("[MirvikOmniVoice] Building GPU memory snapshot on L4...", flush=True)
 
         vol_base_wav = "/refs/voicelab-speech.wav"
         try:
@@ -329,7 +328,8 @@ class MirvikOmniVoice:
             pass
 
         t0 = time.time()
-        print(f"[MirvikOmniVoice] GPU: {torch.cuda.get_device_name(0)} | loading from_pretrained (SDPA)...", flush=True)
+        self.gpu_name = torch.cuda.get_device_name(0)
+        print(f"[MirvikOmniVoice] GPU: {self.gpu_name} | loading OmniVoice FP16 (SDPA)...", flush=True)
         cfg = OmniVoiceConfig.from_pretrained("k2-fsa/OmniVoice")
         if hasattr(cfg, "llm_config") and cfg.llm_config is not None:
             cfg.llm_config._attn_implementation = "sdpa"
@@ -343,7 +343,7 @@ class MirvikOmniVoice:
         )
         if hasattr(self.model, "llm") and hasattr(self.model.llm, "set_attn_implementation"):
             self.model.llm.set_attn_implementation("sdpa")
-        print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | building EMOTION_BANK...", flush=True)
+        print(f"[MirvikOmniVoice] Model loaded in {time.time() - t0:.2f}s | encoding 6 EMOTION_BANK refs...", flush=True)
 
         t1 = time.time()
         ref_friendly_wav = EMOTION_SPECS["friendly"]["wav"]
@@ -388,9 +388,36 @@ class MirvikOmniVoice:
                 self.emotion_bank[mood_key] = base_prompt
 
         self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
-        self.gpu_name = torch.cuda.get_device_name(0)
         self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
-        print(f"[MirvikOmniVoice] EMOTION_BANK ready in {time.time() - t1:.2f}s (sr={self.sample_rate})", flush=True)
+
+        # Pre-warm CUDA kernels inside the GPU snapshot so the very first user request runs at full speed (~0.4s)
+        t2 = time.time()
+        try:
+            with torch.inference_mode():
+                _ = self.model.generate(
+                    text="Salom!",
+                    language="uz",
+                    voice_clone_prompt=self.emotion_bank.get("friendly", self.mirvik_prompt),
+                    speed=1.0,
+                    num_step=8,
+                    guidance_scale=2.5,
+                    denoise=False,
+                    postprocess_output=True,
+                )
+            torch.cuda.synchronize()
+            torch.cuda.empty_cache()
+        except Exception as exc:
+            print(f"[MirvikOmniVoice] Snapshot warmup skipped: {exc}", flush=True)
+
+        print(
+            f"[MirvikOmniVoice] GPU snapshot ready: refs={len(self.dedicated_refs)} "
+            f"bank={time.time() - t1:.2f}s warmup={time.time() - t2:.2f}s sr={self.sample_rate}",
+            flush=True,
+        )
+
+    @modal.enter(snap=False)
+    def post_snapshot_restore(self):
+        print("[MirvikOmniVoice] Restored warm GPU snapshot — ready immediately!", flush=True)
 
     def _generate_waveform(
         self,
