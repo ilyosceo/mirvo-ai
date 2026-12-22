@@ -18,10 +18,18 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   *, *::before, *::after {
     box-sizing: border-box;
   }
+  html, body {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
   svg {
     max-width: 100%;
     max-height: 100%;
     overflow: hidden;
+    touch-action: none;
   }
   [data-m-id] {
     transition: opacity 220ms ease, filter 220ms ease, transform 220ms ease;
@@ -91,6 +99,10 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
   var tweenResolve = null;
   var boundSliders = [];
   var lastUserEmitAt = 0;
+  var interactiveTargets = [];
+  var registeredDragRanges = [];
+  var originalSvgViewBox = null;
+  var mobileResizeTimer = null;
 
   try {
     if (typeof SVGGeometryElement !== 'undefined' && SVGGeometryElement.prototype && SVGGeometryElement.prototype.getPointAtLength) {
@@ -515,6 +527,14 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     var paramKey = !isFn && opts.paramKey ? String(opts.paramKey) : '';
     el.setAttribute('data-m-drag', paramKey || 'custom');
 
+    if (!isFn && Number.isFinite(Number(opts.minCoord)) && Number.isFinite(Number(opts.maxCoord))) {
+      registeredDragRanges.push({
+        axis: opts.axis === 'y' ? 'y' : 'x',
+        minCoord: Math.min(Number(opts.minCoord), Number(opts.maxCoord)),
+        maxCoord: Math.max(Number(opts.minCoord), Number(opts.maxCoord))
+      });
+    }
+
     var activePointerId = null;
     var startPt = null;
     var startVal = 0;
@@ -548,9 +568,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       setUserParam(paramKey, rawNext, Boolean(isFinal));
     }
 
-    el.addEventListener('pointerdown', function (ev) {
+    function beginDrag(ev) {
       if (state.mode === 'view') return;
-      if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === 'mouse') return;
       ev.preventDefault();
       ev.stopPropagation();
       cancelActiveTween();
@@ -567,7 +587,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       if (isFn || (opts && typeof opts.mapPoint === 'function')) {
         applyDragPoint(startPt, false);
       }
-    });
+    }
+
+    el.addEventListener('pointerdown', beginDrag);
 
     el.addEventListener('pointermove', function (ev) {
       if (activePointerId === null || ev.pointerId !== activePointerId || state.mode === 'view') return;
@@ -597,6 +619,7 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
 
     el.addEventListener('pointerup', finishPointer);
     el.addEventListener('pointercancel', finishPointer);
+    interactiveTargets.push({ kind: 'drag', el: el, onDown: beginDrag });
   }
 
   function bindToggle(targetOrSelector, paramKeyOrOpts) {
@@ -616,17 +639,28 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     el.setAttribute('data-m-toggle', paramKey || 'custom');
 
     var downPt = null;
-    el.addEventListener('pointerdown', function (ev) {
+    function beginToggle(ev) {
       if (state.mode === 'view') return;
-      if (ev.button !== undefined && ev.button !== 0) return;
+      if (ev.button !== undefined && ev.button !== 0 && ev.pointerType === 'mouse') return;
       ev.stopPropagation();
       downPt = { id: ev.pointerId, x: ev.clientX, y: ev.clientY };
-    });
+      if (typeof el.setPointerCapture === 'function') {
+        try {
+          el.setPointerCapture(ev.pointerId);
+        } catch (e) {}
+      }
+    }
+    el.addEventListener('pointerdown', beginToggle);
     el.addEventListener('pointerup', function (ev) {
       if (!downPt || ev.pointerId !== downPt.id || state.mode === 'view') return;
       var dist = Math.hypot(ev.clientX - downPt.x, ev.clientY - downPt.y);
       downPt = null;
-      if (dist > 12) return;
+      if (typeof el.releasePointerCapture === 'function') {
+        try {
+          el.releasePointerCapture(ev.pointerId);
+        } catch (e) {}
+      }
+      if (dist > 16) return;
       ev.stopPropagation();
       if (isFn) {
         paramKeyOrOpts(cloneSafeRenderState());
@@ -645,7 +679,123 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     el.addEventListener('pointercancel', function () {
       downPt = null;
     });
+    interactiveTargets.push({ kind: 'toggle', el: el, onDown: beginToggle });
   }
+
+  // Mobile 26px Finger Touch Hit-Slop: effortlessly grab thin SVG wires/resistors on phones!
+  document.addEventListener('pointerdown', function (ev) {
+    if (state.mode === 'view' || ev.pointerType !== 'touch') return;
+    var t = ev.target;
+    if (t && typeof t.closest === 'function' && t.closest('[data-m-drag], [data-m-toggle]')) {
+      return;
+    }
+    var best = null;
+    var bestDist = 26;
+    for (var i = 0; i < interactiveTargets.length; i++) {
+      var item = interactiveTargets[i];
+      if (!item || !item.el || !item.el.isConnected) continue;
+      try {
+        var rect = item.el.getBoundingClientRect();
+        if (!rect || (rect.width <= 0 && rect.height <= 0)) continue;
+        var dx = ev.clientX < rect.left ? rect.left - ev.clientX : ev.clientX > rect.right ? ev.clientX - rect.right : 0;
+        var dy = ev.clientY < rect.top ? rect.top - ev.clientY : ev.clientY > rect.bottom ? ev.clientY - rect.bottom : 0;
+        var d = Math.hypot(dx, dy);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = item;
+        }
+      } catch (e) {}
+    }
+    if (best && typeof best.onDown === 'function') {
+      best.onDown(ev);
+    }
+  });
+
+  // Portrait Mobile Auto-Fit ViewBox: trims empty outer widescreen margins on phones (~40-65% larger artwork!)
+  function applyResponsiveMobileViewBox() {
+    var svg = document.querySelector('svg');
+    if (!svg || !svg.viewBox || !svg.viewBox.baseVal) return;
+    if (!originalSvgViewBox) {
+      var base = svg.viewBox.baseVal;
+      originalSvgViewBox = {
+        x: Number(base.x) || 0,
+        y: Number(base.y) || 0,
+        w: Number(base.width) || 1200,
+        h: Number(base.height) || 700
+      };
+    }
+
+    var orig = originalSvgViewBox;
+    var isPortraitMobile = window.innerWidth < 640 && window.innerHeight > window.innerWidth;
+    if (!isPortraitMobile) {
+      svg.setAttribute('viewBox', orig.x + ' ' + orig.y + ' ' + orig.w + ' ' + orig.h);
+      return;
+    }
+
+    var minX = Infinity;
+    var minY = Infinity;
+    var maxX = -Infinity;
+    var maxY = -Infinity;
+    var children = svg.children || [];
+    for (var i = 0; i < children.length; i++) {
+      var child = children[i];
+      var tag = String(child.tagName || '').toLowerCase();
+      if (tag === 'defs' || tag === 'style' || tag === 'script' || tag === 'title' || tag === 'desc') continue;
+      try {
+        var b = child.getBBox();
+        if (!b || (b.width <= 0 && b.height <= 0)) continue;
+        // Skip full-canvas background fill rects so we crop around the real illustration
+        if (tag === 'rect' && b.width >= orig.w * 0.88 && b.height >= orig.h * 0.88) continue;
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.width > maxX) maxX = b.x + b.width;
+        if (b.y + b.height > maxY) maxY = b.y + b.height;
+      } catch (e) {}
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX - minX < 180) {
+      svg.setAttribute('viewBox', orig.x + ' ' + orig.y + ' ' + orig.w + ' ' + orig.h);
+      return;
+    }
+
+    for (var r = 0; r < registeredDragRanges.length; r++) {
+      var dr = registeredDragRanges[r];
+      if (dr.axis === 'x') {
+        if (dr.minCoord < minX) minX = dr.minCoord;
+        if (dr.maxCoord > maxX) maxX = dr.maxCoord;
+      } else {
+        if (dr.minCoord < minY) minY = dr.minCoord;
+        if (dr.maxCoord > maxY) maxY = dr.maxCoord;
+      }
+    }
+
+    var padX = 44;
+    var padTop = 64;
+    var padBottom = 44;
+    var nx = Math.max(orig.x, minX - padX);
+    var ny = Math.max(orig.y, minY - padTop);
+    var nx2 = Math.min(orig.x + orig.w, maxX + padX);
+    var ny2 = Math.min(orig.y + orig.h, maxY + padBottom);
+    var nw = Math.max(460, nx2 - nx);
+    var nh = Math.max(360, ny2 - ny);
+
+    if (nw > orig.w * 0.94) {
+      svg.setAttribute('viewBox', orig.x + ' ' + orig.y + ' ' + orig.w + ' ' + orig.h);
+      return;
+    }
+
+    if (nx + nw > orig.x + orig.w) nx = Math.max(orig.x, orig.x + orig.w - nw);
+    if (ny + nh > orig.y + orig.h) ny = Math.max(orig.y, orig.y + orig.h - nh);
+    svg.setAttribute(
+      'viewBox',
+      nx.toFixed(1) + ' ' + ny.toFixed(1) + ' ' + nw.toFixed(1) + ' ' + nh.toFixed(1)
+    );
+  }
+
+  window.addEventListener('resize', function () {
+    if (mobileResizeTimer) clearTimeout(mobileResizeTimer);
+    mobileResizeTimer = setTimeout(applyResponsiveMobileViewBox, 80);
+  });
 
   function cancelActiveTween() {
     if (tweenRaf !== null) {
@@ -1018,6 +1168,8 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
     }
     flushRender();
     guardBottomRightMascotZone();
+    applyResponsiveMobileViewBox();
+    setTimeout(applyResponsiveMobileViewBox, 180);
 
     if (port) {
       postEvt({
