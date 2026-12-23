@@ -91,6 +91,7 @@ interface VoiceTurnRequest {
     | 'regen_failed';
   audioBase64?: string;
   userText?: string;
+  speechHint?: string;
   isRegen?: boolean;
   analogyLabel?: string;
   lessonNumber?: number;
@@ -98,7 +99,7 @@ interface VoiceTurnRequest {
 }
 
 interface NdjsonVoiceEvent {
-  type: 'mood' | 'user' | 'act' | 'say' | 'ignore' | 'done';
+  type: 'mood' | 'user' | 'act' | 'say' | 'audio' | 'audio_fallback' | 'ignore' | 'done';
   mood?: string;
   text?: string;
   tool?: string;
@@ -106,6 +107,9 @@ interface NdjsonVoiceEvent {
   index?: number;
   displayText?: string;
   ttsText?: string;
+  inlineAudio?: boolean;
+  mime?: string;
+  data?: string;
 }
 
 interface ScheduledCaptionSegment {
@@ -185,6 +189,17 @@ function arrayBufferToBase64(buf: ArrayBuffer): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function base64ToArrayBuffer(b64: string): ArrayBuffer {
+  const clean = b64.replace(/\s+/g, '');
+  const binary = atob(clean);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
 }
 
 function downsampleTo16kInt16(input: Float32Array, inputRate: number): Int16Array {
@@ -960,6 +975,16 @@ class GeminiFourLiveController {
     let regenCalledInTurn = false;
     let ignoredTurn = false;
 
+    const inlineAudioSlots = new Map<
+      number,
+      {
+        ttsText: string;
+        mood: OmniArchetype;
+        settled: boolean;
+        resolve: (buf: AudioBuffer | null) => void;
+      }
+    >();
+
     const handleEvent = (ev: NdjsonVoiceEvent) => {
       if (
         this.intentionalClose ||
@@ -998,6 +1023,44 @@ class GeminiFourLiveController {
         return;
       }
 
+      if (ev.type === 'audio' && typeof ev.index === 'number' && ev.data) {
+        const slot = inlineAudioSlots.get(ev.index);
+        if (!slot || slot.settled) return;
+        slot.settled = true;
+        const b64Data = ev.data;
+        void (async () => {
+          try {
+            const rawBuf = base64ToArrayBuffer(b64Data);
+            if (rawBuf.byteLength < 128 || ac.signal.aborted) {
+              slot.resolve(null);
+              return;
+            }
+            const ctx = this.ensurePlaybackContext();
+            const decoded = await ctx.decodeAudioData(rawBuf.slice(0));
+            slot.resolve(decoded);
+          } catch {
+            const fallbackBuf = await this.fetchOmniVoiceAudioBuffer(
+              slot.ttsText,
+              slot.mood,
+              ac.signal,
+              ev.index
+            );
+            slot.resolve(fallbackBuf);
+          }
+        })();
+        return;
+      }
+
+      if (ev.type === 'audio_fallback' && typeof ev.index === 'number') {
+        const slot = inlineAudioSlots.get(ev.index);
+        if (!slot || slot.settled) return;
+        slot.settled = true;
+        void this.fetchOmniVoiceAudioBuffer(slot.ttsText, slot.mood, ac.signal, ev.index).then(
+          (buf) => slot.resolve(buf)
+        );
+        return;
+      }
+
       if (ev.type === 'say' && ev.ttsText) {
         const sayMood = ev.mood
           ? mapOmniArchetypeToMirvikMood(ev.mood).archetype
@@ -1012,9 +1075,21 @@ class GeminiFourLiveController {
           this.emitMirvikTranscript(fullMirvikDisplay, false);
         }
 
-        // Kick off GPU synthesis immediately in parallel, while chaining playback strictly in sentence order!
         const sayIdx = typeof ev.index === 'number' ? ev.index : 0;
-        const audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal, sayIdx);
+        let audioPromise: Promise<AudioBuffer | null>;
+        if (ev.inlineAudio) {
+          audioPromise = new Promise<AudioBuffer | null>((resolve) => {
+            inlineAudioSlots.set(sayIdx, {
+              ttsText: ev.ttsText!,
+              mood: sayMood,
+              settled: false,
+              resolve,
+            });
+          });
+        } else {
+          audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal, sayIdx);
+        }
+
         this.playbackChain = this.playbackChain.then(async () => {
           const buf = await audioPromise;
           if (
@@ -1117,6 +1192,16 @@ class GeminiFourLiveController {
         }
       }
 
+      // Safety net: if stream closed while any inline audio slot wasn't resolved, trigger direct fallback
+      for (const [idx, slot] of inlineAudioSlots.entries()) {
+        if (!slot.settled) {
+          slot.settled = true;
+          void this.fetchOmniVoiceAudioBuffer(slot.ttsText, slot.mood, ac.signal, idx).then((buf) =>
+            slot.resolve(buf)
+          );
+        }
+      }
+
       await this.playbackChain;
 
       if (
@@ -1129,21 +1214,22 @@ class GeminiFourLiveController {
       }
 
       if (!ignoredTurn) {
-        if (transcribedUserText) {
-          this.pushHistory('user', transcribedUserText);
+        const finalUserSpeech = transcribedUserText || (req.speechHint ? req.speechHint.trim() : '');
+        if (finalUserSpeech) {
+          this.pushHistory('user', finalUserSpeech);
           if (!this.activeVisualSession && !this.activeBridgeSession) {
-            this.maybeAutoOpenBoardFromSpeech(transcribedUserText);
+            this.maybeAutoOpenBoardFromSpeech(finalUserSpeech);
           }
           // Deterministic In-Window Regeneration Safety Net
           if (
             !regenCalledInTurn &&
             this.simulationReadyManifest &&
             this.activeBridgeSession?.onRegenerateSimulation &&
-            USER_REGEN_INTENT_RE.test(transcribedUserText)
+            USER_REGEN_INTENT_RE.test(finalUserSpeech)
           ) {
             const ack = this.activeBridgeSession.onRegenerateSimulation({
               newAnalogy: 'butunlay boshqa sodda kundalik misol',
-              confusionPoint: transcribedUserText,
+              confusionPoint: finalUserSpeech,
             });
             if (typeof ack.remainingRegens === 'number') {
               this.remainingRegens = ack.remainingRegens;
@@ -1501,6 +1587,7 @@ class GeminiFourLiveController {
     const capturedChunks = this.manualRecordChunks;
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
+    const localSpeechHint = this.liveUserInterimText.trim();
 
     this.resetManualRecordBuffers();
     this.liveUserInterimText = '';
@@ -1528,6 +1615,7 @@ class GeminiFourLiveController {
       void this.runHeliumVoiceTurn({
         kind: 'user_audio',
         audioBase64: wavB64,
+        ...(localSpeechHint ? { speechHint: localSpeechHint } : {}),
       });
     } else {
       this.emitCaption({

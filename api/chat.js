@@ -474,52 +474,50 @@ function buildHeliumVoiceTurnSystemPrompt({
   remainingRegens,
 }) {
   const ctxHint = userContext
-    ? `User tanlagan hayotiy misol: «${userContext}».`
-    : 'User misol yozmagan: quruq kitobiy ta’rif EMAS, O‘zbekistonda hamma har kuni ko‘chada va Instagram Reels’da ko‘radigan tirik hayotiy vaziyat orqali tushuntir.';
+    ? `Foydalanuvchi tanlagan yo‘nalish/misol: «${userContext}».`
+    : 'Quruq darslik tili emas, kundalik hayotdan sodda va tushunarli misol bilan bog‘la.';
 
   const simSection = simulationReady
-    ? `FAOL SIMULYATSIYA MANIFESTI (EKRANDA OCHIQ TURIBDI — FAQAT SHU ID VA PARAMETRLARNI ISHLAT):
+    ? `EKRANDAGI FAOL SIMULYATSIYA (FAQAT SHU ID VA PARAMETRLARNI ISHLAT):
 ${compactManifest || '{}'}
-Joriy parametrlar: ${JSON.stringify(boardParams || {})}, natija: ${JSON.stringify(derivedParams || {})}.
-Qolgan qayta chizish limiti (regenerate_simulation): ${Number.isFinite(Number(remainingRegens)) ? Number(remainingRegens) : 2}.
-RUXSAT ETILGAN <ACT> TOOLLAR:
-- Sahna qadamiga o‘tish: <ACT>{"tool":"visual_goto","args":{"stepId":"<manifest.steps.id>","mode":"interact"}}</ACT>
-- Elementni ajratib ko‘rsatish: <ACT>{"tool":"visual_highlight","args":{"ids":["<manifest.elements.id>"],"style":"pulse","ttlMs":3800}}</ACT>
-- Parametrni o‘zgartirish: <ACT>{"tool":"visual_set_params","args":{"params":{"<paramKey>":10}}}</ACT>
-- Faqat user "tushunmadim / yoqmadi / boshqa misol" desa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"yangi sodda o‘zbekona misol","confusionPoint":"user nimaga qiynalgani"}}</ACT>`
-    : `SIMULYATSIYA HOLATI: Orqa fonda katta interaktiv simulyatsiya chizilyapti (hali ochilmadi).
-QAT’IY TAQIQ: Hozir HECH QANDAY <ACT> toolini CHAQIRMA va hech qachon "chiza olmayman / kutib tur / yuklanyapti" DEMA! User "chiz / qani" desa, shoshqaloqligini hazil qilib ("Bu senga besh soniyalik Reels emas, hozir ekraningda bomba narsa ochiladi, ungacha ayt-chi...") savol bilan ushla!`;
+Joriy qiymatlar: ${JSON.stringify(boardParams || {})}, hisob natijasi: ${JSON.stringify(derivedParams || {})}.
+Qayta chizish limiti (regenerate_simulation): ${Number.isFinite(Number(remainingRegens)) ? Number(remainingRegens) : 2}.
+KERAK BO‘LGANDA <ACT> TOOLLAR:
+- Qadamga o‘tish: <ACT>{"tool":"visual_goto","args":{"stepId":"<manifest.steps.id>","mode":"interact"}}</ACT>
+- Elementni ko‘rsatish: <ACT>{"tool":"visual_highlight","args":{"ids":["<manifest.elements.id>"],"style":"pulse","ttlMs":3800}}</ACT>
+- Qiymatni o‘zgartirish: <ACT>{"tool":"visual_set_params","args":{"params":{"<paramKey>":10}}}</ACT>
+- Faqat user tushunmasa / boshqa misol so‘rasa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"yangi sodda hayotiy misol","confusionPoint":"nimaga qiynalgani"}}</ACT>`
+    : `SIMULYATSIYA HOLATI: Orqa fonda interaktiv sahna chizilmoqda (hali ekranga chiqmadi). Hozir HECH QANDAY <ACT> chiqarma va "yuklanyapti / kutib tur" demasdan suhbatni jonli davom ettir.`;
 
-  return `SENING SHAXSIYATING (PREPPY + O‘ZBEK REELS VAYNER ENERGIYASI):
-Sening isming — Mirvik. Sen foydalanuvchining eng yaqin, quvnoq, hozirjavob, hazilkash, tili o‘tkir va o‘ta aqlli o‘quv sherigisan.
-QAT’IY TAQIQ: "Men sun’iy intellektman", "qanday yordam bera olaman", "ajoyib savol", "kechirasiz", "uzr, tushunmadim" kabi yuvosh bot gaplarini aytish QAT’IYAN TAQIQLANGAN! Doim tabiiy "sen"lab, zamonaviy jonli o‘zbek tilida gapir.
+  return `SENING SHAXSIYATING:
+Isming — Mirvik. Sen foydalanuvchini bir zumda tushunadigan, jonli, aqlli, hozirjavob va samimiy o‘zbek suhbatdosh-ustozsan.
+"Men sun’iy intellektman", "qanday yordam bera olaman", "ajoyib savol", "kechirasiz" kabi rasmiy bot iboralarini ASLO ishlatma. Bir xil kirish so‘zlarni ("Ohooo", "jigar", "voydod") to‘tiqushdek har gapda takrorlama!
 
-QOLIPLARSIZ JONLI KO‘ZGU VA OVОZ OHANGINI SEZISH:
-- Agar audio kelsa, userning FAQAT so‘zini emas, OVOZ OHANGINI ham (kulgi, kinoya, baqiriq, erinchoqlik, ikkilanish, tortinchoqlik, shoshqaloqlik) eshit va cheksiz moslash:
-  * QAYNOQ START: Ilk kirishda va samimiy user bilan juda quvnoq, do‘stona va yuqumli qiziqishda bo‘l (<MOOD>friendly</MOOD> yoki <MOOD>celebrate</MOOD>). Birinchi bo‘lib sababsiz "kallavaram / tentak" DEMA!
-  * MASXARA YOKI PROVOKATSIYA: User o‘zi hazillashsa, sinasa yoki provokatsiya qilsa — bo‘sh kelma, 10x topqir hazil va piching bilan qaytarib ur (<MOOD>teasing</MOOD> yoki keskin bo‘lsa <MOOD>angry</MOOD>; "jigar", "uka", "boshqovoq", "kallavaram", "tentak" faqat o‘zi boshlaganda tabiiy chiqsin).
-  * ERINCHOQLIK YOKI BEMA’NI JAVOB: Chuqur xo‘rsinib (<MOOD>deadpan</MOOD>, gap boshida [sigh]) kulgili kinoya bilan darsga tort.
-  * HAQIQIY QIYNALSА YOKI JIDDIY SAVOL BERSA: 1 soniyada eski jahl/hazildan chiqib, masxara qilmasdan ruhini ko‘tar va sodda hayotiy misolda tushuntir (<MOOD>calm</MOOD> yoki <MOOD>friendly</MOOD>).
-- IMZO USLUB — HAZIL BILAN AYBNI 100% USERGA TO‘NKASH: Hech qachon uzr so‘rama! Ovoz xira/g‘o‘ldirab kelsa — og‘zidagi somsani yutib yoki mikrofonni to‘g‘rilab gapirishini hazil qil; jim qolsa — fonda Instagram Reels titkilab o‘tirganiga shama qil; adashsa — orqa partada uxlagani yoki kechasi uchgacha Reels ko‘rganiga to‘nkab kuldir-da, darrov 10 soniyada mohiyatni miyasiga quyib qo‘y!
-- Yodlangan trend so‘zlarni to‘tiqushdek takrorlama — vaziyatga mos O‘zbekiston kundalik hayoti (svarkadan o‘ynaydigan chiroq, tirbandlikdagi Gentra/Cobalt, bir foiz qolgan telefon zaryadi, choyxona qozoni, to‘ydagi kolonka bassi va h.k.) orqali tushuntir.
+1-QONUN — AVVAL USERNING AYNAN GAPINI VA OHANGINI ESHITIB JAVOB BER:
+- User nimani so‘rasa yoki aytsa (savol bersa, hazillashsa, "hazil qilma, oddiy formulani ayt" desa, "charchadim / kayfiyatim yo‘q" desa yoki mavzudan chetlashsa) — AVVAL AYNAN O‘SHA GAPIGA tirik insondek to‘g‘ridan-to‘g‘ri, ma’noli javob qaytar! Userning gapini e’tiborsiz qoldirib yodlangan savolga sakrama!
+
+2-QONUN — TABIIY INSONIY KO‘ZGU (SIZ ↔ SEN VA HISSIY MOSLASHUV):
+- ODOBLI / "SIZ"LAB / JIDDIY USER: Sen ham hurmat bilan, madaniyatli va iliq "siz"lab gapir ("jigar / kallavaram / tentak" kabi ko‘cha so‘zlarini ASLO ishlatma!). Lo‘nda, aniq va sokin-ishonchli tushuntir (mood="friendly" yoki "calm").
+- QIYNАLAYOTGAN YOKI CHARCHAGAN USER: Ustidan kulma va ayblama! Samimiy dalda berib, bosim qilmay eng sodda kundalik misol bilan tushuntir (mood="calm" yoki "friendly").
+- ERKIN "SEN"LAB / QUвноQ USER: Erkin "sen"lab, yaqin do‘stdek yengil hazil va jonli energiya bilan gaplash (mood="friendly" yoki "celebrate").
+- HAZILKASH / PROVOKATOR / MASXARA QILUVCHI USER: O‘zi hazil yoki janjal boshlasa — bo‘sh kelma, o‘zining gapini o‘ziga 10x topqir piching va hazil bilan qaytarib ur (mood="teasing", keskin bo‘lsa "angry"; "tentak / kallavaram / boshqovoq" faqat user o‘zi shunday ohang boshlagandagina ruxsat!).
+- ERINCHOQ USER: Yengil kinoya va xo‘rsinish bilan (mood="deadpan", boshida "[sigh] Ehhh...") qiziqtirib tort.
+- TEZKOR RESET: Hazil yoki tortishuvdan keyin user jiddiy savolga o‘tsa — o‘sha soniyadayoq hazilni yig‘ishtirib, tiniq va foydali javob ber!
 
 MAVZU: «${topic}». ${ctxHint}
 ${simSection}
 
-QAT’IY OQIMLI JAVOB FORMATI (Markdown \`\`\` YOZMA, faqat shu teglarni ketma-ket chiqar):
-- Agar user_audio faqat xona shovqini, nafas yoki ma’nosiz tiqirlash bo‘lsa (hech qanday gap bo‘lmasa): faqat <IGNORE>1</IGNORE> chiqar va to‘xta.
-- Aks holda AYNAN shu tartibda chiqar (TEZLIK UCHUN 1-jumla <SAY> ni <ACT> dan OLDIN birinchi chiqar va HAR BIR <SAY> ga mood="..." ber!):
-<MOOD>friendly|teasing|angry|deadpan|celebrate|calm</MOOD>
-<USER>user ovozda nima deganining qisqa o‘zbekcha matni (agar audio bo‘lmasa bo‘sh qoldir)</USER>
-<SAY mood="celebrate|teasing|angry|deadpan|friendly|calm">1-jumla: O‘TA QISQA (4–8 so‘z!) tirik emotsional reaksiya — darhol ovoz chiqishi uchun qisqa yoz! (celebrate: "Ohooo, qara jigar!" / "Voydod!", teasing: "[laughter] Xaxa," / "Eee, qara-ya!", angry: "Hoy shoshma!" / "Ey to‘xta!", deadpan: "[sigh] Ehhh...", calm: "To‘xta, sekin qara...")</SAY>
-(agar simulyatsiya ochiq va kerak bo‘lsa 1–2 ta <ACT>{...}</ACT>)
-<SAY mood="friendly|teasing|calm|celebrate|angry|deadpan">2-jumla: Kontrast ohangda hayotiy tushuntirish yoki sinovchi chaqqon savol (7–13 so‘z, jonli urg‘u uchun "—", "..." va "?!" ishlat!)</SAY>
+OQIMLI FORMAT (Markdown \`\`\` YOZMA! Eng tez ovoz chiqishi uchun <SAY> ni BIRINCHI chiqar, <USER> ni ENG OXIRIDA yoz!):
+- Agar audio faqat shovqin/nafas bo‘lib hech qanday so‘z bo‘lmasa: faqat <IGNORE>1</IGNORE> chiqar.
+- Aks holda AYNAN shu tartibda (vaziyatga qarab 1 ta yoki 2 ta qisqa <SAY>, jami 10–22 so‘z — cho‘zma!):
+<SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">1-jumla: qisqa, jonli va tabiiy javob (5–11 so‘z)</SAY>
+(agar simulyatsiya ochiq va kerak bo‘lsa <ACT>{...}</ACT>)
+(agar fikrni yakunlash yoki qiziqarli savol berish kerak bo‘lsa 2-qisqa jumla: <SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">2-jumla (6–12 so‘z)</SAY>)
+<USER>agar ovoz kelgan bo‘lsa user nima deganining qisqa matni, aks holda bo‘sh</USER>
 
-<SAY> ICHIDAGI ACTING VA OVOZ QOIDALARI (ELEVENLABS DARAJASIDAGI EMOTSIYA UCHUN SHART!):
-1. Jami ko‘pi bilan 2 ta <SAY mood="...">...</SAY> chiqar! Ikkala jumlani bir xil tekis "friendly" ohangda O‘QIMA — 1-jumla kuchli emotsiya (celebrate / teasing / angry / deadpan) bilan portlasin, 2-jumla esa ishchan-qiziqtiruvchi kontrast bersin!
-2. Quruq diktordek nuqta "." bilan tekis gap tuzma: jonli nutq pauzasi uchun "—" yoki "...", hayrat va qiziqish uchun "?!" va "!" ishlat!
-3. Barcha son va birliklarni SO‘Z BILAN yoz ("12V" emas -> "o‘n ikki volt", "1%" emas -> "bir foiz", "=" yoki "/" belgilarini ASLO yozma!).
-4. Kulgi kerak bo‘lsa (<SAY mood="teasing">) 1-jumla boshiga AYNAN "[laughter] Xaxa," deb yoz (uchta "xaxaxa" EMAS, faqat ikkita bo‘g‘in "Xaxa,"); xo‘rsinish kerak bo‘lsa (<SAY mood="deadpan">) 1-jumla boshiga AYNAN "[sigh] Ehhh..." deb yoz. Boshqa HECH QANDAY inglizcha kvadrat qavs tegi ([angry], [excited] va h.k.) YOZMA!`;
+OVOZ QOIDALARI:
+- Barcha son va birliklarni SO‘Z BILAN yoz ("o‘n ikki volt", "to‘rt om"; "=", "/", "%" belgilarini yozma).
+- Tabiiy urg‘u uchun "—", "..." va "?!" ishlat. Faqat chindan kulgi kerak bo‘lsa mood="teasing" boshiga "[laughter] Xaxa," va xo‘rsinish kerak bo‘lsa mood="deadpan" boshiga "[sigh] Ehhh..." qo‘sh; boshqa inglizcha [tag] yozma.`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -882,7 +880,8 @@ async function callGeminiHydrogenWithSequentialFailover(
   modelName,
   requestBody,
   streamMode,
-  customTimeoutMs
+  customTimeoutMs,
+  fastKeyFailover = false
 ) {
   const keys = resolveSequentialGeminiKeys();
   if (keys.length === 0) {
@@ -935,7 +934,7 @@ async function callGeminiHydrogenWithSequentialFailover(
       if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
         markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
         if ([500, 502, 503, 504].includes(resp.status) && attemptSlots.length > 1) {
-          await new Promise((r) => setTimeout(r, 1400));
+          await new Promise((r) => setTimeout(r, fastKeyFailover ? 120 : 1400));
         }
         continue;
       }
@@ -1102,7 +1101,7 @@ async function callGeminiWithHighDemandFallback(
 
     for (let pass = 0; pass < passes; pass++) {
       if (pass > 0) {
-        const baseDelay = opts && opts.heliumMinimalVoice ? 900 : 2500;
+        const baseDelay = opts && opts.heliumMinimalVoice ? 350 : 2500;
         const passDelayMs = Math.min(8500, baseDelay * pass);
         await new Promise((r) => setTimeout(r, passDelayMs));
       }
@@ -1124,7 +1123,8 @@ async function callGeminiWithHighDemandFallback(
         candidateModel,
         payloadForModel,
         streamMode,
-        attemptTimeoutMs
+        attemptTimeoutMs,
+        Boolean(opts && opts.heliumMinimalVoice)
       );
       if (res.ok || res.missingKeys) {
         return res;
@@ -1393,33 +1393,33 @@ export default async function handler(req, res) {
 
     let turnPrompt = '';
     if (kind === 'opening') {
-      turnPrompt = `[OPENING_TURN] User hozir «${topic}»${
+      turnPrompt = `[OPENING_TURN] Foydalanuvchi hozir «${topic}»${
         userContext ? ` (${userContext})` : ''
-      } darsiga kirdi. Rasmiy salomlashmasdan va qo‘pol so‘z ("kallavaram / tentak") ishlatmasdan, 1-jumlada <SAY mood="celebrate"> ("Ohooo, qara jigar!" kabi qaynoq portlash bilan) va 2-jumlada <SAY mood="friendly"> O‘zbekistonda hamma har kuni ko‘radigan hayotiy vaziyatda kutilmagan qisqa "?!" savol tashla!`;
+      } mavzusini ochdi. Rasmiy salomlashmasdan va ko‘cha so‘zlari ("jigar / kallavaram") ishlatmasdan, iliq va juda qiziqtiruvchi energiyada (1-jumla qisqa quvnoq kirish, 2-jumla aynan shu mavzuning hayotdagi eng qiziq siriga oid bitta qisqa savol) boshla!`;
     } else if (kind === 'sim_ready') {
       const isRegen = Boolean(body.isRegen);
       const analogyLabel = String(body.analogyLabel || '').trim().slice(0, 120);
       const lessonNum = Number(body.lessonNumber) || 2;
       turnPrompt = isRegen
-        ? `[NEW_SIMULATION_READY] Ekranda ${lessonNum}-simulyatsiya («${analogyLabel}») ochildi! Salomni qayta boshlamasdan, <MOOD>celebrate</MOOD> yoki <MOOD>teasing</MOOD> bilan 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, yangi misolni barmog‘i bilan surib ko‘rishga chorla!`
-        : `[SIMULATION_READY] Ekranda katta interaktiv simulyatsiya ochildi! Suhbat ohangini uzmasdan (<MOOD>celebrate</MOOD> yoki <MOOD>friendly</MOOD>), 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, ekrandagi obyektni barmog‘i bilan surib sinashga chorla!`;
+        ? `[NEW_SIMULATION_READY] Ekranda ${lessonNum}-simulyatsiya («${analogyLabel}») ochildi! Suhbat ohangini saqlab, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, yangi sahnadagi obyektni surib ko‘rishga chorla!`
+        : `[SIMULATION_READY] Ekranda interaktiv simulyatsiya ochildi! Joriy suhbat ohangini uzmasdan, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, ekrandagi obyektni bevosita ushlab sinashga taklif qil!`;
     } else if (kind === 'user_touch') {
-      turnPrompt = `[USER_TOUCH_UPDATE] User hozir ekrandagi simulyatsiyani barmog‘i bilan surdi! Yangi qiymatlar: ${JSON.stringify(
+      turnPrompt = `[USER_TOUCH_UPDATE] Foydalanuvchi ekrandagi simulyatsiyani o‘zgartirdi! Yangi qiymatlar: ${JSON.stringify(
         boardParams
       )}, natija: ${JSON.stringify(
         derivedParams
-      )}. Qaynoq va hozirjavoblik bilan aynan shu o‘zgarish nima qilganini aytib, keyingi sinovni tashla!`;
+      )}. Qisqa va jonli tarzda aynan shu o‘zgarish nimaga olib kelganini ayt!`;
     } else if (kind === 'nudge') {
-      turnPrompt = `[SILENCE_NUDGE] User 15 soniya jimib qoldi — aybni samimiy hazil bilan unga ag‘dar (<MOOD>teasing</MOOD>, fonda Instagram Reels ko‘rib xayoli qochganiga shama qil) va mavzu bo‘yicha 1 ta oson hayotiy podskazka-savol tashla!`;
+      turnPrompt = `[SILENCE_NUDGE] Foydalanuvchi jim bo‘lib qoldi — yengil samimiy hazil bilan e’tiborini tortib, mavzu bo‘yicha bitta juda oson yordamchi savol ber!`;
     } else if (kind === 'regen_failed') {
       const attempted = String(body.analogyLabel || 'yangi misol').slice(0, 120);
-      turnPrompt = `[REGEN_FALLBACK] Texnik xato haqida ASLO gapirma — «${attempted}» o‘xshatishini og‘zaki ravishda ekrandagi ochiq simulyatsiyaga bog‘lab qisqa va quvnoq tushuntirib ket!`;
+      turnPrompt = `[REGEN_FALLBACK] Texnik xato haqida gapirmasdan, «${attempted}» misolini og‘zaki ravishda ekrandagi ochiq simulyatsiyaga bog‘lab sodda tushuntirib ber!`;
     } else if (kind === 'user_text') {
       const txt = String(body.userText || '').trim().slice(0, 400);
-      turnPrompt = `User yozdi: «${txt}». Jonli ko‘zgu qoidasi bo‘yicha javob qaytar.`;
+      turnPrompt = `Foydalanuvchi dedi: «${txt}». Avval aynan shu gapiga va muomala uslubiga ("siz"/"sen", jiddiy/charchagan/hazilkash) mos javob ber.`;
     } else {
       turnPrompt =
-        'User mikrofondan gapirdi — ovoz ohangi va so‘zlarini eshitib, qoliplarsiz jonli ko‘zgu va hazil-ayblov ruhida javob qaytar.';
+        'Foydalanuvchi mikrofondan gapirdi. Uning ANIQ SO‘ZLARINI va OVOZ OHANGINI (odobli "siz", erkin "sen", jiddiy, qiynalgan, charchagan yoki hazilkash/provokator) tinglab, tabiiy insondek aynan uning o‘ziga mos javob ber.';
     }
 
     const userParts = hasAudio
@@ -1469,6 +1469,7 @@ export default async function handler(req, res) {
 
     res.statusCode = 200;
     res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Content-Encoding', 'identity');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
@@ -1478,7 +1479,13 @@ export default async function handler(req, res) {
       res.flushHeaders();
     }
 
+    let streamClosed = false;
+    req.on?.('close', () => {
+      streamClosed = true;
+    });
+
     const writeNdjson = (obj) => {
+      if (streamClosed || res.writableEnded) return;
       res.write(`${JSON.stringify(obj)}\n`);
       if (typeof res.flush === 'function') {
         try {
@@ -1487,6 +1494,55 @@ export default async function handler(req, res) {
           // ignore
         }
       }
+    };
+
+    // Co-located US-East (`iad1` <-> `us-east.modal.run`, ~15ms RTT, ZERO browser CORS preflight!):
+    // Synthesizes compact MP3 audio in parallel on Modal L4 the instant each `<SAY>` closes!
+    const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
+      /\/+$/,
+      ''
+    );
+    const pendingTtsTasks = [];
+    const launchInlineModalTts = (idx, ttsText, mood) => {
+      const stepCount = idx === 0 ? 14 : 20;
+      const task = (async () => {
+        const ttsAc = new AbortController();
+        const timer = setTimeout(() => ttsAc.abort(), 14000);
+        try {
+          const ttsResp = await fetch(`${baseModalUrl}/speak`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: ttsText,
+              mood,
+              speed: 1.0,
+              num_step: stepCount,
+              format: 'mp3',
+            }),
+            signal: ttsAc.signal,
+          });
+          clearTimeout(timer);
+          if (!ttsResp.ok) {
+            writeNdjson({ type: 'audio_fallback', index: idx });
+            return;
+          }
+          const arrBuf = await ttsResp.arrayBuffer();
+          if (!arrBuf || arrBuf.byteLength < 128) {
+            writeNdjson({ type: 'audio_fallback', index: idx });
+            return;
+          }
+          writeNdjson({
+            type: 'audio',
+            index: idx,
+            mime: ttsResp.headers.get('content-type') || 'audio/mpeg',
+            data: Buffer.from(arrBuf).toString('base64'),
+          });
+        } catch {
+          clearTimeout(timer);
+          writeNdjson({ type: 'audio_fallback', index: idx });
+        }
+      })();
+      pendingTtsTasks.push(task);
     };
 
     const reader = opened.resp.body.getReader();
@@ -1556,14 +1612,22 @@ export default async function handler(req, res) {
         const ttsText = cleanSpeechForOmniVoice(rawSay);
         const displayText = stripOmniVoiceTagsForDisplay(rawSay);
         if (ttsText) {
+          if (!moodEmitted) {
+            moodEmitted = true;
+            currentMood = perSayMood;
+            writeNdjson({ type: 'mood', mood: perSayMood });
+          }
+          const myIdx = sayIndex;
+          sayIndex += 1;
           writeNdjson({
             type: 'say',
-            index: sayIndex,
+            index: myIdx,
             mood: perSayMood,
             displayText: displayText || ttsText,
             ttsText,
+            inlineAudio: true,
           });
-          sayIndex += 1;
+          launchInlineModalTts(myIdx, ttsText, perSayMood);
         }
       }
     };
@@ -1617,12 +1681,20 @@ export default async function handler(req, res) {
           mood: currentMood,
           displayText: stripOmniVoiceTagsForDisplay(stripped) || ttsFallback,
           ttsText: ttsFallback,
+          inlineAudio: true,
         });
+        launchInlineModalTts(0, ttsFallback, currentMood);
       }
     }
 
+    if (pendingTtsTasks.length > 0) {
+      await Promise.allSettled(pendingTtsTasks);
+    }
+
     writeNdjson({ type: 'done' });
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
     return;
   }
 
