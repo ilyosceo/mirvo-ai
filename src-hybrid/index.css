@@ -47,6 +47,31 @@ body,
   -webkit-touch-callout: none;
 }
 
+/* 60-30-10 Tactile 10% 3D Coral-Red CTA & Hardware Orb */
+.mirvo-cta-3d {
+  background: linear-gradient(180deg, #FF5E4F 0%, #FF4D3D 54%, #DC2626 100%);
+  box-shadow:
+    0 12px 28px rgba(255, 77, 61, 0.34),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -2px 0 rgba(153, 27, 27, 0.32);
+}
+
+.mirvo-orb-3d {
+  background: radial-gradient(circle at 32% 24%, #FF786B 0%, #FF4D3D 52%, #C81E1E 100%);
+  box-shadow:
+    0 14px 32px rgba(255, 77, 61, 0.38),
+    inset 0 2px 3px rgba(255, 255, 255, 0.48),
+    inset 0 -4px 8px rgba(127, 29, 29, 0.34);
+}
+
+.mirvo-orb-3d--active {
+  background: radial-gradient(circle at 32% 24%, #FF867A 0%, #FF3B30 52%, #B91C1C 100%);
+  box-shadow:
+    0 16px 38px rgba(220, 38, 38, 0.5),
+    inset 0 2px 4px rgba(255, 255, 255, 0.52),
+    inset 0 -4px 8px rgba(127, 29, 29, 0.4);
+}
+
 @media (min-width: 640px) {
   .mirvo-entry-shell {
     padding-top: max(72px, calc(env(safe-area-inset-top) + 56px));

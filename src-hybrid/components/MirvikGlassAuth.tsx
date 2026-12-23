@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Check, Eye, EyeOff, Sparkles, UserRound } from 'lucide-react';
+import { Check, Eye, EyeOff, UserRound } from 'lucide-react';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
@@ -70,8 +70,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
       mood: 'friendly',
       whisperUz:
         mode === 'signup'
-          ? '1-klikda Google yoki email bilan shaxsiy hisob oching'
-          : 'Google yoki email orqali shaxsiy AI ustozingizga kiring',
+          ? 'Google yoki email bilan 1 klikda hisob oching'
+          : 'Shaxsiy AI ustozingizga 1 klikda kiring',
     };
   }, [errorUz, focusedField, mode, showPassword, status]);
 
@@ -158,69 +158,69 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   const strengthBarColor =
     pwStrength >= 4
-      ? 'bg-[#10B981]'
+      ? 'bg-[#0D9488]'
       : pwStrength === 3
-        ? 'bg-[#0D9488]'
+        ? 'bg-[#14B8A6]'
         : pwStrength === 2
-          ? 'bg-[#F59E0B]'
-          : 'bg-[#F97316]';
+          ? 'bg-[#FF6B5B]'
+          : 'bg-[#FF4D3D]';
 
   const isEmailMorphing = actionSource === 'email' && status !== 'idle';
   const isGoogleMorphing = actionSource === 'google' && status !== 'idle';
 
   return (
     <div
-      className="relative w-full min-h-[100dvh] flex items-center justify-center px-3.5 sm:px-4 overflow-x-hidden overflow-y-auto select-none"
+      className="relative w-full min-h-[100dvh] flex items-center justify-center px-4 sm:px-6 overflow-x-hidden overflow-y-auto select-none"
       style={{
         paddingTop: 'max(20px, env(safe-area-inset-top))',
         paddingBottom: 'max(24px, env(safe-area-inset-bottom))',
         background:
-          'radial-gradient(120% 100% at 50% 0%, #F4FBF7 0%, #EAF6F0 50%, #E2F1EA 100%)',
+          'radial-gradient(120% 95% at 50% 0%, #FFFFFF 0%, #FAF8F5 56%, #EEF6F3 100%)',
       }}
     >
-      {/* EdTech Cognitive Harmony 3D Spheres: Emerald-Jade (Growth/Focus) + Warm Sunlight Amber (Curiosity) */}
+      {/* 60-30-10 Tactile 3D Clay & Frosted Glass Accents (Emerald-Teal + Subtle Coral) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center">
         <div
-          className="mirvo-ambient-orb-a absolute w-[225px] h-[225px] sm:w-[295px] sm:h-[295px] rounded-full -translate-x-[155px] sm:-translate-x-[240px] -translate-y-[90px]"
+          className="mirvo-ambient-orb-a absolute w-[180px] h-[180px] sm:w-[270px] sm:h-[270px] rounded-full -translate-x-[155px] sm:-translate-x-[255px] -translate-y-[105px] opacity-85"
           style={{
             background:
-              'radial-gradient(circle at 32% 28%, #D1FAE5 0%, #34D399 44%, #0D9488 86%, #065F46 100%)',
+              'radial-gradient(circle at 30% 26%, #FFFFFF 0%, #99F6E4 34%, #0D9488 78%, #0F5149 100%)',
             boxShadow:
-              '0 32px 64px rgba(6, 95, 70, 0.2), inset -12px -16px 28px rgba(6, 78, 59, 0.32), inset 10px 10px 22px rgba(255, 255, 255, 0.65)',
+              '0 32px 64px rgba(13, 148, 136, 0.2), inset -12px -16px 28px rgba(15, 41, 34, 0.28), inset 10px 10px 22px rgba(255, 255, 255, 0.72)',
           }}
         />
         <div
-          className="mirvo-ambient-orb-b absolute w-[155px] h-[155px] sm:w-[205px] sm:h-[205px] rounded-full translate-x-[150px] sm:translate-x-[235px] translate-y-[110px]"
+          className="mirvo-ambient-orb-b absolute w-[128px] h-[128px] sm:w-[175px] sm:h-[175px] rounded-full translate-x-[150px] sm:translate-x-[245px] translate-y-[125px] opacity-75"
           style={{
             background:
-              'radial-gradient(circle at 30% 28%, #FEF3C7 0%, #FCD34D 45%, #F59E0B 88%, #B45309 100%)',
+              'radial-gradient(circle at 30% 26%, #FFF1F0 0%, #FDA4AF 36%, #FF4D3D 78%, #B91C1C 100%)',
             boxShadow:
-              '0 26px 54px rgba(180, 83, 9, 0.17), inset -10px -14px 24px rgba(146, 64, 14, 0.26), inset 8px 8px 18px rgba(255, 255, 255, 0.65)',
+              '0 26px 54px rgba(255, 77, 61, 0.18), inset -10px -14px 24px rgba(127, 29, 29, 0.26), inset 8px 8px 18px rgba(255, 255, 255, 0.7)',
           }}
         />
         <div
-          className="absolute w-[84px] h-[84px] rounded-full translate-x-[135px] sm:translate-x-[200px] -translate-y-[190px] opacity-90"
+          className="hidden sm:block absolute w-[168px] h-[168px] rounded-full translate-x-[215px] -translate-y-[195px]"
           style={{
-            background:
-              'radial-gradient(circle at 34% 30%, #FFFFFF 0%, #A7F3D0 52%, #10B981 100%)',
-            boxShadow: '0 16px 34px rgba(16, 185, 129, 0.16)',
+            border: '20px solid rgba(13, 148, 136, 0.14)',
+            boxShadow:
+              '0 18px 40px rgba(13, 148, 136, 0.08), inset 0 6px 12px rgba(255, 255, 255, 0.85)',
           }}
         />
       </div>
 
       {/* Refractive Liquid-Glass Card */}
       <div
-        className={`relative z-10 w-full max-w-[412px] rounded-[28px] sm:rounded-[34px] px-5 py-5 sm:px-8 sm:py-8 transition-all duration-500 ease-out ${
+        className={`relative z-10 w-full max-w-[416px] rounded-[28px] sm:rounded-[34px] px-5 py-6 sm:px-8 sm:py-8 transition-all duration-500 ease-out ${
           status === 'success' ? 'scale-[0.985]' : 'scale-100'
         }`}
         style={{
           background:
-            'linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(244, 251, 247, 0.54) 100%)',
+            'linear-gradient(155deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.72) 100%)',
           backdropFilter: 'blur(28px) saturate(165%)',
           WebkitBackdropFilter: 'blur(28px) saturate(165%)',
-          border: '1px solid rgba(255, 255, 255, 0.86)',
+          border: '1.5px solid rgba(255, 255, 255, 0.94)',
           boxShadow:
-            '0 28px 70px rgba(6, 78, 59, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(255, 255, 255, 0.4)',
+            '0 28px 72px rgba(15, 41, 34, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
         }}
       >
         {/* Top Interactive 3D Mirvik */}
@@ -258,8 +258,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             {mode === 'signup' ? 'Mirvo’ga qo‘shiling' : 'Xush kelibsiz'}
           </h1>
           <p
-            className={`mt-1.5 text-[13px] leading-snug px-2 transition-colors duration-200 ${
-              errorUz ? 'text-[#C2410C] font-semibold' : 'text-[#47675E] font-medium'
+            className={`mt-1.5 text-[13.5px] leading-snug px-1 transition-colors duration-200 ${
+              errorUz ? 'text-[#DC2626] font-semibold' : 'text-[#4C6B62] font-medium'
             }`}
           >
             {whisperUz}
@@ -272,12 +272,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             type="button"
             disabled={status !== 'idle'}
             onClick={handleGoogleClick}
-            className={`h-12 flex items-center justify-center gap-2.5 font-semibold text-[15px] cursor-pointer transition-all duration-400 ease-out active:scale-[0.98] disabled:opacity-60 ${
+            className={`h-[50px] flex items-center justify-center gap-2.5 font-semibold text-[15px] cursor-pointer transition-all duration-400 ease-out active:scale-[0.98] disabled:opacity-60 ${
               !isGoogleMorphing
-                ? 'w-full rounded-[999px] bg-white hover:bg-[#F8FEFB] text-[#0F2922] border border-[#D1EADF] shadow-[0_10px_24px_rgba(13,148,136,0.12)]'
+                ? 'w-full rounded-[999px] bg-white hover:bg-[#F8FEFB] text-[#0F2922] border border-[#D5E8E2] shadow-[0_8px_22px_rgba(15,41,34,0.06)]'
                 : status === 'loading'
-                  ? 'w-12 rounded-full bg-white border border-[#10B981] shadow-[0_10px_24px_rgba(16,185,129,0.22)]'
-                  : 'w-12 rounded-full bg-[#10B981] text-white shadow-[0_12px_28px_rgba(16,185,129,0.34)]'
+                  ? 'w-12 rounded-full bg-white border border-[#0D9488] shadow-[0_10px_24px_rgba(13,148,136,0.2)]'
+                  : 'w-12 rounded-full bg-[#0D9488] text-white shadow-[0_12px_28px_rgba(13,148,136,0.3)]'
             }`}
           >
             {!isGoogleMorphing && (
@@ -427,40 +427,39 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                   setReactionNonce((n) => n + 1);
                 }}
                 aria-label={showPassword ? 'Parolni yashirish' : 'Parolni ko‘rsatish'}
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#4F746A] hover:bg-white/70 active:scale-95 transition-all cursor-pointer shrink-0"
+                className="w-11 h-11 -mr-1.5 rounded-full flex items-center justify-center text-[#4C6B62] hover:bg-[#E6F6F1]/70 active:scale-95 transition-all cursor-pointer shrink-0"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
               </button>
             </div>
 
-            {/* 4-Bar Animated Password Strength Meter */}
-            <div className="grid grid-cols-4 gap-1.5 px-2 pt-2">
-              {[0, 1, 2, 3].map((idx) => (
-                <span
-                  key={idx}
-                  className={`h-1 rounded-full transition-all duration-300 ${
-                    pwStrength > idx ? strengthBarColor : 'bg-white/65'
-                  }`}
-                />
-              ))}
-            </div>
+            {/* 4-Bar Animated Password Strength Meter (Sign-Up mode ONLY) */}
+            {mode === 'signup' && (
+              <div className="grid grid-cols-4 gap-1.5 px-2 pt-2">
+                {[0, 1, 2, 3].map((idx) => (
+                  <span
+                    key={idx}
+                    className={`h-1 rounded-full transition-all duration-300 ${
+                      pwStrength > idx ? strengthBarColor : 'bg-[#DCE8E3]'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Morphing Emerald-Jade Submit Button */}
+          {/* 10% Tactile 3D Coral-Red Primary Submit CTA */}
           <div className="pt-1.5 flex justify-center">
             <button
               type="submit"
               disabled={status !== 'idle'}
-              className={`h-11.5 py-3 flex items-center justify-center font-semibold text-[15px] text-white cursor-pointer transition-all duration-400 ease-out active:scale-[0.98] disabled:opacity-60 ${
+              className={`mirvo-cta-3d h-[50px] flex items-center justify-center font-bold text-[15.5px] text-white cursor-pointer transition-all duration-400 ease-out active:scale-[0.98] disabled:opacity-60 ${
                 !isEmailMorphing
-                  ? 'w-full rounded-[999px] shadow-[0_12px_28px_rgba(13,148,136,0.28)] hover:brightness-105'
-                  : 'w-12 h-12 rounded-full shadow-[0_12px_28px_rgba(16,185,129,0.34)]'
+                  ? 'w-full rounded-[999px] hover:brightness-105'
+                  : 'w-[50px] rounded-full'
               }`}
-              style={{
-                background: 'linear-gradient(135deg, #10B981 0%, #0D9488 100%)',
-              }}
             >
-              {!isEmailMorphing && (mode === 'signup' ? 'Hisob yaratish' : 'Email bilan kirish')}
+              {!isEmailMorphing && (mode === 'signup' ? 'Hisob yaratish' : 'Kirish')}
               {isEmailMorphing && status === 'loading' && (
                 <span className="w-5 h-5 rounded-full border-2 border-white/35 border-t-white animate-spin" />
               )}
@@ -471,14 +470,13 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
           </div>
         </form>
 
-        {/* Bottom Zero-Friction Links: Mode Switch + Instant Guest Tryout (44px mobile touch height) */}
-        <div className="mt-3.5 sm:mt-4 pt-2.5 border-t border-[#0F2922]/8 flex items-center justify-between gap-2">
+        {/* Bottom Zero-Friction Links (Guaranteed >=44px Mobile Touch Targets) */}
+        <div className="mt-4 pt-2.5 border-t border-[#0F2922]/8 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={toggleMode}
-            className="min-h-[42px] inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#0F766E] hover:underline cursor-pointer"
+            className="min-h-[44px] px-1 inline-flex items-center text-[13px] font-bold text-[#0D9488] hover:underline cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
             {mode === 'signin' ? 'Yangi hisob ochish' : 'Kirish oynasi'}
           </button>
 
@@ -486,9 +484,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             type="button"
             disabled={status !== 'idle'}
             onClick={handleGuestClick}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white/70 hover:bg-white/95 border border-white/90 text-[12px] font-semibold text-[#33544B] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-full bg-white hover:bg-[#FAF8F5] border border-[#D5E8E2] text-[13px] font-bold text-[#0F2922] shadow-[0_4px_12px_rgba(15,41,34,0.05)] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
           >
-            <UserRound className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+            <UserRound className="w-4 h-4 text-[#0D9488] shrink-0" />
             {actionSource === 'guest' && status !== 'idle' ? 'Kirilmoqda...' : 'Mehmon'}
           </button>
         </div>
