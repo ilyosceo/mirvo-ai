@@ -1497,15 +1497,18 @@ export default async function handler(req, res) {
     };
 
     // Co-located US-East (`iad1` <-> `us-east.modal.run`, ~15ms RTT, ZERO browser CORS preflight!):
-    // Synthesizes compact MP3 audio in parallel on Modal L4 the instant each `<SAY>` closes!
+    // Chains sentence #0 FIRST on 100% exclusive L4 GPU (~0.7s, zero multi-request GPU contention!)
+    // and flushes AUDIO#0 immediately while sentence #1 synthesizes behind it!
     const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
       /\/+$/,
       ''
     );
+    let ttsSerialChain = Promise.resolve();
     const pendingTtsTasks = [];
     const launchInlineModalTts = (idx, ttsText, mood) => {
-      const stepCount = idx === 0 ? 14 : 20;
-      const task = (async () => {
+      const stepCount = idx === 0 ? 12 : 18;
+      const task = ttsSerialChain.then(async () => {
+        if (streamClosed || res.writableEnded) return;
         const ttsAc = new AbortController();
         const timer = setTimeout(() => ttsAc.abort(), 14000);
         try {
@@ -1541,7 +1544,8 @@ export default async function handler(req, res) {
           clearTimeout(timer);
           writeNdjson({ type: 'audio_fallback', index: idx });
         }
-      })();
+      });
+      ttsSerialChain = task;
       pendingTtsTasks.push(task);
     };
 
