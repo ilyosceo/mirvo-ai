@@ -291,15 +291,16 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
 @app.cls(
     image=omnivoice_image,
     gpu="L4",
+    cpu=4.0,
     memory=16384,
     volumes={"/refs": refs_volume},
     min_containers=0,
-    scaledown_window=300,
+    scaledown_window=30,
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
     timeout=180,
 )
-@modal.concurrent(max_inputs=8)
+@modal.concurrent(max_inputs=12)
 class MirvikOmniVoice:
     @modal.enter(snap=True)
     def load_model_and_gpu_snapshot(self):
@@ -390,14 +391,26 @@ class MirvikOmniVoice:
         self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
         self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
 
-        # Pre-warm CUDA kernels inside the GPU snapshot so the very first user request runs at full speed (~0.4s)
+        # Pre-warm single & batched (B=4) CUDA kernels inside the 24GB L4 GPU snapshot
+        # so both instant 1st-chunk `/speak` and parallel 6-chunk `/speak_batch` run at full speed (~0.5-0.9s)
         t2 = time.time()
         try:
+            warm_prompt = self.emotion_bank.get("friendly", self.mirvik_prompt)
             with torch.inference_mode():
                 _ = self.model.generate(
                     text="Salom!",
                     language="uz",
-                    voice_clone_prompt=self.emotion_bank.get("friendly", self.mirvik_prompt),
+                    voice_clone_prompt=warm_prompt,
+                    speed=1.0,
+                    num_step=8,
+                    guidance_scale=2.5,
+                    denoise=False,
+                    postprocess_output=True,
+                )
+                _ = self.model.generate(
+                    text=["Salom!", "Qani boshladik!", "Juda oddiy!", "Birga sinaymiz!"],
+                    language=["uz", "uz", "uz", "uz"],
+                    voice_clone_prompt=[warm_prompt, warm_prompt, warm_prompt, warm_prompt],
                     speed=1.0,
                     num_step=8,
                     guidance_scale=2.5,
@@ -417,7 +430,19 @@ class MirvikOmniVoice:
 
     @modal.enter(snap=False)
     def post_snapshot_restore(self):
-        print("[MirvikOmniVoice] Restored warm GPU snapshot — ready immediately!", flush=True)
+        import threading
+
+        self._gpu_lock = threading.Lock()
+        print("[MirvikOmniVoice] Restored warm 24GB L4 GPU snapshot — ready immediately!", flush=True)
+
+    def _get_gpu_lock(self):
+        import threading
+
+        lock = getattr(self, "_gpu_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._gpu_lock = lock
+        return lock
 
     def _generate_waveform(
         self,
@@ -442,16 +467,19 @@ class MirvikOmniVoice:
 
         prompts = [prompt_obj for _ in chunks]
         langs = ["uz" for _ in chunks]
-        audios = self.model.generate(
-            text=chunks if len(chunks) > 1 else chunks[0],
-            language=langs if len(chunks) > 1 else "uz",
-            voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
-            speed=safe_speed,
-            num_step=safe_steps,
-            guidance_scale=2.5,
-            denoise=False,
-            postprocess_output=True,
-        )
+        import torch
+
+        with self._get_gpu_lock(), torch.inference_mode():
+            audios = self.model.generate(
+                text=chunks if len(chunks) > 1 else chunks[0],
+                language=langs if len(chunks) > 1 else "uz",
+                voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
+                speed=safe_speed,
+                num_step=safe_steps,
+                guidance_scale=2.5,
+                denoise=False,
+                postprocess_output=True,
+            )
 
         wav_parts: List[Any] = []
         pause = np.zeros(int(self.sample_rate * 0.12), dtype=np.float32)
@@ -518,6 +546,130 @@ class MirvikOmniVoice:
         if len(self.audio_cache) > 128:
             self.audio_cache.popitem(last=False)
         return wav_bytes, "audio/wav"
+
+    def _synthesize_batch_encoded(
+        self,
+        items: List[Dict[str, Any]],
+        num_step: int = 16,
+        out_format: str = "mp3",
+    ) -> List[Dict[str, Any]]:
+        """
+        Parallel 6-chunk 24GB L4 VRAM Batch Engine:
+        Synthesizes up to 6-8 sentence chunks with per-chunk cloned emotion references
+        in ONE batched PyTorch CUDA forward pass + 4-core parallel ffmpeg MP3 encoding!
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        import numpy as np
+        import soundfile as sf
+        import torch
+
+        if not items:
+            return []
+
+        eff_steps = max(8, min(32, int(num_step or 16)))
+        fmt = "wav" if (out_format or "mp3").lower() == "wav" else "mp3"
+        target_mime = "audio/wav" if fmt == "wav" else "audio/mpeg"
+
+        results_by_pos: Dict[int, tuple[bytes, str]] = {}
+        missing_positions: List[int] = []
+        batch_texts: List[str] = []
+        batch_prompts: List[Any] = []
+        batch_cache_keys: List[str] = []
+
+        for pos, it in enumerate(items[:8]):
+            clean_text = re.sub(r"\s+", " ", str(it.get("text") or "")).strip()[:480]
+            if not clean_text:
+                results_by_pos[pos] = (b"", target_mime)
+                continue
+            eff_mood = _resolve_emotion_archetype(it.get("mood"))
+            cache_key = f"{fmt}:{eff_mood}:1.0:{eff_steps}:{clean_text}"
+            cached = self.audio_cache.get(cache_key)
+            if cached is not None:
+                self.audio_cache.move_to_end(cache_key)
+                results_by_pos[pos] = (cached, target_mime)
+                continue
+            missing_positions.append(pos)
+            batch_texts.append(clean_text)
+            batch_prompts.append(self.emotion_bank.get(eff_mood, self.mirvik_prompt))
+            batch_cache_keys.append(cache_key)
+
+        if batch_texts:
+            langs = ["uz" for _ in batch_texts]
+            with self._get_gpu_lock(), torch.inference_mode():
+                if len(batch_texts) == 1:
+                    audios = self.model.generate(
+                        text=batch_texts[0],
+                        language="uz",
+                        voice_clone_prompt=batch_prompts[0],
+                        speed=1.0,
+                        num_step=eff_steps,
+                        guidance_scale=2.5,
+                        denoise=False,
+                        postprocess_output=True,
+                    )
+                else:
+                    audios = self.model.generate(
+                        text=batch_texts,
+                        language=langs,
+                        voice_clone_prompt=batch_prompts,
+                        speed=1.0,
+                        num_step=eff_steps,
+                        guidance_scale=2.5,
+                        denoise=False,
+                        postprocess_output=True,
+                    )
+
+            raw_wavs: List[Any] = []
+            for item_tensor in audios:
+                arr = (
+                    item_tensor.detach().cpu().float().numpy()
+                    if hasattr(item_tensor, "detach")
+                    else item_tensor
+                )
+                arr = np.asarray(arr, dtype=np.float32).squeeze()
+                if arr.ndim > 0 and arr.size > 0:
+                    peak = float(np.max(np.abs(arr)))
+                    if peak > 0.98:
+                        arr = arr * (0.96 / peak)
+                raw_wavs.append(arr)
+
+            def _encode_one(wav_arr: Any) -> tuple[bytes, str]:
+                if wav_arr is None or getattr(wav_arr, "ndim", 0) == 0 or getattr(wav_arr, "size", 0) == 0:
+                    return b"", target_mime
+                if fmt == "mp3":
+                    mp3_b = _pcm_to_mp3_96k(wav_arr, self.sample_rate)
+                    if mp3_b:
+                        return mp3_b, "audio/mpeg"
+                b_io = io.BytesIO()
+                sf.write(b_io, wav_arr, self.sample_rate, format="WAV", subtype="PCM_16")
+                return b_io.getvalue(), "audio/wav"
+
+            if len(raw_wavs) > 1:
+                with ThreadPoolExecutor(max_workers=min(6, len(raw_wavs))) as pool:
+                    encoded_list = list(pool.map(_encode_one, raw_wavs))
+            else:
+                encoded_list = [_encode_one(w) for w in raw_wavs]
+
+            for pos, c_key, (enc_bytes, enc_mime) in zip(missing_positions, batch_cache_keys, encoded_list):
+                if enc_bytes:
+                    self.audio_cache[c_key] = enc_bytes
+                    if len(self.audio_cache) > 192:
+                        self.audio_cache.popitem(last=False)
+                results_by_pos[pos] = (enc_bytes, enc_mime)
+
+        final_out: List[Dict[str, Any]] = []
+        for pos, it in enumerate(items[:8]):
+            enc_bytes, enc_mime = results_by_pos.get(pos, (b"", target_mime))
+            if not enc_bytes:
+                continue
+            final_out.append(
+                {
+                    "index": it.get("index", pos),
+                    "mime": enc_mime,
+                    "data": base64.b64encode(enc_bytes).decode("ascii"),
+                }
+            )
+        return final_out
 
     @modal.method()
     def ping(self) -> Dict[str, Any]:
@@ -605,6 +757,44 @@ class MirvikOmniVoice:
                     "Cache-Control": "public, max-age=3600",
                 },
             )
+
+        class BatchChunkInput(BaseModel):
+            index: Optional[int] = 0
+            text: str
+            mood: Optional[str] = "friendly"
+            speed: Optional[float] = 1.0
+
+        class DirectSpeakBatchPayload(BaseModel):
+            items: List[BatchChunkInput]
+            num_step: Optional[int] = 16
+            format: Optional[str] = "mp3"
+
+        @gpu_web.post("/speak_batch")
+        def direct_speak_batch(payload: DirectSpeakBatchPayload):
+            t0 = _time.time()
+            if not payload.items:
+                return {"ok": True, "genTimeSec": 0.0, "results": []}
+            dict_items = [
+                {
+                    "index": it.index if it.index is not None else i,
+                    "text": it.text,
+                    "mood": it.mood or "friendly",
+                    "speed": it.speed or 1.0,
+                }
+                for i, it in enumerate(payload.items[:8])
+            ]
+            out_results = self._synthesize_batch_encoded(
+                items=dict_items,
+                num_step=int(payload.num_step or 16),
+                out_format=payload.format or "mp3",
+            )
+            gen_sec = round(_time.time() - t0, 3)
+            return {
+                "ok": True,
+                "genTimeSec": gen_sec,
+                "batchSize": len(dict_items),
+                "results": out_results,
+            }
 
         return gpu_web
 

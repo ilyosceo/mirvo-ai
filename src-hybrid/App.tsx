@@ -176,8 +176,16 @@ export const App: React.FC = () => {
   const userTouchTimerRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<number>(0);
   const prewarmTriggeredRef = useRef<boolean>(false);
+  const lastTypingWarmupRef = useRef<number>(0);
   const activeHoldPointerIdRef = useRef<number | null>(null);
   const spaceHoldActiveRef = useRef<boolean>(false);
+
+  // 15:00 (900s) active lesson timer + non-stop GPU keep-alive during the 15-minute window
+  const LESSON_DURATION_SEC = 15 * 60;
+  const GPU_KEEPALIVE_INTERVAL_MS = 18_000; // < 30s Modal scaledown_window -> GPU never sleeps mid-lesson
+  const [lessonSecondsLeft, setLessonSecondsLeft] = useState<number>(LESSON_DURATION_SEC);
+  const [lessonExpired, setLessonExpired] = useState<boolean>(false);
+  const lessonDeadlineRef = useRef<number>(0);
 
   simulationsRef.current = simulations;
   activeTopicRef.current = activeTopic;
@@ -251,8 +259,12 @@ export const App: React.FC = () => {
     setActiveUserContext('');
     setSimBuildFailed(false);
     prewarmTriggeredRef.current = false;
+    lastTypingWarmupRef.current = 0;
+    lessonDeadlineRef.current = 0;
+    setLessonSecondsLeft(LESSON_DURATION_SEC);
+    setLessonExpired(false);
     setStage('ENTRY');
-  }, [clearAllReadyTimers, clearUserTouchTimer, destroyAllControllers]);
+  }, [LESSON_DURATION_SEC, clearAllReadyTimers, clearUserTouchTimer, destroyAllControllers]);
 
   // Subscribe to Firebase Auth & hydrate personalized Firestore profile + saved lessons
   useEffect(() => {
@@ -285,13 +297,59 @@ export const App: React.FC = () => {
     return () => unsubAuth();
   }, []);
 
-  // Eagerly pre-warm Gemini 4 Live token on ENTRY so even 2-letter topics ("ai") open with 0ms token wait
+  // Strict 15-minute lesson countdown + continuous GPU keep-alive (`18s` < `30s` Modal scaledown_window):
+  // - Keeps L4 GPU 100% hot & ready throughout the entire 15:00 lesson even if the user sits silently;
+  // - The exact instant 15:00 expires (or user exits to ENTRY), stops all heartbeats & disconnects voice
+  //   so Modal shuts down the L4 GPU within 30 seconds!
   useEffect(() => {
-    if (stage === 'ENTRY' && authReady && authUser && !authGateOpen && !prewarmTriggeredRef.current) {
-      prewarmTriggeredRef.current = true;
-      void geminiLiveController.prewarmToken();
+    if (stage === 'ENTRY' || lessonExpired) return;
+    if (lessonDeadlineRef.current <= 0) {
+      lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
     }
-  }, [authGateOpen, authReady, authUser, stage]);
+
+    void geminiLiveController.prewarmToken(12_000);
+
+    const keepAliveId = window.setInterval(() => {
+      if (Date.now() < lessonDeadlineRef.current) {
+        void geminiLiveController.prewarmToken(12_000);
+      }
+    }, GPU_KEEPALIVE_INTERVAL_MS);
+
+    const tickTimer = () => {
+      const rem = Math.max(0, Math.ceil((lessonDeadlineRef.current - Date.now()) / 1000));
+      setLessonSecondsLeft(rem);
+      if (rem <= 0) {
+        window.clearInterval(countdownId);
+        window.clearInterval(keepAliveId);
+        clearUserTouchTimer();
+        activeHoldPointerIdRef.current = null;
+        spaceHoldActiveRef.current = false;
+        if (prepareAbortRef.current) {
+          prepareAbortRef.current.abort();
+          prepareAbortRef.current = null;
+        }
+        if (regenAbortRef.current) {
+          regenAbortRef.current.abort();
+          regenAbortRef.current = null;
+        }
+        geminiLiveController.setSimulationPreparing(false);
+        geminiLiveController.disconnect();
+        setIsMicMuted(true);
+        setIsSpeaking(false);
+        setAudioLevel(0);
+        setMicLevel(0);
+        setLessonExpired(true);
+      }
+    };
+
+    const countdownId = window.setInterval(tickTimer, 1000);
+    tickTimer();
+
+    return () => {
+      window.clearInterval(countdownId);
+      window.clearInterval(keepAliveId);
+    };
+  }, [GPU_KEEPALIVE_INTERVAL_MS, LESSON_DURATION_SEC, clearUserTouchTimer, lessonExpired, stage]);
 
   // Subscribe to 60fps AnalyserNode speaking energy, live mic level & mood cues from Gemini 4 Live
   useEffect(() => {
@@ -508,20 +566,24 @@ export const App: React.FC = () => {
   }, []);
 
   // Pure Hold-to-Talk: press & hold Red Mic button (or Space key on PC) to record; release -> Mirvik speaks immediately!
-  const handleMicHoldStart = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if (activeHoldPointerIdRef.current !== null) return;
-    activeHoldPointerIdRef.current = e.pointerId;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore if browser does not support capture on this pointer
-    }
-    const nextMuted = geminiLiveController.startManualRecording();
-    setIsMicMuted(nextMuted);
-  }, []);
+  const handleMicHoldStart = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (lessonExpired) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (activeHoldPointerIdRef.current !== null) return;
+      activeHoldPointerIdRef.current = e.pointerId;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if browser does not support capture on this pointer
+      }
+      const nextMuted = geminiLiveController.startManualRecording();
+      setIsMicMuted(nextMuted);
+    },
+    [lessonExpired]
+  );
 
   const handleMicHoldEnd = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -540,7 +602,7 @@ export const App: React.FC = () => {
 
   // Optional PC keyboard Hold-to-Talk (`Space` key held -> record, released -> Mirvik replies!)
   useEffect(() => {
-    if (stage === 'ENTRY') return;
+    if (stage === 'ENTRY' || lessonExpired) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat) return;
@@ -577,13 +639,19 @@ export const App: React.FC = () => {
       window.removeEventListener('blur', releaseSpaceHold);
       spaceHoldActiveRef.current = false;
     };
-  }, [stage]);
+  }, [lessonExpired, stage]);
 
+  // Wake Modal L4 GPU ONLY when the user types the first words of a topic into the chat box (zero idle wakeup on page open!)
   const handleInputChange = useCallback((val: string) => {
     setInputValue(val);
-    if (!prewarmTriggeredRef.current && val.trim().length >= 1) {
-      prewarmTriggeredRef.current = true;
-      void geminiLiveController.prewarmToken();
+    const clean = val.trim();
+    if (clean.length >= 2) {
+      const now = Date.now();
+      if (!prewarmTriggeredRef.current || now - lastTypingWarmupRef.current > 22_000) {
+        prewarmTriggeredRef.current = true;
+        lastTypingWarmupRef.current = now;
+        void geminiLiveController.prewarmToken(15_000);
+      }
     }
   }, []);
 
@@ -912,6 +980,9 @@ export const App: React.FC = () => {
       });
       runtimeRouterRef.current = router;
 
+      lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
+      setLessonSecondsLeft(LESSON_DURATION_SEC);
+      setLessonExpired(false);
       setActiveTopic(topic);
       setActiveUserContext(userContext);
       setSimulations([]);
@@ -998,6 +1069,9 @@ export const App: React.FC = () => {
         ready: false,
         isRegen: false,
       };
+      lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
+      setLessonSecondsLeft(LESSON_DURATION_SEC);
+      setLessonExpired(false);
       setActiveTopic(saved.topic);
       setActiveUserContext(saved.userContext);
       setSimBuildFailed(false);
@@ -1313,6 +1387,9 @@ export const App: React.FC = () => {
   const readySimEntries = simulations
     .map((sim, idx) => ({ sim, idx }))
     .filter((entry) => entry.sim.ready);
+  const timerMins = String(Math.floor(lessonSecondsLeft / 60)).padStart(2, '0');
+  const timerSecs = String(lessonSecondsLeft % 60).padStart(2, '0');
+  const isTimerUrgent = !lessonExpired && lessonSecondsLeft <= 60;
 
   return (
     <main
@@ -1473,18 +1550,52 @@ export const App: React.FC = () => {
             </button>
 
             {activeTopic && (
-              <div className="pointer-events-auto h-10 sm:h-11 px-4 sm:px-5 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center min-w-0">
+              <div className="pointer-events-auto h-10 sm:h-11 px-3.5 sm:px-5 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center min-w-0">
                 <span
-                  className={`text-[14px] sm:text-[15.5px] font-extrabold tracking-tight text-[#0F2922] truncate ${
+                  className={`text-[13.5px] sm:text-[15.5px] font-extrabold tracking-tight text-[#0F2922] truncate ${
                     readySimEntries.length >= 2
-                      ? 'max-w-[44vw] sm:max-w-[360px]'
-                      : 'max-w-[66vw] sm:max-w-[420px]'
+                      ? 'max-w-[30vw] sm:max-w-[320px]'
+                      : 'max-w-[44vw] sm:max-w-[380px]'
                   }`}
                 >
                   {activeTopic}
                 </span>
               </div>
             )}
+
+            {/* Top-Left 15:00 Active Lesson Timer & GPU Keep-Alive Status Pill */}
+            <div
+              aria-label={`Dars vaqti ${timerMins}:${timerSecs}`}
+              title={
+                lessonExpired
+                  ? '15 daqiqalik dars yakunlandi'
+                  : '15 daqiqalik faol dars vaqti (GPU tayyor holatda)'
+              }
+              className={`pointer-events-auto h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-white/96 backdrop-blur-md border shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center gap-1.5 shrink-0 ${
+                isTimerUrgent ? 'border-[#FF4D3D]/40' : 'border-[#E6E3DC]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  lessonExpired
+                    ? 'bg-[#94A3B8]'
+                    : isTimerUrgent
+                      ? 'bg-[#FF4D3D] animate-pulse'
+                      : 'bg-[#0D9488] animate-pulse'
+                }`}
+              />
+              <span
+                className={`text-[13px] sm:text-[14px] font-extrabold tabular-nums tracking-tight ${
+                  lessonExpired
+                    ? 'text-[#6A847C]'
+                    : isTimerUrgent
+                      ? 'text-[#FF4D3D]'
+                      : 'text-[#0F2922]'
+                }`}
+              >
+                {timerMins}:{timerSecs}
+              </span>
+            </div>
 
             {simBuildFailed && !isSimRevealed && (
               <button
@@ -1611,6 +1722,10 @@ export const App: React.FC = () => {
                     <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-0.5 align-[-2px] bg-[#0D9488] animate-pulse" />
                   )}
                 </>
+              ) : lessonExpired ? (
+                <span className="text-[#4C6B62]">
+                  15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bosing
+                </span>
               ) : (
                 <span className="text-[#4C6B62]">
                   Savol berish uchun pastdagi tugmani bosib turing
@@ -1688,6 +1803,7 @@ export const App: React.FC = () => {
                 )}
                 <button
                   type="button"
+                  disabled={lessonExpired}
                   onPointerDown={handleMicHoldStart}
                   onPointerUp={handleMicHoldEnd}
                   onPointerCancel={handleMicHoldEnd}
@@ -1696,10 +1812,12 @@ export const App: React.FC = () => {
                   aria-pressed={isMicListening}
                   aria-label="Gapirish uchun bosib turing, qo‘yib yuborilganda Mirvik javob beradi"
                   title="Gapirish uchun bosib turing (yoki Space tugmasini bosib turing)"
-                  className={`mirvo-hold-btn relative z-10 w-[64px] h-[64px] sm:w-[68px] sm:h-[68px] rounded-full flex items-center justify-center text-white transition-all duration-150 cursor-pointer ${
-                    isMicListening
-                      ? 'mirvo-orb-3d--active scale-[1.07]'
-                      : 'mirvo-orb-3d hover:scale-[1.04] active:scale-95'
+                  className={`mirvo-hold-btn relative z-10 w-[64px] h-[64px] sm:w-[68px] sm:h-[68px] rounded-full flex items-center justify-center text-white transition-all duration-150 ${
+                    lessonExpired
+                      ? 'mirvo-orb-3d opacity-45 cursor-not-allowed'
+                      : isMicListening
+                        ? 'mirvo-orb-3d--active scale-[1.07] cursor-pointer'
+                        : 'mirvo-orb-3d hover:scale-[1.04] active:scale-95 cursor-pointer'
                   }`}
                 >
                   <Mic
