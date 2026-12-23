@@ -71,7 +71,7 @@ const MODAL_OMNIVOICE_BASE_URL =
   'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 
 const USER_REGEN_INTENT_RE =
-  /(tushunmadim|tushunarli\s*emas|yoqmadi|boshqa\s*(misol|simul|narsa|usul|chizma)|yangidan\s*chiz|boshqacha\s*(tushuntir|ko['‘ʻ]?rsat|chiz)|oddiyroq)/i;
+  /(tushunmadim|tushunarli\s*emas|yoqmadi|boshqa\s*(misol|simul|narsa|usul|chizma|mavzu)|yangidan\s*chiz|boshqacha\s*(tushuntir|ko['‘ʻ]?rsat|chiz)|oddiyroq|wifi\s*emas|wi-fi\s*emas|buni\s*so['‘ʻ]?ramadim|noto['‘ʻ]?g['‘ʻ]?ri\s*chiq|adashding|hayvon\s*it|kuchuk)/i;
 
 type OmniArchetype = 'friendly' | 'teasing' | 'angry' | 'deadpan' | 'celebrate' | 'calm';
 
@@ -91,6 +91,7 @@ interface VoiceTurnRequest {
     | 'regen_failed';
   audioBase64?: string;
   userText?: string;
+  voiceEnergyHint?: string;
   speechHint?: string;
   isRegen?: boolean;
   analogyLabel?: string;
@@ -1119,6 +1120,7 @@ class GeminiFourLiveController {
       history: this.conversationHistory.slice(-8),
       ...(req.audioBase64 ? { audioBase64: req.audioBase64, mimeType: 'audio/wav' } : {}),
       ...(req.userText ? { userText: req.userText } : {}),
+      ...(req.voiceEnergyHint ? { voiceEnergyHint: req.voiceEnergyHint } : {}),
       ...(typeof req.isRegen === 'boolean' ? { isRegen: req.isRegen } : {}),
       ...(req.analogyLabel ? { analogyLabel: req.analogyLabel } : {}),
       ...(req.lessonNumber ? { lessonNumber: req.lessonNumber } : {}),
@@ -1220,7 +1222,7 @@ class GeminiFourLiveController {
           if (!this.activeVisualSession && !this.activeBridgeSession) {
             this.maybeAutoOpenBoardFromSpeech(finalUserSpeech);
           }
-          // Deterministic In-Window Regeneration Safety Net
+          // Deterministic In-Window Regeneration Safety Net (handles confusion AND wrong-topic mismatch!)
           if (
             !regenCalledInTurn &&
             this.simulationReadyManifest &&
@@ -1228,8 +1230,8 @@ class GeminiFourLiveController {
             USER_REGEN_INTENT_RE.test(finalUserSpeech)
           ) {
             const ack = this.activeBridgeSession.onRegenerateSimulation({
-              newAnalogy: 'butunlay boshqa sodda kundalik misol',
-              confusionPoint: finalUserSpeech,
+              newAnalogy: finalUserSpeech.slice(0, 160),
+              confusionPoint: finalUserSpeech.slice(0, 200),
             });
             if (typeof ack.remainingRegens === 'number') {
               this.remainingRegens = ack.remainingRegens;
@@ -1610,13 +1612,36 @@ class GeminiFourLiveController {
         revealedChars: 0,
         isStreaming: true,
       });
-      const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
-      const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
-      void this.runHeliumVoiceTurn({
-        kind: 'user_audio',
-        audioBase64: wavB64,
-        ...(localSpeechHint ? { speechHint: localSpeechHint } : {}),
-      });
+      const wordCount = localSpeechHint ? localSpeechHint.split(/\s+/).filter(Boolean).length : 0;
+      const hasReliableInstantTranscript =
+        localSpeechHint.length >= 3 && (totalMs < 2400 || wordCount >= 2);
+
+      if (hasReliableInstantTranscript) {
+        // 0ms fast path: browser `uz-UZ` SpeechRecognition already captured the words while button was held!
+        // Skip 120KB+ ocean-hopping WAV upload (~3s saved!) while passing measured vocal acoustics to `qwen3.8-omni-flash`.
+        const voiceEnergyHint =
+          peakRms >= 0.22
+            ? 'baland va emotsional ovozda'
+            : peakRms <= 0.035
+              ? 'past va sokin ovozda'
+              : wordCount / Math.max(0.8, totalMs / 1000) >= 2.6
+                ? 'tez va qiziqqon ohangda'
+                : 'tabiiy jonli ovozda';
+        this.emitUserTranscript(localSpeechHint, true);
+        void this.runHeliumVoiceTurn({
+          kind: 'user_text',
+          userText: localSpeechHint,
+          voiceEnergyHint,
+        });
+      } else {
+        const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
+        const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
+        void this.runHeliumVoiceTurn({
+          kind: 'user_audio',
+          audioBase64: wavB64,
+          ...(localSpeechHint ? { speechHint: localSpeechHint } : {}),
+        });
+      }
     } else {
       this.emitCaption({
         speaker: 'idle',

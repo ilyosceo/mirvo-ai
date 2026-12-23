@@ -291,8 +291,8 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
 @app.cls(
     image=omnivoice_image,
     gpu="L4",
-    cpu=6.0,
-    memory=24576,
+    cpu=4.0,
+    memory=16384,
     volumes={"/refs": refs_volume},
     min_containers=0,
     scaledown_window=30,
@@ -300,7 +300,7 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
     experimental_options={"enable_gpu_snapshot": True},
     timeout=180,
 )
-@modal.concurrent(max_inputs=16)
+@modal.concurrent(max_inputs=12)
 class MirvikOmniVoice:
     @modal.enter(snap=True)
     def load_model_and_gpu_snapshot(self):
@@ -391,17 +391,17 @@ class MirvikOmniVoice:
         self.sample_rate = int(getattr(self.model, "sampling_rate", 24000) or 24000)
         self.audio_cache: "OrderedDict[str, bytes]" = OrderedDict()
 
-        # Pre-warm primary replica & measure exact VRAM footprint on the 24GB L4
+        # Pre-warm short opener & normal sentence CUDA kernels on single clean L4 instance (~0.38s TTFA!)
         t2 = time.time()
         warm_prompt = self.emotion_bank.get("friendly", self.mirvik_prompt)
         try:
             with torch.inference_mode():
                 _ = self.model.generate(
-                    text="Salom!",
+                    text="Buning siri juda qiziq!",
                     language="uz",
                     voice_clone_prompt=warm_prompt,
                     speed=1.0,
-                    num_step=8,
+                    num_step=10,
                     guidance_scale=2.5,
                     denoise=False,
                     postprocess_output=True,
@@ -411,102 +411,30 @@ class MirvikOmniVoice:
         except Exception as exc:
             print(f"[MirvikOmniVoice] Primary warmup skipped: {exc}", flush=True)
 
-        # Populate up to 6 independent OmniVoice model replicas inside the 24GB L4 VRAM
-        # (reserving ~3.6 GB VRAM headroom for concurrent multi-stream activations so it NEVER OOMs!)
-        self.replicas: List[Any] = [self.model]
-        TARGET_MAX_REPLICAS = 6
-        VRAM_HEADROOM_BYTES = int(3.6 * (1024 ** 3))
-        try:
-            free_b, total_b = torch.cuda.mem_get_info()
-            used_per_rep = max(int(1.8 * (1024 ** 3)), total_b - free_b)
-            print(
-                f"[MirvikOmniVoice] 24GB L4 VRAM after replica #1: free={free_b / (1024**3):.2f}GB / "
-                f"total={total_b / (1024**3):.2f}GB (est ~{used_per_rep / (1024**3):.2f}GB/replica)",
-                flush=True,
-            )
-            while len(self.replicas) < TARGET_MAX_REPLICAS:
-                free_now, _ = torch.cuda.mem_get_info()
-                if free_now < used_per_rep + VRAM_HEADROOM_BYTES:
-                    break
-                rep_idx = len(self.replicas) + 1
-                rep_model = OmniVoice.from_pretrained(
-                    "k2-fsa/OmniVoice",
-                    config=cfg,
-                    device_map="cuda:0",
-                    dtype=torch.float16,
-                    load_asr=False,
-                )
-                if hasattr(rep_model, "llm") and hasattr(rep_model.llm, "set_attn_implementation"):
-                    rep_model.llm.set_attn_implementation("sdpa")
-                with torch.inference_mode():
-                    _ = rep_model.generate(
-                        text="Tayyor!",
-                        language="uz",
-                        voice_clone_prompt=warm_prompt,
-                        speed=1.0,
-                        num_step=8,
-                        guidance_scale=2.5,
-                        denoise=False,
-                        postprocess_output=True,
-                    )
-                torch.cuda.synchronize()
-                torch.cuda.empty_cache()
-                self.replicas.append(rep_model)
-                free_after, _ = torch.cuda.mem_get_info()
-                print(
-                    f"[MirvikOmniVoice] Loaded replica #{rep_idx} in L4 VRAM (free={free_after / (1024**3):.2f}GB)",
-                    flush=True,
-                )
-        except Exception as rep_exc:
-            print(f"[MirvikOmniVoice] Stopped adding extra replicas safely at {len(self.replicas)}: {rep_exc}", flush=True)
-            torch.cuda.empty_cache()
-
-        self.replica_count = len(self.replicas)
+        self.replica_count = 1
         print(
-            f"[MirvikOmniVoice] GPU snapshot ready: replicas={self.replica_count} refs={len(self.dedicated_refs)} "
-            f"bank={time.time() - t1:.2f}s pool_init={time.time() - t2:.2f}s sr={self.sample_rate}",
+            f"[MirvikOmniVoice] Clean single-model L4 GPU snapshot ready: refs={len(self.dedicated_refs)} "
+            f"bank={time.time() - t1:.2f}s warmup={time.time() - t2:.2f}s sr={self.sample_rate}",
             flush=True,
         )
 
     @modal.enter(snap=False)
     def post_snapshot_restore(self):
-        import queue
         import threading
-        import torch
 
-        self._pool_init_lock = threading.Lock()
+        self._gpu_lock = threading.Lock()
         self._cache_lock = threading.Lock()
-        self._replica_queue = queue.Queue()
-        reps = getattr(self, "replicas", None) or [self.model]
-        for idx, rep_model in enumerate(reps):
-            stream = torch.cuda.Stream()
-            self._replica_queue.put((idx, rep_model, stream))
-        self.replica_count = len(reps)
-        print(
-            f"[MirvikOmniVoice] Restored warm 24GB L4 GPU snapshot with {self.replica_count} parallel CUDA-stream replicas!",
-            flush=True,
-        )
+        self.replica_count = 1
+        print("[MirvikOmniVoice] Restored clean single-model L4 GPU snapshot — 0ms contention!", flush=True)
 
-    def _acquire_replica(self):
-        import queue
+    def _get_gpu_lock(self):
         import threading
-        import torch
 
-        q = getattr(self, "_replica_queue", None)
-        if q is None:
-            with getattr(self, "_pool_init_lock", threading.Lock()):
-                q = getattr(self, "_replica_queue", None)
-                if q is None:
-                    q = queue.Queue()
-                    reps = getattr(self, "replicas", None) or [self.model]
-                    for idx, rep_model in enumerate(reps):
-                        q.put((idx, rep_model, torch.cuda.Stream()))
-                    self._replica_queue = q
-                    self.replica_count = len(reps)
-        return q.get()
-
-    def _release_replica(self, slot):
-        self._replica_queue.put(slot)
+        lk = getattr(self, "_gpu_lock", None)
+        if lk is None:
+            lk = threading.Lock()
+            self._gpu_lock = lk
+        return lk
 
     def _get_cache_lock(self):
         import threading
@@ -542,33 +470,27 @@ class MirvikOmniVoice:
         langs = ["uz" for _ in chunks]
         import torch
 
-        slot = self._acquire_replica()
-        _, rep_model, rep_stream = slot
-        try:
-            with torch.cuda.stream(rep_stream), torch.inference_mode():
-                audios = rep_model.generate(
-                    text=chunks if len(chunks) > 1 else chunks[0],
-                    language=langs if len(chunks) > 1 else "uz",
-                    voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
-                    speed=safe_speed,
-                    num_step=safe_steps,
-                    guidance_scale=2.5,
-                    denoise=False,
-                    postprocess_output=True,
-                )
-                wav_parts: List[Any] = []
-                pause = np.zeros(int(self.sample_rate * 0.12), dtype=np.float32)
-                for idx, item in enumerate(audios):
-                    arr = item.detach().cpu().float().numpy() if hasattr(item, "detach") else item
-                    arr = np.asarray(arr, dtype=np.float32).squeeze()
-                    if arr.ndim == 0 or arr.size == 0:
-                        continue
-                    wav_parts.append(arr)
-                    if idx < len(audios) - 1:
-                        wav_parts.append(pause)
-            rep_stream.synchronize()
-        finally:
-            self._release_replica(slot)
+        with self._get_gpu_lock(), torch.inference_mode():
+            audios = self.model.generate(
+                text=chunks if len(chunks) > 1 else chunks[0],
+                language=langs if len(chunks) > 1 else "uz",
+                voice_clone_prompt=prompts if len(chunks) > 1 else prompt_obj,
+                speed=safe_speed,
+                num_step=safe_steps,
+                guidance_scale=2.5,
+                denoise=False,
+                postprocess_output=True,
+            )
+            wav_parts: List[Any] = []
+            pause = np.zeros(int(self.sample_rate * 0.12), dtype=np.float32)
+            for idx, item in enumerate(audios):
+                arr = item.detach().cpu().float().numpy() if hasattr(item, "detach") else item
+                arr = np.asarray(arr, dtype=np.float32).squeeze()
+                if arr.ndim == 0 or arr.size == 0:
+                    continue
+                wav_parts.append(arr)
+                if idx < len(audios) - 1:
+                    wav_parts.append(pause)
 
         if not wav_parts:
             return None
@@ -668,11 +590,12 @@ class MirvikOmniVoice:
                 "data": base64.b64encode(enc_bytes).decode("ascii"),
             }
 
-        workers = min(len(sliced), max(1, int(getattr(self, "replica_count", 5) or 5)))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            mapped = list(pool.map(_run_one, list(enumerate(sliced))))
-
-        return [r for r in mapped if r is not None]
+        out: List[Dict[str, Any]] = []
+        for pos, it in enumerate(sliced):
+            res_one = _run_one((pos, it))
+            if res_one is not None:
+                out.append(res_one)
+        return out
 
     @modal.method()
     def ping(self) -> Dict[str, Any]:

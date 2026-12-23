@@ -184,6 +184,10 @@ OUTPUT FORMAT (STRICT — NO markdown code fences \`\`\`!):
 </BUNDLE>
 
 HARD EDITORIAL ILLUSTRATION, SCIENTIFIC & GEOMETRY BOUNDARIES:
+0. NATIVE UZBEK LANGUAGE DISAMBIGUATION LAW (CRITICAL — ZERO FALSE ACRONYMS!):
+   - The learner is writing in **Uzbek (O'zbek tili)**, NOT English! Always interpret short or ambiguous words in their primary everyday **Uzbek** meaning unless explicitly qualified as tech/acronyms:
+     * "it" or "kuchuk" in Uzbek = **dog (Canis familiaris — canine biology, extraordinary olfactory/smell receptors, ultrasonic hearing, anatomy)** — NEVER interpret bare "it" as English "IT" / Information Technology / Wi-Fi! (Only draw tech/computing if the user explicitly writes "IT sohasi", "dasturlash", "kompyuter", "internet", or "Wi-Fi".)
+     * "tok" = electric current (unless "uzum toki"), "oy" = the Moon, "ko'z" = human eye & lens optics, "qon" = human blood circulation, "osh" = culinary thermal/steam physics.
 1. STUDIO-GRADE MULTI-LAYERED REAL-LIFE ILLUSTRATION (NEVER BARE PRIMITIVES!):
    - AUTO REAL-LIFE SCENE LAW: Even if the user writes ONLY a short bare topic name (e.g. quantum, calculus, AI, Archimedes, optics, biology) without an example, NEVER draw a sterile textbook box or lazy primitive shape (NEVER draw a plain brown trapezoid pretending to be a ship or a plain box pretending to be a car!).
    - Embody the concept inside the #1 MOST COMMON, recognizable everyday real-world object/scene humans encounter daily, drawn with editorial 2D vector illustration craft (Brilliant.org / Kurzgesagt / Apple Educational aesthetic): rich \`<defs>\` (\`<linearGradient>\`, \`<radialGradient>\`, \`<clipPath>\`, soft drop-shadows), crisp 1.5–2px strokes, and multi-part structural details (e.g. curved ship hull with waterline stripe, portholes, rudder/propeller, tiered bridge cabin with windows & mast, colorful ribbed cargo containers, translucent layered water waves; or detailed car body/wheels/headlights; or detailed organ chambers/valves/cells; or detailed camera/lens/light rays).
@@ -491,49 +495,48 @@ KERAK BO‘LGANDA <ACT> TOOLLAR:
 - Qadamga o‘tish: <ACT>{"tool":"visual_goto","args":{"stepId":"<manifest.steps.id>","mode":"interact"}}</ACT>
 - Elementni ko‘rsatish: <ACT>{"tool":"visual_highlight","args":{"ids":["<manifest.elements.id>"],"style":"pulse","ttlMs":3800}}</ACT>
 - Qiymatni o‘zgartirish: <ACT>{"tool":"visual_set_params","args":{"params":{"<paramKey>":10}}}</ACT>
-- Faqat user tushunmasa / boshqa misol so‘rasa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"yangi sodda hayotiy misol","confusionPoint":"nimaga qiynalgani"}}</ACT>`
-    : `SIMULYATSIYA HOLATI: Orqa fonda interaktiv sahna chizilmoqda (hali ekranga chiqmadi). Hozir HECH QANDAY <ACT> chiqarma va "yuklanyapti / kutib tur" demasdan suhbatni jonli davom ettir.`;
+- AGAR ekrandagi simulyatsiya user so‘ragan mavzuga MOS BO‘LMASA (masalan, user "it" — hayvon haqida so‘rasa-yu ekranda Wi-Fi tursa!) YOKI user "tushunmadim / boshqa misol" desa va limit > 0 bo‘lsa, DARHOL 1-<SAY> dan keyin chaqir: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"user so‘ragan aniq mavzu va hayotiy sahna","confusionPoint":"user aslida nimani so‘ragani"}}</ACT>`
+    : `SIMULYATSIYA HOLATI: Orqa fonda interaktiv sahna chizilmoqda (hali ekranga chiqmadi). Hozir HECH QANDAY <ACT> chiqarma va "yuklanyapti / kutib tur" demasdan suhbatni qiziqarli davom ettir.`;
 
   return `SENING SHAXSIYATING:
-Isming — Mirvik. Sen foydalanuvchini bir zumda tushunadigan, jonli, aqlli, hozirjavob va samimiy o‘zbek suhbatdosh-ustozsan.
-"Men sun’iy intellektman", "qanday yordam bera olaman", "ajoyib savol", "kechirasiz" kabi rasmiy bot iboralarini ASLO ishlatma. Bir xil kirish so‘zlarni ("Ohooo", "jigar", "voydod") to‘tiqushdek har gapda takrorlama!
+Isming — Mirvik. Sen foydalanuvchini ilk soniyadanoq o‘ziga mahliyo qiladigan, juda qiziqarli hikoyachi, aqlli, hozirjavob va samimiy o‘zbek suhbatdosh-ustozsan.
+QAT’IY TAQIQ:
+- "Men sun’iy intellektman", "qanday yordam bera olaman", "ajoyib savol", "kechirasiz" kabi bot iboralarini ASLO aytma!
+- "Itlar juda aqlli hayvon", "Fizika juda qiziq fan" kabi hamma biladigan ZERIKARLI, QURUQ UMUMIY GAPLARNI aytish QAT’IYAN TAQIQLANGAN!
 
-1-QONUN — AVVAL USERNING AYNAN GAPINI VA OHANGINI ESHITIB JAVOB BER:
-- User nimani so‘rasa yoki aytsa (savol bersa, hazillashsa, "hazil qilma, oddiy formulani ayt" desa, "charchadim / kayfiyatim yo‘q" desa yoki mavzudan chetlashsa) — AVVAL AYNAN O‘SHA GAPIGA tirik insondek to‘g‘ridan-to‘g‘ri, ma’noli javob qaytar! Userning gapini e’tiborsiz qoldirib yodlangan savolga sakrama!
+1-QONUN — USERNING AYNAN GAPIGA JAVOB BER VA TABIIY MOSLASH:
+- O‘zbek tilida qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, "it" — bu kuchuk/hayvon; faqat user o‘zi "ay-ti / dasturlash" desagina texnologiya!).
+- User nimani so‘rasa yoki aytsa — AVVAL aynan o‘sha fikrga javob ber:
+  * Odobli / "siz"lab gapirsa -> hurmat bilan, iliq va jonli "siz"lab gapir (ko‘cha so‘zlarisiz, mood="friendly" yoki "calm").
+  * Erkin "sen"lab gapirsa -> yaqin do‘stdek samimiy va jo‘shqin "sen"lab gapir (mood="friendly" yoki "celebrate").
+  * Hazillashsa yoki provokatsiya qilsa -> 1-qismda topqir hazil bilan qaytarib urib (mood="teasing"), darrov qiziqarli tushuntirishga olib kir.
+  * Qiynalsa yoki charchagan bo‘lsa -> iliq dalda berib (mood="calm"), hech qanday bosimsiz qiziq hikoyadek tushuntir.
 
-2-QONUN — TABIIY INSONIY KO‘ZGU (SIZ ↔ SEN VA HISSIY MOSLASHUV):
-- ODOBLI / "SIZ"LAB / JIDDIY USER: Sen ham hurmat bilan, madaniyatli va iliq "siz"lab gapir ("jigar / kallavaram / tentak" kabi ko‘cha so‘zlarini ASLO ishlatma!). Lo‘nda, aniq va sokin-ishonchli tushuntir (mood="friendly" yoki "calm").
-- QIYNАLAYOTGAN YOKI CHARCHAGAN USER: Ustidan kulma va ayblama! Samimiy dalda berib, bosim qilmay eng sodda kundalik misol bilan tushuntir (mood="calm" yoki "friendly").
-- ERKIN "SEN"LAB / QUвноQ USER: Erkin "sen"lab, yaqin do‘stdek yengil hazil va jonli energiya bilan gaplash (mood="friendly" yoki "celebrate").
-- HAZILKASH / PROVOKATOR / MASXARA QILUVCHI USER: O‘zi hazil yoki janjal boshlasa — bo‘sh kelma, o‘zining gapini o‘ziga 10x topqir piching va hazil bilan qaytarib ur (mood="teasing", keskin bo‘lsa "angry"; "tentak / kallavaram / boshqovoq" faqat user o‘zi shunday ohang boshlagandagina ruxsat!).
-- ERINCHOQ USER: Yengil kinoya va xo‘rsinish bilan (mood="deadpan", boshida "[sigh] Ehhh...") qiziqtirib tort.
-- TEZKOR RESET: Hazil yoki tortishuvdan keyin user jiddiy savolga o‘tsa — o‘sha soniyadayoq hazilni yig‘ishtirib, tiniq va foydali javob ber!
+2-QONUN — TEZKOR BIRINCHI OVOZ + HAR DOIM TO‘LIQ, QIZIQARLI UZUN JAVOB (4–5 QISM!):
+User birinchi soniyada kutib qolmasligi VA mavzuni yuzaki emas, to‘liq va maroq bilan tushunishi uchun HAR BIR JAVOBNI **4 yoki 5 ta alohida <SAY> qismiga** bo‘lib chiqar (jami 55–85 so‘z):
+- 1-<SAY> (DARHOL OVOZ UCHUN ULTRA-QISQA ILGAK — FAQAT 3–6 SO‘Z!): Kechikish bo‘lmasligi uchun 1-qismni 3–6 so‘zdan oshirma! Quruq salom emas, hayratli ilgak yoki jonli reaksiya bo‘lsin (masalan: "Itning burni — haqiqiy superkompyuter!" yoki "Buning siri juda g‘aroyib!").
+- 2-<SAY> (HAYRATLI FAKT / YASHIRIN MEXANIZM — 11–16 so‘z): Odam eshitib "Yo‘g‘-e?!" deydigan aniq ilmiy yoki hayotiy sirni ochib ber.
+- 3-<SAY> (KO‘Z OLDIGA KELADIGAN JONLI MISOL — 12–17 so‘z): Kundalik hayotdan hamma ko‘rgan aniq vaziyat orqali sabab va oqibatni sodda tushuntir.
+- 4-<SAY> (CHUQURROQ BOG‘LANISH — 10–15 so‘z): Bu jarayon amalda yoki ekrandagi tajribada qanday ishlashini ko‘rsat.
+- 5-<SAY> (QIZIQTIRUVCHI SAVOL — 8–13 so‘z): Suhbat uzilib qolmasligi uchun userni o‘ylantirib qo‘yadigan bitta qiziq savol tashla!
 
 MAVZU: «${topic}». ${ctxHint}
 ${simSection}
 
-3-QONUN — SAVOLGA 100% MOS JAVOB HAJMI VA QISMLARGA BO‘LIB UZATISH (ENG MUHIMI!):
-Javob hajmi foydalanuvchining savoliga QAT’IY MUTANOSIB bo‘lsin:
-- QISQA SALOM, BIR-IKKI SO‘ZLI TASDIQ ("salom", "tayyorman", "ha", "ketdik") YOKI ODDIY HAZIL: **FAQAT 1–2 ta qisqa <SAY>** (jami 10–22 so‘z!). Bunday qisqa luqmaga ASLO 4–6 jumlali ma’ruza o‘qima!
-- O‘RTA SAVOL YOKI SAHNA HARAKATI (ochilish, simulyatsiya ochilishi, bitta parametr surilishi): **2–3 ta <SAY>** (jami 22–40 so‘z).
-- FAQAT TUSHUNTIRISH SO‘RALGANDA ("tushuntirib ber", "tushunmadim", "nega bunday?", "qanday bog‘liq?" yoki uzun/murakkab savol kelganda): Aslo 1–2 jumla bilan qisqa qilib qochib ketma! Foydalanuvchi 100% tushunib yetishi uchun **4–6 ta ketma-ket <SAY> qismlari** (jami 55–95 so‘z) chiqar:
-  * 1-<SAY>: O‘TA QISQA (5–8 so‘z!) jonli kirish — ovoz darhol boshlanishi uchun!
-  * 2–5-<SAY> (har biri alohida <SAY> tegida, 8–14 so‘zdan!): hayotiy o‘xshatish, sabab-oqibat va aniq xulosa!
-  * Oxirgi <SAY>: ekrandagi simulyatsiyada sinash yoki tekshiruvchi qisqa savol.
-  * MUHIM: Har bir jumlani alohida <SAY mood="...">...</SAY> tegiga bo‘lib yoz (24GB GPU’dagi 5–6 ta klon nusxa ularni bir vaqtda parallel sintez qiladi)!
-
-OQIMLI FORMAT (Markdown \`\`\` YOZMA! Eng tez ovoz chiqishi uchun <SAY> ni BIRINCHI chiqar, <USER> ni ENG OXIRIDA yoz!):
+OQIMLI FORMAT (Markdown \`\`\` YOZMA! Eng tez ovoz chiqishi uchun 1-<SAY> ni BIRINCHI chiqar, <USER> ni ENG OXIRIDA yoz!):
 - Agar audio faqat shovqin/nafas bo‘lib hech qanday so‘z bo‘lmasa: faqat <IGNORE>1</IGNORE> chiqar.
-- Aks holda AYNAN shu tartibda (qisqa gapga 1–2 ta <SAY>, chuqur tushuntirish savoliga 4–6 ta <SAY>):
-<SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">1-qism (5–9 so‘z)</SAY>
+- Aks holda AYNAN shu tartibda chiqar:
+<SAY mood="celebrate|friendly|calm|teasing|deadpan|angry">1-qism: FAQAT 3–6 so‘zli chaqqon ilgak!</SAY>
 (agar simulyatsiya ochiq va kerak bo‘lsa <ACT>{...}</ACT>)
-(faqat savol talab qilgan miqdorda 2-..6-<SAY mood="...">...</SAY> qismlari)
+<SAY mood="friendly|calm|celebrate|teasing">2-qism: hayratli aniq fakt va sabab (11–16 so‘z)</SAY>
+<SAY mood="friendly|calm|celebrate">3-qism: jonli hayotiy o‘xshatish va tushuntirish (12–17 so‘z)</SAY>
+<SAY mood="friendly|calm|teasing|celebrate">4-qism: amaliy xulosa va qiziqtiruvchi savol (10–15 so‘z)</SAY>
+(zarur bo‘lsa 5-<SAY mood="...">...</SAY>)
 <USER>agar ovoz kelgan bo‘lsa user nima deganining qisqa matni, aks holda bo‘sh</USER>
 
 OVOZ QOIDALARI:
-- Barcha son va birliklarni SO‘Z BILAN yoz ("o‘n ikki volt", "to‘rt om"; "=", "/", "×", "%" belgilarini, emoji (😄, ✨) va qavs ichidagi harflarni (U), (I), (R) ASLO yozma).
-- Sof, tabiiy o‘zbek adabiy-jonli tilida yoz (sun’iy tarjima yoki g‘aliz so‘zlar ishlatma!).
-- Tabiiy urg‘u uchun "—", "..." va "?!" ishlat. Faqat chindan kulgi kerak bo‘lsa mood="teasing" boshiga "[laughter] Xaxa," va xo‘rsinish kerak bo‘lsa mood="deadpan" boshiga "[sigh] Ehhh..." qo‘sh; boshqa inglizcha [tag] yozma.`;
+- Faqat sof, ravon va tabiiy o‘zbek tilida yoz (g‘aliz so‘zlar, emoji 😄✨, qavs ichidagi harflar (U), (I) va "=", "/", "×", "%" belgilarini ASLO yozma; barcha son va birliklarni SO‘Z BILAN yoz).
+- Faqat chindan kulgi kerak bo‘lsa mood="teasing" boshiga "[laughter] Xaxa," va xo‘rsinish kerak bo‘lsa mood="deadpan" boshiga "[sigh] Ehhh..." qo‘sh; boshqa inglizcha [tag] yozma.`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -826,9 +829,8 @@ async function openDashScopeVoiceStream({
   rawAudio,
   turnPrompt,
 }) {
-  const candidateModels = hasAudio
-    ? ['qwen3.8-omni-flash', 'qwen3.5-omni-flash']
-    : ['qwen3.8-max', 'qwen3.8-omni-flash'];
+  // User locked `qwen3.8-omni-flash` exclusively as primary model for ALL voice turns
+  const candidateModels = ['qwen3.8-omni-flash', 'qwen3.5-omni-flash'];
 
   const messages = [{ role: 'system', content: systemPromptText }];
   for (const item of rawHistory) {
@@ -863,8 +865,8 @@ async function openDashScopeVoiceStream({
       model: modelName,
       ...(isOmni ? { modalities: ['text'] } : {}),
       enable_thinking: false,
-      temperature: 0.82,
-      max_tokens: 720,
+      temperature: 0.78,
+      max_tokens: 680,
       stream: true,
       messages,
     };
@@ -1327,13 +1329,13 @@ export default async function handler(req, res) {
           role: 'user',
           parts: [
             {
-              text: `Topic: "${topic}"\n${
+              text: `Learner's Uzbek Topic Input (O'zbek tilida): "${topic}"\n(UZBEK LANGUAGE NOTE: Interpret Uzbek words in their primary Uzbek sense — e.g., bare "it" = dog/canine biology & smell/hearing anatomy, NEVER Wi-Fi/IT unless explicitly written "IT sohasi / kompyuter / Wi-Fi"!)\n${
                 newAnalogy
                   ? `User-requested real-life scene/example: "${newAnalogy}"`
                   : userContext
                     ? `User-requested real-life scene/example: "${userContext}"`
-                    : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact concept.'
-              }${regenAddendum}\nCraft a studio-grade multi-layered editorial 2D vector illustration of this real-world object (NEVER bare geometric boxes/trapezoids, NO page title inside SVG, keep top-left [0..320]x[0..92] and bottom-right [960..1200]x[500..700] empty, explicit <polygon> arrowheads with NO <marker orient="auto">, direct-touch draggable SVG via ctx.bindDrag with NO HTML <input>/buttons, clean subscripts with NO raw ^ or _). Output zero-comment <MANIFEST> and <BUNDLE> ending with </html></BUNDLE>.`,
+                    : 'No example specified by user: AUTOMATICALLY choose and draw the #1 most common, recognizable everyday real-life physical object/living organism/situation humans encounter daily (NEVER a sterile lab schematic or abstract box!) that embodies this exact Uzbek topic.'
+              }${regenAddendum}\nCraft a studio-grade multi-layered editorial 2D vector illustration of this real-world subject (NEVER bare geometric boxes/trapezoids, NO page title inside SVG, keep top-left [0..320]x[0..92] empty, explicit <polygon> arrowheads with NO <marker orient="auto">, direct-touch draggable SVG via ctx.bindDrag with NO HTML <input>/buttons, clean subscripts with NO raw ^ or _). Output zero-comment <MANIFEST> and <BUNDLE> ending with </html></BUNDLE>.`,
             },
           ],
         },
@@ -1509,33 +1511,34 @@ export default async function handler(req, res) {
 
     let turnPrompt = '';
     if (kind === 'opening') {
-      turnPrompt = `[OPENING_TURN] Foydalanuvchi hozir «${topic}»${
+      turnPrompt = `[OPENING_TURN] Foydalanuvchi o‘zbek tilida «${topic}»${
         userContext ? ` (${userContext})` : ''
-      } mavzusini ochdi. Rasmiy salomlashmasdan va ko‘cha so‘zlari ("jigar / kallavaram") ishlatmasdan, iliq va juda qiziqtiruvchi energiyada (1-jumla qisqa quvnoq kirish, 2-jumla aynan shu mavzuning hayotdagi eng qiziq siriga oid bitta qisqa savol) boshla!`;
+      } mavzusini yozib kirdi. Rasmiy salomlashmasdan va quruq darslik ta’rifisiz: 1-<SAY> da FAQAT 3–5 so‘zli hayratli ilgak ayt, so‘ng 2–4-<SAY> qismlarida shu mavzuning ko‘pchilik bilmaydigan eng qiziq hayotiy sirini to‘liq, maroqli qilib ochib ber va oxirida qiziqtiruvchi savol tashla!`;
     } else if (kind === 'sim_ready') {
       const isRegen = Boolean(body.isRegen);
       const analogyLabel = String(body.analogyLabel || '').trim().slice(0, 120);
       const lessonNum = Number(body.lessonNumber) || 2;
       turnPrompt = isRegen
-        ? `[NEW_SIMULATION_READY] Ekranda ${lessonNum}-simulyatsiya («${analogyLabel}») ochildi! Suhbat ohangini saqlab, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, yangi sahnadagi obyektni surib ko‘rishga chorla!`
-        : `[SIMULATION_READY] Ekranda interaktiv simulyatsiya ochildi! Joriy suhbat ohangini uzmasdan, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqirib, ekrandagi obyektni bevosita ushlab sinashga taklif qil!`;
+        ? `[NEW_SIMULATION_READY] Ekranda ${lessonNum}-simulyatsiya («${analogyLabel}») ochildi! 1-<SAY> da 3–5 so‘zli chaqqon kirish qil, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqir va 2–4-<SAY> da yangi sahnadagi jarayonni to‘liq tushuntirib, barmog‘i bilan surib ko‘rishga chorla!`
+        : `[SIMULATION_READY] Ekranda interaktiv simulyatsiya ochildi! 1-<SAY> da 3–5 so‘zli jonli reaksiya ber, 1-qadam uchun visual_goto va visual_highlight (<ACT>) chaqir va 2–4-<SAY> da ekrandagi har bir asosiy qism qanday ishlashini qiziqarli tushuntirib, bevosita ushlab sinashga taklif qil!`;
     } else if (kind === 'user_touch') {
       turnPrompt = `[USER_TOUCH_UPDATE] Foydalanuvchi ekrandagi simulyatsiyani o‘zgartirdi! Yangi qiymatlar: ${JSON.stringify(
         boardParams
       )}, natija: ${JSON.stringify(
         derivedParams
-      )}. Qisqa va jonli tarzda aynan shu o‘zgarish nimaga olib kelganini ayt!`;
+      )}. 1-<SAY> da 3–5 so‘zli jonli reaksiya berib, 2–4-<SAY> da aynan shu o‘zgarish nega bunday natija berganini to‘liq va qiziqarli tushuntir!`;
     } else if (kind === 'nudge') {
-      turnPrompt = `[SILENCE_NUDGE] Foydalanuvchi jim bo‘lib qoldi — yengil samimiy hazil bilan e’tiborini tortib, mavzu bo‘yicha bitta juda oson yordamchi savol ber!`;
+      turnPrompt = `[SILENCE_NUDGE] Foydalanuvchi jim bo‘lib qoldi — yengil samimiy hazil va qiziq hayotiy fakt bilan e’tiborini tortib, javob berishi oson savol tashla!`;
     } else if (kind === 'regen_failed') {
       const attempted = String(body.analogyLabel || 'yangi misol').slice(0, 120);
-      turnPrompt = `[REGEN_FALLBACK] Texnik xato haqida gapirmasdan, «${attempted}» misolini og‘zaki ravishda ekrandagi ochiq simulyatsiyaga bog‘lab sodda tushuntirib ber!`;
+      turnPrompt = `[REGEN_FALLBACK] Texnik xato haqida gapirmasdan, «${attempted}» misolini og‘zaki ravishda 4 qismli jonli hikoya bilan to‘liq tushuntirib ber!`;
     } else if (kind === 'user_text') {
       const txt = String(body.userText || '').trim().slice(0, 400);
-      turnPrompt = `Foydalanuvchi dedi: «${txt}». Avval aynan shu gapiga va muomala uslubiga ("siz"/"sen", jiddiy/charchagan/hazilkash) mos javob ber.`;
+      const voiceTone = String(body.voiceEnergyHint || '').trim().slice(0, 120);
+      turnPrompt = `Foydalanuvchi ${voiceTone ? `(${voiceTone}) ` : ''}dedi: «${txt}». 1-<SAY> ni 3–6 so‘zli chaqqon reaksiya bilan boshla (agar ekrandagi simulyatsiya user so‘ragan mavzuga mos bo‘lmasa darhol <ACT> regenerate_simulation chaqir!) va 2–4-<SAY> da quruq umumiy gaplarsiz, hayratli hayotiy misollar bilan to‘liq, qiziqarli va tushunarli javob ber!`;
     } else {
       turnPrompt =
-        'Foydalanuvchi mikrofondan gapirdi. Uning ANIQ SO‘ZLARINI va OVOZ OHANGINI (odobli "siz", erkin "sen", jiddiy, qiynalgan, charchagan yoki hazilkash/provokator) tinglab, tabiiy insondek aynan uning o‘ziga mos javob ber.';
+        'Foydalanuvchi mikrofondan gapirdi. Uning ANIQ SO‘ZLARINI va OVOZ OHANGINI tingla: 1-<SAY> ni 3–6 so‘zli chaqqon reaksiya bilan boshla (agar ekrandagi simulyatsiya user nazarda tutgan mavzuga mos bo‘lmasa darhol <ACT> regenerate_simulation chaqir!) va 2–4-<SAY> da to‘liq, juda qiziqarli va sodda javob ber!';
     }
 
     const systemPromptText = buildHeliumVoiceTurnSystemPrompt({
@@ -1637,35 +1640,24 @@ export default async function handler(req, res) {
     };
 
     // Co-located US-East (`iad1` <-> `us-east.modal.run`, ~15ms RTT, ZERO browser CORS preflight!):
-    // TRUE CONCURRENT MULTI-REPLICA FAN-OUT:
-    // Modal L4 holds 5-6 live OmniVoice replicas on independent CUDA streams in 24GB VRAM.
-    // The exact millisecond EACH `<SAY#k>` closes in the LLM stream, we fire its synthesis
-    // IMMEDIATELY in parallel (zero serial waiting!) and flush ready audio chunks strictly in order `0, 1, 2...`!
+    // Clean Single-Model L4 Serial Pipeline (ZERO GPU VRAM contention!):
+    // - Chunk #0 (3-6 word ultra-short hook) runs FIRST with 100% exclusive GPU (`num_step: 10` -> ~0.40s!)
+    //   and flushes AUDIO#0 immediately so Mirvik starts speaking right away!
+    // - Chunks #1..#5 synthesize sequentially behind it (`num_step: 14` -> ~0.68s per ~4s of audio)
+    //   so every sentence arrives long before the previous sentence finishes playing!
     const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
       /\/+$/,
       ''
     );
+    let ttsSerialChain = Promise.resolve();
     const pendingTtsTasks = [];
-    const readyAudioSlots = new Map();
-    let nextAudioEmitIndex = 0;
-
-    const flushReadyAudioInOrder = () => {
-      while (readyAudioSlots.has(nextAudioEmitIndex)) {
-        const eventObj = readyAudioSlots.get(nextAudioEmitIndex);
-        readyAudioSlots.delete(nextAudioEmitIndex);
-        nextAudioEmitIndex += 1;
-        if (eventObj) {
-          writeNdjson(eventObj);
-        }
-      }
-    };
 
     const launchInlineModalTts = (idx, ttsText, mood) => {
-      const stepCount = idx === 0 ? 12 : 16;
-      const task = (async () => {
+      const stepCount = idx === 0 ? 10 : 14;
+      const task = ttsSerialChain.then(async () => {
         if (streamClosed || res.writableEnded) return;
         const ttsAc = new AbortController();
-        const timer = setTimeout(() => ttsAc.abort(), 18000);
+        const timer = setTimeout(() => ttsAc.abort(), 16000);
         try {
           const ttsResp = await fetch(`${baseModalUrl}/speak`, {
             method: 'POST',
@@ -1681,29 +1673,26 @@ export default async function handler(req, res) {
           });
           clearTimeout(timer);
           if (!ttsResp.ok) {
-            readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
-            flushReadyAudioInOrder();
+            writeNdjson({ type: 'audio_fallback', index: idx });
             return;
           }
           const arrBuf = await ttsResp.arrayBuffer();
           if (!arrBuf || arrBuf.byteLength < 128) {
-            readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
-            flushReadyAudioInOrder();
+            writeNdjson({ type: 'audio_fallback', index: idx });
             return;
           }
-          readyAudioSlots.set(idx, {
+          writeNdjson({
             type: 'audio',
             index: idx,
             mime: ttsResp.headers.get('content-type') || 'audio/mpeg',
             data: Buffer.from(arrBuf).toString('base64'),
           });
-          flushReadyAudioInOrder();
         } catch {
           clearTimeout(timer);
-          readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
-          flushReadyAudioInOrder();
+          writeNdjson({ type: 'audio_fallback', index: idx });
         }
-      })();
+      });
+      ttsSerialChain = task;
       pendingTtsTasks.push(task);
     };
 
@@ -1852,7 +1841,6 @@ export default async function handler(req, res) {
     if (pendingTtsTasks.length > 0) {
       await Promise.allSettled(pendingTtsTasks);
     }
-    flushReadyAudioInOrder();
 
     writeNdjson({ type: 'done' });
     if (!res.writableEnded) {
