@@ -427,6 +427,10 @@ function cleanSpeechForOmniVoice(rawSpeech) {
     .replace(/\[\s*(?:laughter|laughs|laughing|laugh|giggles)\s*\]/gi, ' MIRVIKLAUGHTERTOKEN ')
     .replace(/\[\s*(?:sigh|sighs|sighing|groan)\s*\]/gi, ' MIRVIKSIGHTOKEN ')
     .replace(/\[[^\]]{1,32}\]/g, ' ')
+    .replace(/\p{Extended_Pictographic}/gu, ' ')
+    .replace(/×/g, ' karra ')
+    .replace(/÷/g, ' bo‘lingan ')
+    .replace(/\(([A-Za-z])\)/g, ' ')
     .replace(/Ω/g, ' om ')
     .replace(/(\d)\s*mA\b/g, '$1 milliamper')
     .replace(/(\d)\s*V\b/g, '$1 volt')
@@ -447,6 +451,7 @@ function cleanSpeechForOmniVoice(rawSpeech) {
 function stripOmniVoiceTagsForDisplay(rawSpeech) {
   return String(rawSpeech || '')
     .replace(/\[[^\]]{1,32}\]/g, '')
+    .replace(/\p{Extended_Pictographic}/gu, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -516,7 +521,8 @@ OQIMLI FORMAT (Markdown \`\`\` YOZMA! Eng tez ovoz chiqishi uchun <SAY> ni BIRIN
 <USER>agar ovoz kelgan bo‘lsa user nima deganining qisqa matni, aks holda bo‘sh</USER>
 
 OVOZ QOIDALARI:
-- Barcha son va birliklarni SO‘Z BILAN yoz ("o‘n ikki volt", "to‘rt om"; "=", "/", "%" belgilarini yozma).
+- Barcha son va birliklarni SO‘Z BILAN yoz ("o‘n ikki volt", "to‘rt om"; "=", "/", "×", "%" belgilarini, emoji (😄, ✨) va qavs ichidagi harflarni (U), (I), (R) ASLO yozma).
+- Sof, tabiiy o‘zbek adabiy-jonli tilida yoz (sun’iy tarjima yoki g‘aliz so‘zlar ishlatma!).
 - Tabiiy urg‘u uchun "—", "..." va "?!" ishlat. Faqat chindan kulgi kerak bo‘lsa mood="teasing" boshiga "[laughter] Xaxa," va xo‘rsinish kerak bo‘lsa mood="deadpan" boshiga "[sigh] Ehhh..." qo‘sh; boshqa inglizcha [tag] yozma.`;
 }
 
@@ -789,6 +795,106 @@ function extractTextFromGeminiCandidate(geminiPayload) {
     }
   }
   return text;
+}
+
+function extractStreamDeltaText(chunkObj) {
+  const dsDelta = chunkObj?.choices?.[0]?.delta?.content;
+  if (typeof dsDelta === 'string') return dsDelta;
+  if (Array.isArray(dsDelta)) {
+    return dsDelta.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+  }
+  return extractTextFromGeminiCandidate(chunkObj);
+}
+
+async function openDashScopeVoiceStream({
+  dashscopeKey,
+  dashscopeBase,
+  systemPromptText,
+  rawHistory,
+  hasAudio,
+  audioMime,
+  rawAudio,
+  turnPrompt,
+}) {
+  const candidateModels = hasAudio
+    ? ['qwen3.8-omni-flash', 'qwen3.5-omni-flash']
+    : ['qwen3.8-max', 'qwen3.8-omni-flash'];
+
+  const messages = [{ role: 'system', content: systemPromptText }];
+  for (const item of rawHistory) {
+    if (!item || typeof item.text !== 'string' || !item.text.trim()) continue;
+    messages.push({
+      role: item.role === 'mirvik' || item.role === 'model' ? 'assistant' : 'user',
+      content: item.text.trim().slice(0, 320),
+    });
+  }
+
+  const audioFmt = /mp3|mpeg/i.test(audioMime) ? 'mp3' : 'wav';
+  const userContent = hasAudio
+    ? [
+        {
+          type: 'input_audio',
+          input_audio: {
+            data: `data:${audioMime};base64,${rawAudio}`,
+            format: audioFmt,
+          },
+        },
+        { type: 'text', text: turnPrompt },
+      ]
+    : turnPrompt;
+  messages.push({ role: 'user', content: userContent });
+
+  let lastStatus = 502;
+  let lastDetail = 'DashScope voice stream failed';
+
+  for (const modelName of candidateModels) {
+    const isOmni = /omni/i.test(modelName);
+    const reqPayload = {
+      model: modelName,
+      ...(isOmni ? { modalities: ['text'] } : {}),
+      enable_thinking: false,
+      temperature: 0.82,
+      max_tokens: 260,
+      stream: true,
+      messages,
+    };
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 14000);
+    try {
+      const resp = await fetch(`${dashscopeBase}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${dashscopeKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(reqPayload),
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+
+      if (resp.ok && resp.body) {
+        return {
+          ok: true,
+          resp,
+          abortController: ac,
+          modelUsed: modelName,
+          keySlot: 'SG-1',
+          totalKeys: 1,
+        };
+      }
+      lastStatus = resp.status;
+      const errText = await resp.text().catch(() => '');
+      lastDetail = `[${modelName}] HTTP ${resp.status}: ${errText.slice(0, 220)}`;
+      if (resp.status === 401 || resp.status === 403) break;
+    } catch (err) {
+      clearTimeout(timer);
+      lastStatus = ac.signal.aborted ? 504 : 503;
+      lastDetail = `[${modelName}] ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  return { ok: false, status: lastStatus, detail: lastDetail };
 }
 
 function extractTextFromGeminiSse(sseRaw) {
@@ -1422,47 +1528,71 @@ export default async function handler(req, res) {
         'Foydalanuvchi mikrofondan gapirdi. Uning ANIQ SO‘ZLARINI va OVOZ OHANGINI (odobli "siz", erkin "sen", jiddiy, qiynalgan, charchagan yoki hazilkash/provokator) tinglab, tabiiy insondek aynan uning o‘ziga mos javob ber.';
     }
 
-    const userParts = hasAudio
-      ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
-      : [{ text: turnPrompt }];
-    contents.push({ role: 'user', parts: userParts });
+    const systemPromptText = buildHeliumVoiceTurnSystemPrompt({
+      topic,
+      userContext,
+      simulationReady,
+      compactManifest,
+      boardParams,
+      derivedParams,
+      remainingRegens,
+    });
 
-    const voiceTurnPayload = {
-      systemInstruction: {
-        parts: [
-          {
-            text: buildHeliumVoiceTurnSystemPrompt({
-              topic,
-              userContext,
-              simulationReady,
-              compactManifest,
-              boardParams,
-              derivedParams,
-              remainingRegens,
-            }),
-          },
-        ],
-      },
-      contents,
-    };
+    const dashscopeKey = String(process.env.DASHSCOPE_API_KEY || '').trim();
+    const dashscopeBase = String(
+      process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'
+    ).replace(/\/+$/, '');
 
-    const opened = await callGeminiWithHighDemandFallback(
-      DEFAULT_GEMINI_MODEL,
-      voiceTurnPayload,
-      0.92,
-      true,
-      {
-        heliumMinimalVoice: true,
-        fallbackModels: [],
-        primaryRetryPasses: 2,
-        timeoutMs: 14000,
+    let opened = null;
+    if (dashscopeKey && !isPlaceholderKey(dashscopeKey)) {
+      opened = await openDashScopeVoiceStream({
+        dashscopeKey,
+        dashscopeBase,
+        systemPromptText,
+        rawHistory,
+        hasAudio,
+        audioMime,
+        rawAudio,
+        turnPrompt,
+      });
+    }
+
+    if (!opened || !opened.ok) {
+      const userParts = hasAudio
+        ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
+        : [{ text: turnPrompt }];
+      contents.push({ role: 'user', parts: userParts });
+
+      const voiceTurnPayload = {
+        systemInstruction: {
+          parts: [{ text: systemPromptText }],
+        },
+        contents,
+      };
+
+      const geminiOpened = await callGeminiWithHighDemandFallback(
+        DEFAULT_GEMINI_MODEL,
+        voiceTurnPayload,
+        0.92,
+        true,
+        {
+          heliumMinimalVoice: true,
+          fallbackModels: [],
+          primaryRetryPasses: 2,
+          timeoutMs: 14000,
+        }
+      );
+      if (geminiOpened && geminiOpened.ok) {
+        opened = geminiOpened;
+      } else if (!opened) {
+        opened = geminiOpened;
       }
-    );
+    }
 
     if (!opened || !opened.ok) {
       res.status(opened?.status || 502).json({
         ok: false,
-        error: opened?.detail || 'Helium minimal voice turn failed',
+        error: opened?.detail || 'Voice turn stream failed',
       });
       return;
     }
@@ -1651,7 +1781,7 @@ export default async function handler(req, res) {
           if (!jsonStr || jsonStr === '[DONE]') continue;
           try {
             const chunkObj = JSON.parse(jsonStr);
-            const delta = extractTextFromGeminiCandidate(chunkObj);
+            const delta = extractStreamDeltaText(chunkObj);
             if (delta) {
               accText += delta;
               scanVoiceStream();
