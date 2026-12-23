@@ -829,8 +829,8 @@ async function openDashScopeVoiceStream({
   rawAudio,
   turnPrompt,
 }) {
-  // User locked `qwen3.8-omni-flash` exclusively as primary model for ALL voice turns
-  const candidateModels = ['qwen3.8-omni-flash', 'qwen3.5-omni-flash'];
+  // User locked `qwen3.8-omni-flash` exclusively (zero fallback to older 3.5 or 3.8-max!)
+  const candidateModels = ['qwen3.8-omni-flash', 'qwen3.8-omni-flash'];
 
   const messages = [{ role: 'system', content: systemPromptText }];
   for (const item of rawHistory) {
@@ -865,6 +865,7 @@ async function openDashScopeVoiceStream({
       model: modelName,
       ...(isOmni ? { modalities: ['text'] } : {}),
       enable_thinking: false,
+      chat_template_kwargs: { enable_thinking: false },
       temperature: 0.78,
       max_tokens: 680,
       stream: true,
