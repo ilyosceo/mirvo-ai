@@ -513,22 +513,21 @@ MAVZU: «${topic}». ${ctxHint}
 ${simSection}
 
 3-QONUN — SAVOLGA 100% MOS JAVOB HAJMI VA QISMLARGA BO‘LIB UZATISH (ENG MUHIMI!):
-Foydalanuvchi to‘liq tushunmasdan yarim yo‘lda qolib ketmasligi SHART — javob hajmini savolning murakkabligiga qarab tanla:
-- QISQA LUQMA / SALOM / ODDiY HAZIL: 1–2 ta qisqa <SAY> (jami 10–24 so‘z).
-- O‘RTA SAVOL YOKI SAHNA HARAKATI (ochilish, simulyatsiya ochilishi, bitta o‘zgarish): 2–3 ta <SAY> (jami 24–42 so‘z).
-- CHUQUR YOKI UZUN SAVOL / "TUSHUNMADIM" / "NEGA BUNDAY?" / "BATAFSIL TUSHUNTIR": Aslo 1–2 jumla bilan qochib ketma! Mavzuni ildizigacha sodda va tushunarli ochib beradigan **4–6 ta ketma-ket <SAY> qismlari** (jami 55–100 so‘z) chiqar:
-  * 1-<SAY>: O‘TA QISQA (5–8 so‘z!) jonli kirish — ovoz 1 soniyada boshlanishi uchun!
-  * 2–5-<SAY> (har biri alohida <SAY> tegida, 8–15 so‘zdan!): hayotiy o‘xshatish, sabab-oqibat zanjiri va aniq xulosa — foydalanuvchi 100% tushunib olsin!
-  * Oxirgi <SAY>: ekrandagi simulyatsiyada sinab ko‘rish yoki qisqa tekshiruvchi savol.
-  * MUHIM: Uzun tushuntirishni bitta katta <SAY> ichiga yozma — har bir jumlani alohida <SAY mood="...">...</SAY> tegiga bo‘lib yoz (GPU 5–6 qismni parallel sintez qilib, uzilishsiz o‘qiydi)!
+Javob hajmi foydalanuvchining savoliga QAT’IY MUTANOSIB bo‘lsin:
+- QISQA SALOM, BIR-IKKI SO‘ZLI TASDIQ ("salom", "tayyorman", "ha", "ketdik") YOKI ODDIY HAZIL: **FAQAT 1–2 ta qisqa <SAY>** (jami 10–22 so‘z!). Bunday qisqa luqmaga ASLO 4–6 jumlali ma’ruza o‘qima!
+- O‘RTA SAVOL YOKI SAHNA HARAKATI (ochilish, simulyatsiya ochilishi, bitta parametr surilishi): **2–3 ta <SAY>** (jami 22–40 so‘z).
+- FAQAT TUSHUNTIRISH SO‘RALGANDA ("tushuntirib ber", "tushunmadim", "nega bunday?", "qanday bog‘liq?" yoki uzun/murakkab savol kelganda): Aslo 1–2 jumla bilan qisqa qilib qochib ketma! Foydalanuvchi 100% tushunib yetishi uchun **4–6 ta ketma-ket <SAY> qismlari** (jami 55–95 so‘z) chiqar:
+  * 1-<SAY>: O‘TA QISQA (5–8 so‘z!) jonli kirish — ovoz darhol boshlanishi uchun!
+  * 2–5-<SAY> (har biri alohida <SAY> tegida, 8–14 so‘zdan!): hayotiy o‘xshatish, sabab-oqibat va aniq xulosa!
+  * Oxirgi <SAY>: ekrandagi simulyatsiyada sinash yoki tekshiruvchi qisqa savol.
+  * MUHIM: Har bir jumlani alohida <SAY mood="...">...</SAY> tegiga bo‘lib yoz (24GB GPU’dagi 5–6 ta klon nusxa ularni bir vaqtda parallel sintez qiladi)!
 
 OQIMLI FORMAT (Markdown \`\`\` YOZMA! Eng tez ovoz chiqishi uchun <SAY> ni BIRINCHI chiqar, <USER> ni ENG OXIRIDA yoz!):
 - Agar audio faqat shovqin/nafas bo‘lib hech qanday so‘z bo‘lmasa: faqat <IGNORE>1</IGNORE> chiqar.
-- Aks holda AYNAN shu tartibda (savol murakkabligiga qarab 1 tadan 6 tagacha qisqa <SAY>):
-<SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">1-qism: juda qisqa jonli kirish (5–9 so‘z)</SAY>
+- Aks holda AYNAN shu tartibda (qisqa gapga 1–2 ta <SAY>, chuqur tushuntirish savoliga 4–6 ta <SAY>):
+<SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">1-qism (5–9 so‘z)</SAY>
 (agar simulyatsiya ochiq va kerak bo‘lsa <ACT>{...}</ACT>)
-<SAY mood="friendly|calm|teasing|celebrate|deadpan|angry">2-qism: asosiy fikr yoki tushuntirish (8–14 so‘z)</SAY>
-(savol uzun yoki tushuntirish kerak bo‘lsa 3-, 4-, 5-, 6-<SAY mood="...">...</SAY> qismlarini ketma-ket davom ettir!)
+(faqat savol talab qilgan miqdorda 2-..6-<SAY mood="...">...</SAY> qismlari)
 <USER>agar ovoz kelgan bo‘lsa user nima deganining qisqa matni, aks holda bo‘sh</USER>
 
 OVOZ QOIDALARI:
@@ -1638,150 +1637,74 @@ export default async function handler(req, res) {
     };
 
     // Co-located US-East (`iad1` <-> `us-east.modal.run`, ~15ms RTT, ZERO browser CORS preflight!):
-    // - Chunk #0 (`idx === 0`, short 5-8 word opener): fires IMMEDIATELY to `/speak` (`num_step: 12`)
-    //   on 100% exclusive 24GB L4 GPU (~0.6s) so Mirvik starts speaking right away!
-    // - Chunks #1..#7 (`idx >= 1`): grouped up to 6 chunks at once into `/speak_batch` (`num_step: 16`)
-    //   so L4's 24GB VRAM synthesizes all 2-6 remaining chunks in ONE parallel GPU tensor pass (~0.95s)!
+    // TRUE CONCURRENT MULTI-REPLICA FAN-OUT:
+    // Modal L4 holds 5-6 live OmniVoice replicas on independent CUDA streams in 24GB VRAM.
+    // The exact millisecond EACH `<SAY#k>` closes in the LLM stream, we fire its synthesis
+    // IMMEDIATELY in parallel (zero serial waiting!) and flush ready audio chunks strictly in order `0, 1, 2...`!
     const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
       /\/+$/,
       ''
     );
-    let ttsSerialChain = Promise.resolve();
     const pendingTtsTasks = [];
-    let chunk0Done = false;
-    const queuedBatchItems = [];
-    let batchDrainScheduled = false;
+    const readyAudioSlots = new Map();
+    let nextAudioEmitIndex = 0;
 
-    const synthesizeSingleModalChunk = async (idx, ttsText, mood, stepCount) => {
-      if (streamClosed || res.writableEnded) return;
-      const ttsAc = new AbortController();
-      const timer = setTimeout(() => ttsAc.abort(), 16000);
-      try {
-        const ttsResp = await fetch(`${baseModalUrl}/speak`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text: ttsText,
-            mood,
-            speed: 1.0,
-            num_step: stepCount,
-            format: 'mp3',
-          }),
-          signal: ttsAc.signal,
-        });
-        clearTimeout(timer);
-        if (!ttsResp.ok) {
-          writeNdjson({ type: 'audio_fallback', index: idx });
-          return;
+    const flushReadyAudioInOrder = () => {
+      while (readyAudioSlots.has(nextAudioEmitIndex)) {
+        const eventObj = readyAudioSlots.get(nextAudioEmitIndex);
+        readyAudioSlots.delete(nextAudioEmitIndex);
+        nextAudioEmitIndex += 1;
+        if (eventObj) {
+          writeNdjson(eventObj);
         }
-        const arrBuf = await ttsResp.arrayBuffer();
-        if (!arrBuf || arrBuf.byteLength < 128) {
-          writeNdjson({ type: 'audio_fallback', index: idx });
-          return;
-        }
-        writeNdjson({
-          type: 'audio',
-          index: idx,
-          mime: ttsResp.headers.get('content-type') || 'audio/mpeg',
-          data: Buffer.from(arrBuf).toString('base64'),
-        });
-      } catch {
-        clearTimeout(timer);
-        writeNdjson({ type: 'audio_fallback', index: idx });
-      }
-    };
-
-    const synthesizeBatchedModalChunks = async (batchSlice) => {
-      if (!batchSlice.length || streamClosed || res.writableEnded) return;
-      if (batchSlice.length === 1) {
-        const only = batchSlice[0];
-        await synthesizeSingleModalChunk(only.index, only.text, only.mood, 16);
-        return;
-      }
-      const ttsAc = new AbortController();
-      const timer = setTimeout(() => ttsAc.abort(), 22000);
-      try {
-        const ttsResp = await fetch(`${baseModalUrl}/speak_batch`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            items: batchSlice,
-            num_step: 16,
-            format: 'mp3',
-          }),
-          signal: ttsAc.signal,
-        });
-        clearTimeout(timer);
-        if (!ttsResp.ok) {
-          for (const it of batchSlice) {
-            writeNdjson({ type: 'audio_fallback', index: it.index });
-          }
-          return;
-        }
-        const payload = await ttsResp.json().catch(() => null);
-        const results = Array.isArray(payload?.results) ? payload.results : [];
-        const delivered = new Set();
-        for (const r of results) {
-          if (r && typeof r.index === 'number' && typeof r.data === 'string' && r.data.length > 64) {
-            delivered.add(r.index);
-            writeNdjson({
-              type: 'audio',
-              index: r.index,
-              mime: r.mime || 'audio/mpeg',
-              data: r.data,
-            });
-          }
-        }
-        for (const it of batchSlice) {
-          if (!delivered.has(it.index)) {
-            writeNdjson({ type: 'audio_fallback', index: it.index });
-          }
-        }
-      } catch {
-        clearTimeout(timer);
-        for (const it of batchSlice) {
-          writeNdjson({ type: 'audio_fallback', index: it.index });
-        }
-      }
-    };
-
-    const scheduleBatchDrain = (forceFlush = false) => {
-      if (!chunk0Done || queuedBatchItems.length === 0) return;
-      if (!forceFlush && batchDrainScheduled && queuedBatchItems.length < 5) return;
-      batchDrainScheduled = true;
-      const runDrain = () => {
-        batchDrainScheduled = false;
-        while (queuedBatchItems.length > 0) {
-          const slice = queuedBatchItems.splice(0, 6);
-          const task = ttsSerialChain.then(() => synthesizeBatchedModalChunks(slice));
-          ttsSerialChain = task;
-          pendingTtsTasks.push(task);
-        }
-      };
-      if (forceFlush || queuedBatchItems.length >= 4) {
-        runDrain();
-      } else {
-        // Tiny 45ms micro-window to gather rapidly streaming <SAY#1..#5> tags into ONE 24GB GPU batch!
-        const waitTask = new Promise((resolve) => setTimeout(resolve, 45)).then(runDrain);
-        pendingTtsTasks.push(waitTask);
       }
     };
 
     const launchInlineModalTts = (idx, ttsText, mood) => {
-      if (idx === 0) {
-        const task = ttsSerialChain.then(async () => {
-          await synthesizeSingleModalChunk(0, ttsText, mood, 12);
-          chunk0Done = true;
-          scheduleBatchDrain(false);
-        });
-        ttsSerialChain = task;
-        pendingTtsTasks.push(task);
-        return;
-      }
-      queuedBatchItems.push({ index: idx, text: ttsText, mood, speed: 1.0 });
-      if (chunk0Done) {
-        scheduleBatchDrain(false);
-      }
+      const stepCount = idx === 0 ? 12 : 16;
+      const task = (async () => {
+        if (streamClosed || res.writableEnded) return;
+        const ttsAc = new AbortController();
+        const timer = setTimeout(() => ttsAc.abort(), 18000);
+        try {
+          const ttsResp = await fetch(`${baseModalUrl}/speak`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              text: ttsText,
+              mood,
+              speed: 1.0,
+              num_step: stepCount,
+              format: 'mp3',
+            }),
+            signal: ttsAc.signal,
+          });
+          clearTimeout(timer);
+          if (!ttsResp.ok) {
+            readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
+            flushReadyAudioInOrder();
+            return;
+          }
+          const arrBuf = await ttsResp.arrayBuffer();
+          if (!arrBuf || arrBuf.byteLength < 128) {
+            readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
+            flushReadyAudioInOrder();
+            return;
+          }
+          readyAudioSlots.set(idx, {
+            type: 'audio',
+            index: idx,
+            mime: ttsResp.headers.get('content-type') || 'audio/mpeg',
+            data: Buffer.from(arrBuf).toString('base64'),
+          });
+          flushReadyAudioInOrder();
+        } catch {
+          clearTimeout(timer);
+          readyAudioSlots.set(idx, { type: 'audio_fallback', index: idx });
+          flushReadyAudioInOrder();
+        }
+      })();
+      pendingTtsTasks.push(task);
     };
 
     const reader = opened.resp.body.getReader();
@@ -1926,18 +1849,10 @@ export default async function handler(req, res) {
       }
     }
 
-    // Ensure any remaining queued chunks (#1..#7) flush into `/speak_batch` once LLM stream completes!
-    if (!chunk0Done && sayIndex === 0) {
-      chunk0Done = true;
+    if (pendingTtsTasks.length > 0) {
+      await Promise.allSettled(pendingTtsTasks);
     }
-    scheduleBatchDrain(true);
-    while (pendingTtsTasks.length > 0) {
-      const snapshot = pendingTtsTasks.splice(0, pendingTtsTasks.length);
-      await Promise.allSettled(snapshot);
-      if (chunk0Done && queuedBatchItems.length > 0) {
-        scheduleBatchDrain(true);
-      }
-    }
+    flushReadyAudioInOrder();
 
     writeNdjson({ type: 'done' });
     if (!res.writableEnded) {
