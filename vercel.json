@@ -1,7 +1,7 @@
 {
   "framework": "vite",
   "fluid": true,
-  "regions": ["iad1"],
+  "regions": ["sin1"],
   "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",

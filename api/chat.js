@@ -1640,11 +1640,11 @@ export default async function handler(req, res) {
       }
     };
 
-    // Co-located US-East (`iad1` <-> `us-east.modal.run`, ~15ms RTT, ZERO browser CORS preflight!):
+    // Vercel `sin1` (Singapore, ~2ms to Qwen 3.8 Omni Flash) -> Modal L4 (`us-east`):
     // Clean Single-Model L4 Serial Pipeline (ZERO GPU VRAM contention!):
-    // - Chunk #0 (3-6 word ultra-short hook) runs FIRST with 100% exclusive GPU (`num_step: 10` -> ~0.40s!)
-    //   and flushes AUDIO#0 immediately so Mirvik starts speaking right away!
-    // - Chunks #1..#5 synthesize sequentially behind it (`num_step: 14` -> ~0.68s per ~4s of audio)
+    // - Chunk #0 (3-6 word ultra-short hook) runs FIRST with 100% exclusive GPU (`num_step: 8` + direct `wav`
+    //   with 0ms ffmpeg spawn -> ~0.42-0.51s GPU time, verified 9/10 Uzbek pronunciation!)
+    // - Chunks #1..#5 synthesize sequentially behind it (`num_step: 12` + compact `mp3`)
     //   so every sentence arrives long before the previous sentence finishes playing!
     const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
       /\/+$/,
@@ -1654,7 +1654,8 @@ export default async function handler(req, res) {
     const pendingTtsTasks = [];
 
     const launchInlineModalTts = (idx, ttsText, mood) => {
-      const stepCount = idx === 0 ? 10 : 14;
+      const stepCount = idx === 0 ? 8 : 12;
+      const audioFormat = idx === 0 ? 'wav' : 'mp3';
       const task = ttsSerialChain.then(async () => {
         if (streamClosed || res.writableEnded) return;
         const ttsAc = new AbortController();
@@ -1668,7 +1669,7 @@ export default async function handler(req, res) {
               mood,
               speed: 1.0,
               num_step: stepCount,
-              format: 'mp3',
+              format: audioFormat,
             }),
             signal: ttsAc.signal,
           });

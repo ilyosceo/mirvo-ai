@@ -506,56 +506,52 @@ class GeminiFourLiveController {
 
   private syncMirvikAudioCaptionFrame(finalize = false) {
     if (this.mirvikCaptionSegments.length === 0) return;
-    const fullText = this.mirvikCaptionSegments.map((s) => s.text).join(' ');
-    if (!fullText) return;
 
     if (finalize || !this.playCtx) {
+      const lastSeg = this.mirvikCaptionSegments[this.mirvikCaptionSegments.length - 1];
+      const finalDisplay = (lastSeg?.text || '').trim();
+      if (!finalDisplay) return;
       this.emitCaption({
         speaker: 'mirvik',
         phase: 'idle',
-        fullText,
-        revealedChars: fullText.length,
+        fullText: finalDisplay,
+        revealedChars: finalDisplay.length,
         isStreaming: false,
       });
       return;
     }
 
     const now = this.playCtx.currentTime;
-    let revealed = 0;
-    let startedAny = false;
+    let activeSeg: ScheduledCaptionSegment | null = null;
 
     for (let i = 0; i < this.mirvikCaptionSegments.length; i++) {
       const seg = this.mirvikCaptionSegments[i];
-      const sep = i > 0 ? 1 : 0;
       if (now < seg.startTime) {
         break;
       }
-      startedAny = true;
-      const segDur = Math.max(0.18, seg.duration);
-      const elapsed = now - seg.startTime;
-      if (elapsed >= segDur) {
-        revealed += sep + seg.text.length;
-      } else {
-        const progress = Math.max(0, Math.min(1, elapsed / segDur));
-        const rawIdx = Math.max(1, Math.ceil(seg.text.length * progress));
-        // Reveal cleanly in natural word/syllable flow synced to exact audio time
-        const nextSpace = seg.text.indexOf(' ', rawIdx);
-        const smoothIdx =
-          nextSpace > 0 && nextSpace - rawIdx <= 3 ? nextSpace : rawIdx;
-        revealed += sep + Math.min(seg.text.length, smoothIdx);
-        break;
-      }
+      activeSeg = seg;
     }
 
-    if (startedAny) {
-      this.emitCaption({
-        speaker: 'mirvik',
-        phase: 'speaking',
-        fullText,
-        revealedChars: Math.min(fullText.length, revealed),
-        isStreaming: true,
-      });
+    if (!activeSeg || !activeSeg.text) return;
+
+    const segDur = Math.max(0.18, activeSeg.duration);
+    const elapsed = Math.max(0, now - activeSeg.startTime);
+    let revealed = activeSeg.text.length;
+    if (elapsed < segDur) {
+      const progress = Math.max(0, Math.min(1, elapsed / segDur));
+      const rawIdx = Math.max(1, Math.ceil(activeSeg.text.length * progress));
+      const nextSpace = activeSeg.text.indexOf(' ', rawIdx);
+      const smoothIdx = nextSpace > 0 && nextSpace - rawIdx <= 3 ? nextSpace : rawIdx;
+      revealed = Math.min(activeSeg.text.length, smoothIdx);
     }
+
+    this.emitCaption({
+      speaker: 'mirvik',
+      phase: 'speaking',
+      fullText: activeSeg.text,
+      revealedChars: revealed,
+      isStreaming: true,
+    });
   }
 
   private emitMood(rawMood: string) {
