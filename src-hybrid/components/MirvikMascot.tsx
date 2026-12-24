@@ -168,11 +168,41 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
     useEffect(() => {
       if (!floatWrapRef.current) return;
       const ctx = gsap.context(() => {
-        const floatY = pose === 'sleepy' ? -2.5 : pose === 'deadpan' ? -1.5 : -5;
-        const dur = pose === 'sleepy' ? 2.4 : pose === 'thinking' ? 1.05 : 1.5;
+        const floatY =
+          pose === 'sleepy'
+            ? -2.2
+            : pose === 'deadpan'
+              ? -1.4
+              : pose === 'angry'
+                ? -3.6
+                : pose === 'celebrate' || pose === 'eureka'
+                  ? -6.5
+                  : -5;
+        const dur =
+          pose === 'sleepy'
+            ? 2.4
+            : pose === 'deadpan'
+              ? 2.1
+              : pose === 'angry'
+                ? 0.72
+                : pose === 'celebrate' || pose === 'eureka'
+                  ? 0.95
+                  : pose === 'thinking'
+                    ? 1.15
+                    : 1.5;
+        const idleRot =
+          pose === 'thinking'
+            ? 4.2
+            : pose === 'teasing'
+              ? -4.5
+              : pose === 'deadpan'
+                ? 1.8
+                : pose === 'angry'
+                  ? -2.2
+                  : 0;
         gsap.to(floatWrapRef.current, {
           y: floatY,
-          rotation: pose === 'thinking' ? 3.5 : pose === 'teasing' ? -2.5 : 0,
+          rotation: idleRot,
           duration: dur,
           repeat: -1,
           yoyo: true,
@@ -188,14 +218,14 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
         if (pose === 'angry' || pose === 'shocked') {
           gsap.fromTo(
             reactionWrapRef.current,
-            { x: 0, scale: 0.92 },
+            { x: 0, y: 0, rotation: 0, scale: 0.92 },
             {
               keyframes: [
-                { x: -7, scale: 1.08, duration: 0.055 },
-                { x: 7, scale: 1.08, duration: 0.055 },
-                { x: -5, scale: 1.04, duration: 0.055 },
-                { x: 5, scale: 1.02, duration: 0.055 },
-                { x: 0, scale: 1, duration: 0.08 },
+                { x: -7, y: -3, rotation: -4, scale: 1.1, duration: 0.05 },
+                { x: 7, y: -2, rotation: 4, scale: 1.1, duration: 0.05 },
+                { x: -5, y: 0, rotation: -2.5, scale: 1.05, duration: 0.05 },
+                { x: 4, y: 0, rotation: 2, scale: 1.02, duration: 0.05 },
+                { x: 0, y: 0, rotation: 0, scale: 1, duration: 0.08 },
               ],
               ease: 'power2.out',
             }
@@ -203,21 +233,46 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
         } else if (pose === 'celebrate' || pose === 'eureka') {
           gsap.fromTo(
             reactionWrapRef.current,
-            { scaleX: 1.16, scaleY: 0.84, y: 4 },
+            { scaleX: 1.16, scaleY: 0.84, y: 4, rotation: 0 },
             {
               keyframes: [
-                { scaleX: 0.92, scaleY: 1.12, y: -12, duration: 0.16, ease: 'power2.out' },
-                { scaleX: 1, scaleY: 1, y: 0, duration: 0.38, ease: 'back.out(2.2)' },
+                { scaleX: 0.92, scaleY: 1.13, y: -13, rotation: -3, duration: 0.15, ease: 'power2.out' },
+                { scaleX: 1, scaleY: 1, y: 0, rotation: 0, duration: 0.36, ease: 'back.out(2.3)' },
+              ],
+            }
+          );
+        } else if (pose === 'teasing') {
+          gsap.fromTo(
+            reactionWrapRef.current,
+            { rotation: 0, scale: 0.95, y: 2 },
+            {
+              keyframes: [
+                { rotation: -8, scale: 1.07, y: -5, duration: 0.14, ease: 'power2.out' },
+                { rotation: 3, scale: 1.02, y: -1, duration: 0.14, ease: 'sine.inOut' },
+                { rotation: 0, scale: 1, y: 0, duration: 0.22, ease: 'back.out(2)' },
+              ],
+            }
+          );
+        } else if (pose === 'deadpan' || pose === 'sleepy') {
+          // Audible sigh / exasperation physical sag
+          gsap.fromTo(
+            reactionWrapRef.current,
+            { scaleY: 1.05, scaleX: 0.96, y: -4, rotation: 0 },
+            {
+              keyframes: [
+                { scaleY: 0.92, scaleX: 1.06, y: 6, rotation: 2.5, duration: 0.26, ease: 'power2.out' },
+                { scaleY: 1, scaleX: 1, y: 0, rotation: 0, duration: 0.34, ease: 'sine.out' },
               ],
             }
           );
         } else {
           gsap.fromTo(
             reactionWrapRef.current,
-            { scaleX: 1.1, scaleY: 0.9 },
+            { scaleX: 1.1, scaleY: 0.9, rotation: pose === 'thinking' ? -4 : 0 },
             {
               scaleX: 1,
               scaleY: 1,
+              rotation: 0,
               duration: 0.3,
               ease: 'back.out(2)',
             }
@@ -230,25 +285,71 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
     useEffect(() => {
       if (!talkWrapRef.current) return;
       if (isSpeaking) {
-        const lvl = Math.max(0.12, Math.min(1, mouthLevel));
-        gsap.to(talkWrapRef.current, {
-          scaleY: 1 + lvl * 0.085,
-          scaleX: 1 - lvl * 0.045,
-          y: -lvl * 3.5,
-          duration: 0.055,
-          ease: 'power1.out',
-          overwrite: 'auto',
-        });
+        const lvl = Math.max(0.1, Math.min(1, mouthLevel));
+        const phase = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.024;
+        if (pose === 'angry' || pose === 'shocked') {
+          gsap.to(talkWrapRef.current, {
+            scaleY: 1 + lvl * 0.115,
+            scaleX: 1 - lvl * 0.035,
+            y: -lvl * 6.2,
+            rotation: Math.sin(phase * 1.7) * lvl * 4.6,
+            duration: 0.045,
+            ease: 'power1.out',
+            overwrite: 'auto',
+          });
+        } else if (pose === 'teasing') {
+          gsap.to(talkWrapRef.current, {
+            scaleY: 1 + lvl * 0.09,
+            scaleX: 1 - lvl * 0.04,
+            y: -lvl * 4.5,
+            rotation: Math.sin(phase) * lvl * 3.8,
+            duration: 0.055,
+            ease: 'power1.out',
+            overwrite: 'auto',
+          });
+        } else if (pose === 'deadpan' || pose === 'sleepy') {
+          // Low-energy exasperated exhale motion instead of cheerful bounce
+          gsap.to(talkWrapRef.current, {
+            scaleY: 1 + lvl * 0.048,
+            scaleX: 1 - lvl * 0.02,
+            y: lvl * 1.8,
+            rotation: 0,
+            duration: 0.075,
+            ease: 'sine.out',
+            overwrite: 'auto',
+          });
+        } else if (pose === 'celebrate' || pose === 'eureka') {
+          gsap.to(talkWrapRef.current, {
+            scaleY: 1 + lvl * 0.105,
+            scaleX: 1 - lvl * 0.045,
+            y: -lvl * 6.8,
+            rotation: Math.sin(phase * 1.2) * lvl * 2.6,
+            duration: 0.05,
+            ease: 'power1.out',
+            overwrite: 'auto',
+          });
+        } else {
+          gsap.to(talkWrapRef.current, {
+            scaleY: 1 + lvl * 0.085,
+            scaleX: 1 - lvl * 0.042,
+            y: -lvl * 3.8,
+            rotation: 0,
+            duration: 0.055,
+            ease: 'power1.out',
+            overwrite: 'auto',
+          });
+        }
       } else {
         gsap.to(talkWrapRef.current, {
           scaleY: 1,
           scaleX: 1,
           y: 0,
+          rotation: 0,
           duration: 0.12,
           overwrite: 'auto',
         });
       }
-    }, [isSpeaking, mouthLevel]);
+    }, [isSpeaking, mouthLevel, pose]);
 
     return (
       <div

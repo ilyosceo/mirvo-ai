@@ -75,6 +75,24 @@ const USER_REGEN_INTENT_RE =
 
 type OmniArchetype = 'friendly' | 'teasing' | 'angry' | 'deadpan' | 'celebrate' | 'calm';
 
+export type MirvikAffectDirective =
+  | 'warm_hook'
+  | 'playful_tease'
+  | 'exasperated_sigh'
+  | 'sharp_roast'
+  | 'hyped_eureka'
+  | 'gentle_rescue';
+
+export interface MirvikAffectState {
+  register: 'sen';
+  patience: number;
+  energy: number;
+  mistakeStreak: number;
+  idleCount: number;
+  turnCount: number;
+  directive: MirvikAffectDirective;
+}
+
 interface ConversationEntry {
   role: 'user' | 'mirvik';
   text: string;
@@ -93,6 +111,7 @@ interface VoiceTurnRequest {
   userText?: string;
   voiceEnergyHint?: string;
   speechHint?: string;
+  skipAffectAdvance?: boolean;
   isRegen?: boolean;
   analogyLabel?: string;
   lessonNumber?: number;
@@ -102,6 +121,8 @@ interface VoiceTurnRequest {
 interface NdjsonVoiceEvent {
   type: 'mood' | 'user' | 'act' | 'say' | 'audio' | 'audio_fallback' | 'ignore' | 'done';
   mood?: string;
+  face?: string;
+  pauseMs?: number;
   text?: string;
   tool?: string;
   args?: Record<string, unknown>;
@@ -114,9 +135,13 @@ interface NdjsonVoiceEvent {
 }
 
 interface ScheduledCaptionSegment {
+  segId: number;
   text: string;
+  mood: OmniArchetype;
+  face: MirvikMood;
   startTime: number;
   duration: number;
+  isFiller?: boolean;
 }
 
 interface BrowserSpeechRecognitionLike {
@@ -140,22 +165,77 @@ function mapOmniArchetypeToMirvikMood(raw: string): {
   liveKey: MirvikLiveMoodKey;
 } {
   const k = String(raw || 'friendly').trim().toLowerCase();
-  if (k === 'teasing' || k === 'laugh') {
+  if (k === 'teasing' || k === 'laugh' || k === 'sarcastic' || k === 'smug' || k === 'playful') {
     return { archetype: 'teasing', mood: 'teasing', liveKey: 'laugh' };
   }
-  if (k === 'angry' || k === 'rage') {
+  if (k === 'angry' || k === 'rage' || k === 'roast') {
     return { archetype: 'angry', mood: 'angry', liveKey: 'rage' };
   }
-  if (k === 'deadpan' || k === 'annoyed' || k === 'sleepy') {
+  if (k === 'deadpan' || k === 'annoyed' || k === 'sigh_annoyed' || k === 'exasperated') {
     return { archetype: 'deadpan', mood: 'deadpan', liveKey: 'annoyed' };
   }
-  if (k === 'celebrate' || k === 'eureka' || k === 'shocked' || k === 'hype') {
+  if (k === 'sleepy') {
+    return { archetype: 'deadpan', mood: 'sleepy', liveKey: 'annoyed' };
+  }
+  if (k === 'shocked') {
+    return { archetype: 'celebrate', mood: 'shocked', liveKey: 'hype' };
+  }
+  if (k === 'eureka') {
+    return { archetype: 'celebrate', mood: 'eureka', liveKey: 'hype' };
+  }
+  if (k === 'celebrate' || k === 'hype' || k === 'happy') {
     return { archetype: 'celebrate', mood: 'celebrate', liveKey: 'hype' };
   }
-  if (k === 'calm' || k === 'chill' || k === 'thinking') {
+  if (k === 'thinking' || k === 'curious') {
+    return { archetype: 'calm', mood: 'thinking', liveKey: 'chill' };
+  }
+  if (k === 'teacher') {
+    return { archetype: 'friendly', mood: 'teacher', liveKey: 'chill' };
+  }
+  if (k === 'calm' || k === 'chill' || k === 'whisper') {
     return { archetype: 'calm', mood: 'calm', liveKey: 'chill' };
   }
   return { archetype: 'friendly', mood: 'friendly', liveKey: 'chill' };
+}
+
+function resolveExplicitFacePose(rawFace: string | undefined, fallbackMood: string): MirvikMood {
+  const f = String(rawFace || '').trim().toLowerCase();
+  if (f === 'angry' || f === 'rage') return 'angry';
+  if (f === 'teasing' || f === 'smug' || f === 'sarcastic' || f === 'laugh') return 'teasing';
+  if (f === 'deadpan' || f === 'annoyed' || f === 'sigh') return 'deadpan';
+  if (f === 'sleepy' || f === 'tired') return 'sleepy';
+  if (f === 'shocked' || f === 'surprised') return 'shocked';
+  if (f === 'eureka' || f === 'aha') return 'eureka';
+  if (f === 'celebrate' || f === 'happy' || f === 'hype') return 'celebrate';
+  if (f === 'thinking' || f === 'curious') return 'thinking';
+  if (f === 'teacher' || f === 'explain') return 'teacher';
+  if (f === 'friendly' || f === 'calm') return 'friendly';
+  return mapOmniArchetypeToMirvikMood(fallbackMood).mood;
+}
+
+const MICRO_FILLER_SPECS: ReadonlyArray<{
+  directive: MirvikAffectDirective;
+  text: string;
+  mood: OmniArchetype;
+  face: MirvikMood;
+}> = [
+  { directive: 'warm_hook', text: 'Hmm... qara-ya...', mood: 'friendly', face: 'thinking' },
+  { directive: 'playful_tease', text: '[laughter] Xaxa!', mood: 'teasing', face: 'teasing' },
+  { directive: 'exasperated_sigh', text: '[sigh] Uff...', mood: 'deadpan', face: 'deadpan' },
+  { directive: 'sharp_roast', text: 'Hoy, to‘xta!', mood: 'angry', face: 'angry' },
+  { directive: 'gentle_rescue', text: 'To‘xta-chi...', mood: 'calm', face: 'thinking' },
+];
+
+function createInitialAffectState(): MirvikAffectState {
+  return {
+    register: 'sen',
+    patience: 78,
+    energy: 84,
+    mistakeStreak: 0,
+    idleCount: 0,
+    turnCount: 0,
+    directive: 'warm_hook',
+  };
 }
 
 function formatCompactManifestForTurn(manifest: MirvoBundleManifest | null): string {
@@ -373,9 +453,19 @@ class GeminiFourLiveController {
 
   // Real-time synchronized captions (User SpeechRecognition live typing + Mirvik AudioBuffer karaoke reveal)
   private mirvikCaptionSegments: ScheduledCaptionSegment[] = [];
+  private nextCaptionSegId = 1;
+  private activePlayingSegId = -1;
+  private lastScheduledArchetype: OmniArchetype | null = null;
   private lastCaptionSignature = '';
   private speechRecognition: BrowserSpeechRecognitionLike | null = null;
   private liveUserInterimText = '';
+
+  // Stateful Affect Engine (hard-locked `sen` register + cumulative patience/energy/streak) + 0ms same-speaker fillers
+  private affectState: MirvikAffectState = createInitialAffectState();
+  private lastUserNormalizedText = '';
+  private microFillerCache = new Map<MirvikAffectDirective, AudioBuffer>();
+  private microFillerWarmStarted = false;
+  private microFillerTimerId: number | null = null;
 
   setCallbacks(cb: GeminiLiveCallbacks) {
     this.callbacks = cb;
@@ -508,14 +598,19 @@ class GeminiFourLiveController {
     if (this.mirvikCaptionSegments.length === 0) return;
 
     if (finalize || !this.playCtx) {
-      const lastSeg = this.mirvikCaptionSegments[this.mirvikCaptionSegments.length - 1];
-      const finalDisplay = (lastSeg?.text || '').trim();
-      if (!finalDisplay) return;
+      let lastSpoken: ScheduledCaptionSegment | null = null;
+      for (let i = this.mirvikCaptionSegments.length - 1; i >= 0; i--) {
+        if (!this.mirvikCaptionSegments[i].isFiller && this.mirvikCaptionSegments[i].text) {
+          lastSpoken = this.mirvikCaptionSegments[i];
+          break;
+        }
+      }
+      if (!lastSpoken) return;
       this.emitCaption({
         speaker: 'mirvik',
         phase: 'idle',
-        fullText: finalDisplay,
-        revealedChars: finalDisplay.length,
+        fullText: lastSpoken.text,
+        revealedChars: lastSpoken.text.length,
         isStreaming: false,
       });
       return;
@@ -532,7 +627,16 @@ class GeminiFourLiveController {
       activeSeg = seg;
     }
 
-    if (!activeSeg || !activeSeg.text) return;
+    if (!activeSeg) return;
+
+    // Millisecond-exact audio-visual face synchronization: switch 3D mascot face & trigger GSAP
+    // impulse on the EXACT audio sample (`now >= activeSeg.startTime`) when each emotion chunk begins!
+    if (activeSeg.segId !== this.activePlayingSegId) {
+      this.activePlayingSegId = activeSeg.segId;
+      this.emitFacePose(activeSeg.face, activeSeg.mood);
+    }
+
+    if (activeSeg.isFiller || !activeSeg.text) return;
 
     const segDur = Math.max(0.18, activeSeg.duration);
     const elapsed = Math.max(0, now - activeSeg.startTime);
@@ -554,12 +658,179 @@ class GeminiFourLiveController {
     });
   }
 
-  private emitMood(rawMood: string) {
-    const mapped = mapOmniArchetypeToMirvikMood(rawMood);
-    this.callbacks.onMirvikMoodChange?.(mapped.mood, mapped.liveKey);
+  private emitFacePose(facePose: MirvikMood, archetypeHint: string) {
+    const liveKey = mapOmniArchetypeToMirvikMood(archetypeHint || facePose).liveKey;
+    this.callbacks.onMirvikMoodChange?.(facePose, liveKey);
     for (const sub of this.extraSubscribers) {
-      sub.onMirvikMoodChange?.(mapped.mood, mapped.liveKey);
+      sub.onMirvikMoodChange?.(facePose, liveKey);
     }
+  }
+
+  private emitMood(rawMood: string, explicitFace?: string) {
+    const mapped = mapOmniArchetypeToMirvikMood(rawMood);
+    const face = explicitFace ? resolveExplicitFacePose(explicitFace, rawMood) : mapped.mood;
+    this.callbacks.onMirvikMoodChange?.(face, mapped.liveKey);
+    for (const sub of this.extraSubscribers) {
+      sub.onMirvikMoodChange?.(face, mapped.liveKey);
+    }
+  }
+
+  private advanceAffectStateFromSpeech(
+    spokenRaw: string,
+    peakRms = 0.08,
+    durationMs = 1500
+  ): MirvikAffectState {
+    const clean = spokenRaw.replace(/\s+/g, ' ').trim();
+    const lower = clean.toLowerCase();
+    const prev = this.affectState;
+    let patience = prev.patience;
+    let mistakeStreak = prev.mistakeStreak;
+    const vocalEnergy = Math.min(
+      100,
+      Math.max(38, Math.round(52 + Math.min(0.32, peakRms) * 145))
+    );
+    let directive: MirvikAffectDirective = 'warm_hook';
+
+    const isProvoking =
+      /(tentak|kallavaram|jinni|ahmoq|boshqovoq|mazgi|aldama|yolg['‘ʻ]?on|bilmaysan|zerikarli|yo['‘ʻ]?qol|asab|baqirma|iflos|kasofat|hazillashma)/i.test(
+        lower
+      ) || peakRms >= 0.25;
+
+    const isGenuineStruggle =
+      !isProvoking &&
+      /(tushunmadim|tushunmayapman|qiyin|bilmadim|bilmayapman|chalkash|oddiyroq|yordam|charchadim|kayfiyatim\s*yo['‘ʻ]?q|o['‘ʻ]?xshamayapti)/i.test(
+        lower
+      );
+
+    const isPlayfulJoke =
+      !isProvoking &&
+      /(xaxa|haha|hazil|besh\s*emasmi|uxla|dangasa|erinchoq|eee\b|voy\b|rostdanmi|yo['‘ʻ]?g['‘ʻ]?[- ]?e)/i.test(
+        lower
+      );
+
+    const isRepeatedOrLazy =
+      clean.length > 0 &&
+      (lower === this.lastUserNormalizedText ||
+        (clean.length <= 5 && durationMs < 1100 && prev.turnCount >= 1));
+
+    if (clean) {
+      this.lastUserNormalizedText = lower;
+    }
+
+    if (isGenuineStruggle) {
+      // Instant emotional reset when student genuinely struggles: drop sarcasm, rescue warmly!
+      mistakeStreak = 0;
+      patience = Math.max(72, Math.min(95, patience + 18));
+      directive = 'gentle_rescue';
+    } else if (isProvoking) {
+      mistakeStreak += 1;
+      patience = Math.max(12, patience - 28);
+      directive = patience <= 48 ? 'sharp_roast' : 'playful_tease';
+    } else if (isRepeatedOrLazy) {
+      mistakeStreak += 1;
+      patience = Math.max(18, patience - 22);
+      directive = patience <= 36 ? 'sharp_roast' : 'exasperated_sigh';
+    } else if (isPlayfulJoke) {
+      patience = Math.max(35, patience - 6);
+      directive = patience <= 34 ? 'sharp_roast' : 'playful_tease';
+    } else {
+      // Serious / curious question -> quick cool-down back into smart charismatic buddy
+      mistakeStreak = Math.max(0, mistakeStreak - 1);
+      patience = Math.min(94, patience + (patience < 40 ? 22 : 10));
+      directive = patience < 42 ? 'playful_tease' : 'warm_hook';
+    }
+
+    this.affectState = {
+      register: 'sen',
+      patience,
+      energy: isGenuineStruggle ? 62 : isProvoking ? 96 : vocalEnergy,
+      mistakeStreak,
+      idleCount: 0,
+      turnCount: prev.turnCount + 1,
+      directive,
+    };
+    return this.affectState;
+  }
+
+  private advanceAffectStateForSystemKind(kind: VoiceTurnRequest['kind']): MirvikAffectState {
+    const prev = this.affectState;
+    if (kind === 'opening') {
+      this.affectState = createInitialAffectState();
+      return this.affectState;
+    }
+    if (kind === 'sim_ready') {
+      this.affectState = {
+        ...prev,
+        register: 'sen',
+        energy: 90,
+        idleCount: 0,
+        directive: 'hyped_eureka',
+      };
+      return this.affectState;
+    }
+    if (kind === 'user_touch') {
+      this.affectState = {
+        ...prev,
+        register: 'sen',
+        patience: Math.min(96, prev.patience + 12),
+        energy: 88,
+        idleCount: 0,
+        mistakeStreak: 0,
+        directive: 'hyped_eureka',
+      };
+      return this.affectState;
+    }
+    if (kind === 'nudge') {
+      const nextIdle = prev.idleCount + 1;
+      const nextPatience = Math.max(15, prev.patience - 24);
+      this.affectState = {
+        ...prev,
+        register: 'sen',
+        patience: nextPatience,
+        energy: nextPatience <= 35 ? 86 : 64,
+        idleCount: nextIdle,
+        mistakeStreak: prev.mistakeStreak + 1,
+        directive: nextPatience <= 35 ? 'sharp_roast' : 'exasperated_sigh',
+      };
+      return this.affectState;
+    }
+    return this.affectState;
+  }
+
+  private scheduleMicroFillerPrewarm() {
+    if (this.microFillerWarmStarted || typeof window === 'undefined') return;
+    if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+    }
+    // Quietly cache 5 short (0.5s) same-speaker Liam vocal reactions 6.5s after session opens
+    // so zero competition with opening turn, and 0ms instant vocal reaction on subsequent mic releases!
+    this.microFillerTimerId = window.setTimeout(() => {
+      this.microFillerTimerId = null;
+      if (this.intentionalClose || this.state !== 'connected') return;
+      this.microFillerWarmStarted = true;
+      void (async () => {
+        for (const spec of MICRO_FILLER_SPECS) {
+          if (this.intentionalClose || this.state !== 'connected') return;
+          if (this.microFillerCache.has(spec.directive)) continue;
+          const ac = new AbortController();
+          const buf = await this.fetchOmniVoiceAudioBuffer(spec.text, spec.mood, ac.signal, 1);
+          if (buf) {
+            this.microFillerCache.set(spec.directive, buf);
+          }
+        }
+      })();
+    }, 6500);
+  }
+
+  private playInstantSameSpeakerMicroFiller(directive: MirvikAffectDirective) {
+    if (this.speakerMuted) return;
+    const spec =
+      MICRO_FILLER_SPECS.find((s) => s.directive === directive) || MICRO_FILLER_SPECS[0];
+    // Immediate 0ms visual face reaction even before audio starts!
+    this.emitFacePose(spec.face, spec.mood);
+    const cachedBuf = this.microFillerCache.get(spec.directive);
+    if (!cachedBuf) return;
+    this.scheduleDecodedAudioBuffer(cachedBuf, '', spec.mood, spec.face, 0.14, true);
   }
 
   getState(): GeminiLiveConnectionState {
@@ -694,6 +965,8 @@ class GeminiFourLiveController {
     }
     this.scheduledSources.clear();
     this.mirvikCaptionSegments = [];
+    this.activePlayingSegId = -1;
+    this.lastScheduledArchetype = null;
     if (this.playCtx) {
       this.nextPlayTime = this.playCtx.currentTime;
     }
@@ -834,7 +1107,14 @@ class GeminiFourLiveController {
     }
   }
 
-  private scheduleDecodedAudioBuffer(audioBuf: AudioBuffer, captionText = '') {
+  private scheduleDecodedAudioBuffer(
+    audioBuf: AudioBuffer,
+    captionText = '',
+    archetype: OmniArchetype = 'friendly',
+    facePose: MirvikMood = 'friendly',
+    customPauseSec?: number,
+    isFiller = false
+  ) {
     const ctx = this.ensurePlaybackContext();
     if (!this.playGain) return;
 
@@ -849,11 +1129,15 @@ class GeminiFourLiveController {
 
     const startTime = this.nextPlayTime;
     const cleanCaption = captionText.replace(/\s+/g, ' ').trim();
-    if (cleanCaption) {
+    if (cleanCaption || isFiller) {
       this.mirvikCaptionSegments.push({
+        segId: this.nextCaptionSegId++,
         text: cleanCaption,
+        mood: archetype,
+        face: facePose,
         startTime,
         duration: audioBuf.duration,
+        isFiller,
       });
     }
 
@@ -867,8 +1151,18 @@ class GeminiFourLiveController {
       }
     };
 
+    // Natural human prosodic breath pause: 180-220ms when emotion shifts, 105ms within same mood
+    const moodShifted =
+      this.lastScheduledArchetype !== null && this.lastScheduledArchetype !== archetype;
+    this.lastScheduledArchetype = archetype;
+    const defaultGap = moodShifted ? 0.19 : 0.105;
+    const gapSec =
+      typeof customPauseSec === 'number' && Number.isFinite(customPauseSec)
+        ? Math.max(0.06, Math.min(0.32, customPauseSec))
+        : defaultGap;
+
     src.start(startTime);
-    this.nextPlayTime += audioBuf.duration + 0.07;
+    this.nextPlayTime += audioBuf.duration + gapSec;
     this.startMouthLevelLoop();
   }
 
@@ -951,7 +1245,19 @@ class GeminiFourLiveController {
     this.activeTurnAbort = ac;
     this.isGeneratingTurn = true;
     this.playbackChain = Promise.resolve();
-    this.mirvikCaptionSegments = [];
+    if (this.scheduledSources.size === 0) {
+      this.mirvikCaptionSegments = [];
+      this.activePlayingSegId = -1;
+      this.lastScheduledArchetype = null;
+    }
+
+    if (!req.skipAffectAdvance) {
+      if (req.kind === 'user_text' && req.userText) {
+        this.advanceAffectStateFromSpeech(req.userText, 0.1, 1600);
+      } else if (req.kind !== 'user_audio') {
+        this.advanceAffectStateForSystemKind(req.kind);
+      }
+    }
 
     this.emitCaption({
       speaker: 'mirvik',
@@ -1000,7 +1306,9 @@ class GeminiFourLiveController {
       if (ev.type === 'mood' && ev.mood) {
         const mapped = mapOmniArchetypeToMirvikMood(ev.mood);
         currentArchetype = mapped.archetype;
-        this.emitMood(ev.mood);
+        if (this.scheduledSources.size === 0) {
+          this.emitMood(ev.mood);
+        }
         return;
       }
 
@@ -1008,6 +1316,9 @@ class GeminiFourLiveController {
         transcribedUserText = ev.text.trim();
         if (transcribedUserText) {
           this.emitUserTranscript(transcribedUserText, true);
+          if (req.kind === 'user_audio') {
+            this.advanceAffectStateFromSpeech(transcribedUserText, 0.1, 1800);
+          }
         }
         return;
       }
@@ -1062,17 +1373,26 @@ class GeminiFourLiveController {
         const sayMood = ev.mood
           ? mapOmniArchetypeToMirvikMood(ev.mood).archetype
           : currentArchetype;
+        const sayFace = resolveExplicitFacePose(ev.face, ev.mood || sayMood);
+        const pauseAfterSec =
+          typeof ev.pauseMs === 'number' && ev.pauseMs >= 0 ? ev.pauseMs / 1000 : undefined;
+        const sayIdx = typeof ev.index === 'number' ? ev.index : 0;
+
         if (ev.mood) {
           currentArchetype = sayMood;
-          this.emitMood(ev.mood);
         }
+        // Preview face ONLY for chunk #0 while waiting for AUDIO#0 if nothing is playing yet;
+        // chunks #1..#N MUST wait for their exact WebAudio `startTime` in `syncMirvikAudioCaptionFrame`!
+        if (sayIdx === 0 && this.scheduledSources.size === 0) {
+          this.emitFacePose(sayFace, sayMood);
+        }
+
         const disp = (ev.displayText || ev.ttsText).trim();
         if (disp) {
           fullMirvikDisplay = fullMirvikDisplay ? `${fullMirvikDisplay} ${disp}` : disp;
           this.emitMirvikTranscript(fullMirvikDisplay, false);
         }
 
-        const sayIdx = typeof ev.index === 'number' ? ev.index : 0;
         let audioPromise: Promise<AudioBuffer | null>;
         if (ev.inlineAudio) {
           audioPromise = new Promise<AudioBuffer | null>((resolve) => {
@@ -1098,7 +1418,7 @@ class GeminiFourLiveController {
           ) {
             return;
           }
-          this.scheduleDecodedAudioBuffer(buf, disp);
+          this.scheduleDecodedAudioBuffer(buf, disp, sayMood, sayFace, pauseAfterSec, false);
         });
       }
     };
@@ -1112,6 +1432,8 @@ class GeminiFourLiveController {
       compactManifest: simReady ? formatCompactManifestForTurn(activeManifest) : '',
       boardParams: this.latestBoardParams,
       derivedParams: req.derivedParams || this.latestDerivedParams,
+      currentStepId: this.currentStepId,
+      affectState: this.affectState,
       remainingRegens: this.remainingRegens,
       history: this.conversationHistory.slice(-8),
       ...(req.audioBase64 ? { audioBase64: req.audioBase64, mimeType: 'audio/wav' } : {}),
@@ -1532,7 +1854,13 @@ class GeminiFourLiveController {
     void this.prewarmToken(22000);
 
     if (this.scheduledSources.size > 0 || this.isGeneratingTurn) {
-      this.interruptPlayback();
+      if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+      this.microFillerTimerId = null;
+    }
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
+    this.interruptPlayback();
       this.abortActiveTurn();
     }
 
@@ -1612,6 +1940,10 @@ class GeminiFourLiveController {
       const hasReliableInstantTranscript =
         localSpeechHint.length >= 3 && (totalMs < 2400 || wordCount >= 2);
 
+      // Update stateful Affect Machine BEFORE firing network turn & play 0ms same-speaker Liam micro-reaction!
+      const nextAffect = this.advanceAffectStateFromSpeech(localSpeechHint, peakRms, totalMs);
+      this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
+
       if (hasReliableInstantTranscript) {
         // 0ms fast path: browser `uz-UZ` SpeechRecognition already captured the words while button was held!
         // Skip 120KB+ ocean-hopping WAV upload (~3s saved!) while passing measured vocal acoustics to `qwen3.8-omni-flash`.
@@ -1628,6 +1960,7 @@ class GeminiFourLiveController {
           kind: 'user_text',
           userText: localSpeechHint,
           voiceEnergyHint,
+          skipAffectAdvance: true,
         });
       } else {
         const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
@@ -1635,6 +1968,7 @@ class GeminiFourLiveController {
         void this.runHeliumVoiceTurn({
           kind: 'user_audio',
           audioBase64: wavB64,
+          skipAffectAdvance: true,
           ...(localSpeechHint ? { speechHint: localSpeechHint } : {}),
         });
       }
@@ -1667,7 +2001,13 @@ class GeminiFourLiveController {
       this.playGain.gain.value = muted ? 0 : 1.0;
     }
     if (muted) {
-      this.interruptPlayback();
+      if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+      this.microFillerTimerId = null;
+    }
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
+    this.interruptPlayback();
     }
   }
 
@@ -1700,8 +2040,11 @@ class GeminiFourLiveController {
     this.micMuted = true;
     this.emitMicMuted(true);
 
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
     this.setState('connected');
     void this.startMicrophoneCapture();
+    this.scheduleMicroFillerPrewarm();
     void this.runHeliumVoiceTurn({ kind: 'opening' });
     return true;
   }
@@ -1751,8 +2094,11 @@ class GeminiFourLiveController {
     this.micMuted = true;
     this.emitMicMuted(true);
 
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
     this.setState('connected');
     void this.startMicrophoneCapture();
+    this.scheduleMicroFillerPrewarm();
 
     if (!suppressAutoGreeting) {
       if (initialGreetingTopic) {
@@ -1782,6 +2128,12 @@ class GeminiFourLiveController {
 
   sendTextTurn(text: string, isSystemCue = false) {
     if (this.state !== 'connected' || !text.trim()) return;
+    if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+      this.microFillerTimerId = null;
+    }
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
     this.interruptPlayback();
     this.abortActiveTurn();
     const clean = text.trim();
@@ -1817,6 +2169,12 @@ class GeminiFourLiveController {
     this.clearBridgeQuietTimer();
     if (this.state !== 'connected' || this.intentionalClose) return;
 
+    if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+      this.microFillerTimerId = null;
+    }
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
     this.interruptPlayback();
     this.abortActiveTurn();
     void this.runHeliumVoiceTurn({
@@ -1848,6 +2206,12 @@ class GeminiFourLiveController {
     this.conversationHistory = [];
     this.lastNotifiedTouchSignature = '';
 
+    if (this.microFillerTimerId !== null) {
+      window.clearTimeout(this.microFillerTimerId);
+      this.microFillerTimerId = null;
+    }
+    this.affectState = createInitialAffectState();
+    this.lastUserNormalizedText = '';
     this.interruptPlayback();
     this.stopMicrophoneCapture();
     this.mirvikCaptionSegments = [];
