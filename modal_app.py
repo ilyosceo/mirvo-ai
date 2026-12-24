@@ -27,38 +27,38 @@ EMOTION_SPECS: Dict[str, Dict[str, Any]] = {
     "friendly": {
         "wav": "/refs/ref_friendly.wav",
         "txt": "/refs/ref_friendly.txt",
-        "default_text": "Gap yo‘q jigar! Qo‘shning svarka yoqsa, uydagi chiroq pirillab o‘ynaydi-yu — nega shunaqa bo‘lishini hozir bittada ushlaymiz!",
+        "default_text": "Yo‘g‘-ey... kallangni biroz ishlatib qarasang, xatoying shundoq ko‘zingni oldida turibdi-ku! Xotirjam bo‘l, hozir o‘zim tushuntiraman.",
         "speed_mul": 1.0,
     },
     "teasing": {
         "wav": "/refs/ref_teasing.wav",
         "txt": "/refs/ref_teasing.txt",
-        "default_text": "[laughter] O‘zingdan yangi fizika kashf qilding-ku, uka! Kechasi uchgacha Instagramda rils ko‘raverib miya ham qotibdi-da, ko‘zingni och!",
+        "default_text": "Ha, bu javobni yana qayerdan olding? [laughter] Yo‘q, sening kallang bilan hali ko‘p qiynalamiz!",
         "speed_mul": 1.02,
     },
     "angry": {
         "wav": "/refs/ref_angry.wav",
         "txt": "/refs/ref_angry.txt",
-        "default_text": "Hoy shoshma, men senga tayyor javob beradigan shpargalka emasman! Orqa partada telefon titkilab o‘tirding-ku, endi bahona qilmay kallangni ishlat!",
-        "speed_mul": 1.06,
+        "default_text": "Nima?! Bir yuz qirq olti gradusmi?! Voydod! Kremniyni qovurib osh qilmoqchimisan, kallavaram?!",
+        "speed_mul": 1.04,
     },
     "deadpan": {
         "wav": "/refs/ref_deadpan.wav",
         "txt": "/refs/ref_deadpan.txt",
-        "default_text": "[sigh] Ehhh... boyagi javobingdan keyin serverim ham tutab ketdi-yu. Choyxonada osh yeb o‘tirganing yo‘q, diqqatingni bitta joyga yig‘ib eshit.",
-        "speed_mul": 0.95,
+        "default_text": "[sigh] Uff... Pfff, rostdan shunaqa deb o‘yladingmi? Yo‘g‘-ey... kallangni biroz ishlatib qarasang,",
+        "speed_mul": 0.96,
     },
     "celebrate": {
         "wav": "/refs/ref_celebrate.wav",
         "txt": "/refs/ref_celebrate.txt",
-        "default_text": "Ohooo, yashavor jigar, ana endi haqiqiy kino boshlandi! Miyang qiziganda Gentradek tortarkan-ku, eng qiyin joyini bittada urding!",
+        "default_text": "Voydod! Bo‘ldi, bahona qilma — ko‘zingni ochib qara! Hozir laboratoriyam yonib ketadi-ku!",
         "speed_mul": 1.04,
     },
     "calm": {
         "wav": "/refs/ref_calm.wav",
         "txt": "/refs/ref_calm.txt",
-        "default_text": "To‘xta, shoshilmasdan o‘ylab qara... Telefon zaryadi bir foiz qolganda qanday tejamkor rejimga o‘tsa, bu yerda ham quvvat xuddi shunday saqlanadi.",
-        "speed_mul": 0.94,
+        "default_text": "Xo‘sh... xo‘sh... haroratni nechaga qo‘yding? Xotirjam bo‘l, hozir o‘zim tushuntiraman.",
+        "speed_mul": 0.95,
     },
 }
 
@@ -304,7 +304,7 @@ def _pcm_to_mp3_96k(float_wav: Any, sample_rate: int) -> bytes:
 class MirvikOmniVoice:
     @modal.enter(snap=True)
     def load_model_and_gpu_snapshot(self):
-        """Loads OmniVoice + all 6 Liam emotion embeddings directly onto L4 VRAM and freezes GPU snapshot."""
+        """Loads OmniVoice + all 6 Farruh native Uzbek emotion embeddings directly onto L4 VRAM and freezes GPU snapshot."""
         import shutil
         import time
         import fastapi  # noqa: F401

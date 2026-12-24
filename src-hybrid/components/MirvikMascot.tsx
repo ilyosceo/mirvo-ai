@@ -218,16 +218,16 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
         if (pose === 'angry' || pose === 'shocked') {
           gsap.fromTo(
             reactionWrapRef.current,
-            { x: 0, y: 0, rotation: 0, scale: 0.92 },
+            { x: 0, y: 0, rotation: 0, scale: 0.88 },
             {
               keyframes: [
-                { x: -7, y: -3, rotation: -4, scale: 1.1, duration: 0.05 },
-                { x: 7, y: -2, rotation: 4, scale: 1.1, duration: 0.05 },
-                { x: -5, y: 0, rotation: -2.5, scale: 1.05, duration: 0.05 },
-                { x: 4, y: 0, rotation: 2, scale: 1.02, duration: 0.05 },
-                { x: 0, y: 0, rotation: 0, scale: 1, duration: 0.08 },
+                { x: -10, y: -8, rotation: -7, scale: 1.28, duration: 0.055 },
+                { x: 10, y: -7, rotation: 7, scale: 1.26, duration: 0.055 },
+                { x: -8, y: -4, rotation: -5, scale: 1.2, duration: 0.055 },
+                { x: 6, y: -3, rotation: 4, scale: 1.15, duration: 0.055 },
+                { x: 0, y: -2, rotation: 0, scale: 1.12, duration: 0.09 },
               ],
-              ease: 'power2.out',
+              ease: 'power3.out',
             }
           );
         } else if (pose === 'celebrate' || pose === 'eureka') {
@@ -289,11 +289,11 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
         const phase = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.024;
         if (pose === 'angry' || pose === 'shocked') {
           gsap.to(talkWrapRef.current, {
-            scaleY: 1 + lvl * 0.115,
-            scaleX: 1 - lvl * 0.035,
-            y: -lvl * 6.2,
-            rotation: Math.sin(phase * 1.7) * lvl * 4.6,
-            duration: 0.045,
+            scaleY: 1.06 + lvl * 0.2,
+            scaleX: 1.02 - lvl * 0.05,
+            y: -lvl * 10.5,
+            rotation: Math.sin(phase * 2.2) * (2.5 + lvl * 6.5),
+            duration: 0.04,
             ease: 'power1.out',
             overwrite: 'auto',
           });
@@ -351,12 +351,34 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
       }
     }, [isSpeaking, mouthLevel, pose]);
 
+    const isFieryExplosion = pose === 'angry' || pose === 'shocked';
+    const isMeltedGloom = pose === 'deadpan' || pose === 'sleepy';
+    const vfxIntensity = isSpeaking ? Math.max(0.45, Math.min(1, mouthLevel * 1.35)) : 0.65;
+
     return (
       <div
         ref={rootRef}
         style={{ width: size, height: size }}
         className="relative shrink-0 flex items-center justify-center select-none overflow-visible"
       >
+        <style>{`
+          @keyframes mirvikFlameDance {
+            0%, 100% { transform: translateY(0px) scale(1) rotate(-2deg); }
+            50% { transform: translateY(-5px) scale(1.12, 1.22) rotate(2.5deg); }
+          }
+          @keyframes mirvikSteamLeft {
+            0% { transform: translate(0px, 0px) scale(0.55); opacity: 0.92; }
+            100% { transform: translate(-18px, -16px) scale(1.25); opacity: 0; }
+          }
+          @keyframes mirvikSteamRight {
+            0% { transform: translate(0px, 0px) scale(0.55); opacity: 0.92; }
+            100% { transform: translate(18px, -16px) scale(1.25); opacity: 0; }
+          }
+          @keyframes mirvikGloomDrip {
+            0%, 100% { transform: translateY(0px) scale(1, 0.96); opacity: 0.82; }
+            50% { transform: translateY(4px) scale(1.06, 0.9); opacity: 0.95; }
+          }
+        `}</style>
         <div ref={gazeWrapRef} style={{ willChange: 'transform' }} className="w-full h-full">
           <div ref={floatWrapRef} style={{ willChange: 'transform' }} className="w-full h-full">
             <div
@@ -369,6 +391,77 @@ export const MirvikMascot: React.FC<MirvikMascotProps> = React.memo(
                 style={{ willChange: 'transform' }}
                 className="relative w-full h-full flex items-center justify-center"
               >
+                {/* 0->100 Fiery Rage/Shock Aura + Animated Head Flames + Steam Puffs */}
+                {isFieryExplosion && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        opacity: 0.55 + vfxIntensity * 0.4,
+                        transform: `scale(${1.08 + vfxIntensity * 0.22})`,
+                      }}
+                      className="pointer-events-none absolute -inset-2.5 rounded-full bg-[radial-gradient(circle,rgba(239,68,68,0.52)_0%,rgba(249,115,22,0.28)_52%,rgba(239,68,68,0)_76%)] blur-[3px]"
+                    />
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 120 90"
+                      className="pointer-events-none absolute -top-[42%] left-1/2 -translate-x-1/2 w-[124%] h-[88%] overflow-visible z-10"
+                    >
+                      <g style={{ transformOrigin: '60px 68px', animation: 'mirvikFlameDance 0.24s ease-in-out infinite' }}>
+                        <path
+                          d="M34 68 C26 50, 35 30, 44 18 C45 31, 52 25, 60 6 C68 24, 75 29, 77 17 C87 30, 94 50, 85 68 Z"
+                          fill="#EF4444"
+                          opacity="0.95"
+                        />
+                        <path
+                          d="M42 68 C38 54, 44 38, 51 29 C53 38, 57 33, 60 18 C65 32, 69 37, 71 28 C78 38, 82 54, 77 68 Z"
+                          fill="#F97316"
+                        />
+                        <path
+                          d="M49 68 C47 58, 52 46, 56 40 C58 45, 60 41, 61 31 C64 41, 67 44, 68 39 C72 47, 73 58, 70 68 Z"
+                          fill="#FACC15"
+                        />
+                      </g>
+                      {/* Left & Right Ear Steam Puffs */}
+                      <g style={{ animation: 'mirvikSteamLeft 0.52s ease-out infinite' }}>
+                        <circle cx="20" cy="60" r="6.5" fill="#FFFFFF" opacity="0.92" />
+                        <circle cx="13" cy="56" r="5" fill="#F1F5F9" opacity="0.88" />
+                        <circle cx="24" cy="53" r="4.5" fill="#FFFFFF" opacity="0.85" />
+                      </g>
+                      <g style={{ animation: 'mirvikSteamRight 0.52s ease-out infinite 0.14s' }}>
+                        <circle cx="100" cy="60" r="6.5" fill="#FFFFFF" opacity="0.92" />
+                        <circle cx="107" cy="56" r="5" fill="#F1F5F9" opacity="0.88" />
+                        <circle cx="96" cy="53" r="4.5" fill="#FFFFFF" opacity="0.85" />
+                      </g>
+                    </svg>
+                  </>
+                )}
+
+                {/* Melted Blue Exasperation Cloud on Deadpan / Sleepy */}
+                {isMeltedGloom && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-2 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.34)_0%,rgba(99,102,241,0.16)_56%,rgba(56,189,248,0)_78%)]"
+                    />
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 120 48"
+                      className="pointer-events-none absolute -top-[24%] left-1/2 -translate-x-1/2 w-[108%] h-[48%] overflow-visible z-10"
+                      style={{ animation: 'mirvikGloomDrip 1.3s ease-in-out infinite' }}
+                    >
+                      <path
+                        d="M30 30 C24 30, 20 25, 22 19 C23 14, 29 12, 34 14 C38 7, 49 5, 57 10 C64 5, 76 7, 80 14 C86 12, 93 15, 93 21 C94 27, 89 30, 82 30 Z"
+                        fill="#60A5FA"
+                        opacity="0.86"
+                      />
+                      <circle cx="44" cy="38" r="2.3" fill="#38BDF8" opacity="0.85" />
+                      <circle cx="62" cy="42" r="2.6" fill="#38BDF8" opacity="0.85" />
+                      <circle cx="76" cy="37" r="2.1" fill="#38BDF8" opacity="0.8" />
+                    </svg>
+                  </>
+                )}
+
                 {mountedPoses.map((p) => (
                   <img
                     key={p}
