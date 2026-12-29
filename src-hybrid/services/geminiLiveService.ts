@@ -822,15 +822,8 @@ class GeminiFourLiveController {
     }, 6500);
   }
 
-  private playInstantSameSpeakerMicroFiller(directive: MirvikAffectDirective) {
-    if (this.speakerMuted) return;
-    const spec =
-      MICRO_FILLER_SPECS.find((s) => s.directive === directive) || MICRO_FILLER_SPECS[0];
-    // Immediate 0ms visual face reaction even before audio starts!
-    this.emitFacePose(spec.face, spec.mood);
-    const cachedBuf = this.microFillerCache.get(spec.directive);
-    if (!cachedBuf) return;
-    this.scheduleDecodedAudioBuffer(cachedBuf, '', spec.mood, spec.face, 0.14, true);
+  private playInstantSameSpeakerMicroFiller(_directive: MirvikAffectDirective) {
+    // Template-free mode: zero canned micro-fillers!
   }
 
   getState(): GeminiLiveConnectionState {
@@ -1045,10 +1038,11 @@ class GeminiFourLiveController {
   ): Promise<AudioBuffer | null> {
     if (!ttsText.trim() || signal.aborted) return null;
 
-    // Ultra-low-latency first sentence: direct 24kHz WAV (0ms ffmpeg spawn) + 18 steps (~0.42s on L4);
-    // 2nd sentence synthesizes in parallel at full 24 steps while 1st sentence is already speaking!
+    // Variant A optimal settings verified on L4:
+    // - Chunk #0: direct 24kHz WAV (0.6ms enc, ~331ms GPU at step=8!) -> fastest possible first sound
+    // - Chunks #1+: compact MP3 64k (18-45KB, ~390ms GPU at step=10) -> zero bandwidth stall
     const fastFirst = sentenceIndex === 0;
-    const stepCount = fastFirst ? 18 : 24;
+    const stepCount = fastFirst ? 8 : 10;
     const audioFormat = fastFirst ? 'wav' : 'mp3';
 
     let rawAudioBytes: ArrayBuffer | null = null;
