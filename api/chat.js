@@ -1046,7 +1046,7 @@ function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
       topP: 0.95,
       maxOutputTokens: 650,
       thinkingConfig: {
-        thinkingLevel: 'LOW',
+        thinkingLevel: 'MINIMAL',
         includeThoughts: false,
       },
     };
