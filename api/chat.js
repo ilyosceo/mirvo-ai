@@ -1654,52 +1654,56 @@ export default async function handler(req, res) {
       remainingRegens,
     });
 
-    // PRIMARY: Gemini 4 Helium (`LOW`) via configured GEMINI_API_KEYS (best natural Uzbek, zero templates!)
-    const userParts = hasAudio
-      ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
-      : [{ text: turnPrompt }];
-    contents.push({ role: 'user', parts: userParts });
+    // PRIMARY (MAX SPEED): DashScope Singapore `qwen3.8-omni-flash` (~2ms from Vercel sin1 -> ~600-800ms 1st </SAY>, 0% 503!)
+    const dashscopeKey = String(process.env.DASHSCOPE_API_KEY || '').trim();
+    const dashscopeBase = String(
+      process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'
+    ).replace(/\/+$/, '');
 
-    const voiceTurnPayload = {
-      systemInstruction: {
-        parts: [{ text: systemPromptText }],
-      },
-      contents,
-    };
+    let opened = null;
+    if (dashscopeKey && !isPlaceholderKey(dashscopeKey)) {
+      opened = await openDashScopeVoiceStream({
+        dashscopeKey,
+        dashscopeBase,
+        systemPromptText,
+        rawHistory,
+        hasAudio,
+        audioMime,
+        rawAudio,
+        turnPrompt,
+      });
+    }
 
-    let opened = await callGeminiWithHighDemandFallback(
-      DEFAULT_GEMINI_MODEL,
-      voiceTurnPayload,
-      0.92,
-      true,
-      {
-        heliumMinimalVoice: true,
-        fallbackModels: [],
-        primaryRetryPasses: 1,
-        timeoutMs: 9000,
-      }
-    );
-
-    // Fallback ONLY if all Gemini keys are unavailable/429/503
+    // Fallback ONLY if DashScope is unavailable
     if (!opened || !opened.ok) {
-      const dashscopeKey = String(process.env.DASHSCOPE_API_KEY || '').trim();
-      const dashscopeBase = String(
-        process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'
-      ).replace(/\/+$/, '');
-      if (dashscopeKey && !isPlaceholderKey(dashscopeKey)) {
-        const dsOpened = await openDashScopeVoiceStream({
-          dashscopeKey,
-          dashscopeBase,
-          systemPromptText,
-          rawHistory,
-          hasAudio,
-          audioMime,
-          rawAudio,
-          turnPrompt,
-        });
-        if (dsOpened && dsOpened.ok) {
-          opened = dsOpened;
+      const userParts = hasAudio
+        ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
+        : [{ text: turnPrompt }];
+      contents.push({ role: 'user', parts: userParts });
+
+      const voiceTurnPayload = {
+        systemInstruction: {
+          parts: [{ text: systemPromptText }],
+        },
+        contents,
+      };
+
+      const geminiOpened = await callGeminiWithHighDemandFallback(
+        DEFAULT_GEMINI_MODEL,
+        voiceTurnPayload,
+        0.92,
+        true,
+        {
+          heliumMinimalVoice: true,
+          fallbackModels: [],
+          primaryRetryPasses: 1,
+          timeoutMs: 3500,
         }
+      );
+      if (geminiOpened && geminiOpened.ok) {
+        opened = geminiOpened;
+      } else if (!opened) {
+        opened = geminiOpened;
       }
     }
 
