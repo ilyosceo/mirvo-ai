@@ -898,10 +898,15 @@ class GeminiFourLiveController {
   }
 
   /**
-   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container right on ENTRY
-   * so first sentence synthesis takes ~0.4s with zero cold-start wait!
+   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container ONLY when ElevenLabs
+   * has fallen back to Modal (avoids burning idle GPU cost during Variant 1 live testing).
    */
+  private elevenLabsDisabledForSession = false;
+
   prewarmToken(minIntervalMs = 60000): Promise<void> {
+    if (!this.elevenLabsDisabledForSession) {
+      return Promise.resolve();
+    }
     const now = Date.now();
     if (now - this.lastWarmupAt < minIntervalMs) {
       return Promise.resolve();
@@ -1061,55 +1066,87 @@ class GeminiFourLiveController {
   ): Promise<AudioBuffer | null> {
     if (!ttsText.trim() || signal.aborted) return null;
 
-    // Variant A optimal settings verified on L4:
-    // - Chunk #0: direct 24kHz WAV (0.6ms enc, ~331ms GPU at step=8!) -> fastest possible first sound
-    // - Chunks #1+: compact MP3 64k (18-45KB, ~390ms GPU at step=10) -> zero bandwidth stall
-    const fastFirst = sentenceIndex === 0;
-    const stepCount = fastFirst ? 8 : 10;
-    const audioFormat = fastFirst ? 'wav' : 'mp3';
-
     let rawAudioBytes: ArrayBuffer | null = null;
-    try {
-      // Use `text/plain` (CORS simple request) so Chrome sends ZERO `OPTIONS` preflight round-trips!
-      const directResp = await fetch(`${MODAL_OMNIVOICE_BASE_URL}/speak`, {
-        method: 'POST',
-        mode: 'cors',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify({
-          text: ttsText,
-          mood,
-          speed: 1.0,
-          num_step: stepCount,
-          format: audioFormat,
-        }),
-        signal,
-      });
-      if (directResp.ok) {
-        rawAudioBytes = await directResp.arrayBuffer();
-      }
-    } catch {
-      if (signal.aborted) return null;
-    }
 
-    // Automatic server-proxy fallback if direct `*.modal.run` was blocked by client firewall
-    if (!rawAudioBytes && !signal.aborted) {
+    // PRIMARY (VARIANT 1): ElevenLabs v4 Turbo live acting via server proxy (keeps API key secret!)
+    if (!this.elevenLabsDisabledForSession && !signal.aborted) {
       try {
-        const fallbackResp = await fetch('/api/chat', {
+        const elResp = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            mode: 'omnivoice_tts',
+            mode: 'elevenlabs_tts',
             text: ttsText,
             mood,
-            speed: 1.0,
           }),
           signal,
         });
-        if (fallbackResp.ok) {
-          rawAudioBytes = await fallbackResp.arrayBuffer();
+        if (elResp.ok) {
+          rawAudioBytes = await elResp.arrayBuffer();
+        } else if (elResp.status === 401 || elResp.status === 402 || elResp.status === 429) {
+          // Credits exhausted or auth failed -> permanently switch this session to Modal OmniVoice fallback
+          this.elevenLabsDisabledForSession = true;
+          void this.prewarmToken(0);
         }
       } catch {
-        return null;
+        if (signal.aborted) return null;
+      }
+    }
+
+    // AUTOMATIC FALLBACK: Modal L4 OmniVoice (Farruh) if ElevenLabs is unavailable or out of credits
+    if (!rawAudioBytes && !signal.aborted) {
+      const modalSafeText = ttsText
+        .replace(/\[[^\]]{1,32}\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!modalSafeText) return null;
+
+      const fastFirst = sentenceIndex === 0;
+      const stepCount = fastFirst ? 8 : 10;
+      const audioFormat = fastFirst ? 'wav' : 'mp3';
+
+      try {
+        // Use `text/plain` (CORS simple request) so Chrome sends ZERO `OPTIONS` preflight round-trips!
+        const directResp = await fetch(`${MODAL_OMNIVOICE_BASE_URL}/speak`, {
+          method: 'POST',
+          mode: 'cors',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({
+            text: modalSafeText,
+            mood,
+            speed: 1.0,
+            num_step: stepCount,
+            format: audioFormat,
+          }),
+          signal,
+        });
+        if (directResp.ok) {
+          rawAudioBytes = await directResp.arrayBuffer();
+        }
+      } catch {
+        if (signal.aborted) return null;
+      }
+
+      // Automatic server-proxy fallback if direct `*.modal.run` was blocked by client firewall
+      if (!rawAudioBytes && !signal.aborted) {
+        try {
+          const fallbackResp = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'omnivoice_tts',
+              text: modalSafeText,
+              mood,
+              speed: 1.0,
+            }),
+            signal,
+          });
+          if (fallbackResp.ok) {
+            rawAudioBytes = await fallbackResp.arrayBuffer();
+          }
+        } catch {
+          return null;
+        }
       }
     }
 

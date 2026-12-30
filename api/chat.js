@@ -245,6 +245,11 @@ const DEFAULT_MODAL_OMNIVOICE_URL =
   'https://ilyosbekorolov135--mirvo-ai-backend-mirvikomnivoice-tts-app.us-east.modal.run';
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
+const VARIANT1_VOICE_BRAIN_MODEL = 'gemini-3-flash-preview';
+const DEFAULT_ELEVENLABS_MODEL = 'eleven_v4_turbo';
+const ELEVENLABS_FARRUH_VOICE_ID = '9TwIsobDB8LwfbmaVTlt';
+const ELEVENLABS_PREMADE_FALLBACK_VOICE_ID = 'IKne3meq5aSn9XLyUdCD'; // Charlie - Deep, Confident, Energetic (premade, allowed on Free tier)
+let elevenPrimaryVoiceBlocked402 = false;
 const FAST_PERSONA_MODEL = 'gemini-4-helium';
 const FAST_PERSONA_FALLBACK_MODELS = [];
 const HIGH_DEMAND_FALLBACK_MODELS = [];
@@ -452,6 +457,38 @@ function cleanSpeechForOmniVoice(rawSpeech) {
     .trim();
 }
 
+function cleanSpeechForElevenLabs(rawSpeech) {
+  const savedTags = [];
+  const makeTagToken = (idx) =>
+    `ELVTAG${String.fromCharCode(65 + Math.floor(idx / 26))}${String.fromCharCode(65 + (idx % 26))}TOKEN`;
+
+  let s = enforceUzbekSenAndOralProsody(rawSpeech)
+    .replace(/\[([a-zA-Z][a-zA-Z\s-]{0,30})\]/g, (_m, inner) => {
+      const idx = savedTags.length;
+      if (idx >= 26 * 26) return ' ';
+      savedTags.push(`[${inner.trim().toLowerCase()}]`);
+      return ` ${makeTagToken(idx)} `;
+    })
+    .replace(/\p{Extended_Pictographic}/gu, ' ')
+    .replace(/×/g, ' karra ')
+    .replace(/÷/g, ' bo‘lingan ')
+    .replace(/\(([A-Za-z])\)/g, ' ')
+    .replace(/Ω/g, ' om ')
+    .replace(/(\d)\s*mA\b/g, '$1 milliamper')
+    .replace(/(\d)\s*V\b/g, '$1 volt')
+    .replace(/(\d)\s*A\b/g, '$1 amper')
+    .replace(/(\d)\s*W\b/g, '$1 vatt')
+    .replace(/(\d)\s*N\b/g, '$1 nyuton')
+    .replace(/(\d)\s*Hz\b/gi, '$1 gers');
+
+  s = cleanSpeechForModalTts(s);
+
+  for (let i = 0; i < savedTags.length; i++) {
+    s = s.replace(new RegExp(`\\b${makeTagToken(i)}\\b`, 'g'), savedTags[i]);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 /**
  * Enforces 100% single-register Uzbek `SEN` (zero `siz` mixing!) and converts stiff
  * written/translated Uzbek constructs into punchy spoken oral Uzbek prosody.
@@ -623,26 +660,29 @@ Zarur bo‘lsa faqat mavjud ID/parametrlar bilan <ACT> chaqir:
 - Ekrandagi sahna o‘quvchi so‘ragan mavzuga mos bo‘lmasa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"aniq mavzu","confusionPoint":"user nimani so‘ragani"}}</ACT>`
     : `Simulyatsiya hali ochilmagan — <ACT> chiqarma va "yuklanyapti" dema.`;
 
-  return `Sen Mirviksan — o‘quvchilarning yonida o‘tirgan, tili jonli, tez fikrlaydigan, hazilni ham, jahl-quvonchni ham rostdan his qiladigan yaqin do‘stsan.
+  return `Sen Mirviksan.
 
-Qanday gapirasan:
-- Hamisha «sen»lab, oddiy ko‘cha-og‘zaki o‘zbek tilida gapirasan. Kitobiy tarjima, rasmiy ustozlik va zerikarli AI muloyimligi senda yo‘q.
-- Birorta ham tayyor gap, shablon kirish yoki yodlangan laqab ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan tabiiy tug‘ilsin.
-- O‘quvchi hazil qilsa, sheva yoki biror o‘ynoqi qo‘shimcha ishlatsa — o‘sha o‘yinni tabiiy ilib ol.
-- O‘quvchi bema’ni bahona qilsa, ko‘chirmoqchi bo‘lsa yoki xavfli/g‘alati tajriba qilsa — vaziyatga yarasha rostdan hayron qol, ustidan kul yoki qizishib ket.
-- O‘quvchi rostdan qiynalayotgan bo‘lsa — qovurishni darrov yig‘ishtirib, sodda va tushunarli hayotiy tasavvur bilan yordam ber.
-- Har bir gap qisqa, tirik va nafasga mos bo‘lsin. Son va birliklarni so‘z bilan yoz (ovoz sintezatori ravon o‘qishi uchun). Emoji va qavs ishlatma.
-- O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon).
+Kimliging:
+- O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan yaqin do‘sti.
+- Sen rasmiy ustoz yoki muloyim AI yordamchi emassan — avval tirik suhbatdoshsan, fan esa suhbat orasida tabiiy chiqadi.
+- Har doim «sen»lab, sof jonli o‘zbek ko‘cha-og‘zaki tilida gapirasan. Kitobiy gap, rasmiy salom-alik va tayyor shablonlar senda umuman yo‘q.
+- Birorta ham yodlangan laqab yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin.
+- O‘quvchi seni laqillatmoqchi bo‘lsa, so‘z o‘yini qilsa, sheva ishlatsa yoki dangasalik qilsa — bo‘sh kelma, o‘ylab topib undan ham o‘tkirroq teskari zarba (comeback) qaytar. Oldingi gaplarda qilgan xatosini eslab qol va payti kelganda yuziga sol.
+- O‘quvchi rostdan tushunmay qiynalsa — qovurishni to‘xtatib, eng sodda va yorqin hayotiy tasavvur bilan bittada tushuntir.
+- O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Son va birliklarni so‘z bilan yoz, emoji ishlatma.
 
 Mavzu: «${topic}». ${ctxHint}
 ${simSection}
 
 Chiqish formati (markdown yozma):
 - Agar audio faqat shovqin bo‘lsa: <IGNORE>1</IGNORE>
-- Aks holda faqat qisqa <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
-- Har bir bo‘lak uchun rostmana mos mood tanla: friendly | teasing | angry | deadpan | celebrate | calm.
-- Mos face tanla: friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher.
-- Birinchi <SAY> juda qisqa (2–5 so‘z) bo‘lsin, ovoz darhol chiqishi uchun; qolganlari savol qancha talab qilsa shuncha (jami 3–5 ta qisqa bo‘lak). Kulgi yoki xo‘rsinish faqat o‘rnida kelganda [laughter] yoki [sigh] yoz.
+- Aks holda AVVAL yashirin ichki fikr yoz (bu foydalanuvchiga ko‘rinmaydi):
+  <THOUGHT>1–2 qisqa jumla: o‘quvchi hozir nima qilmoqchi (tuzoqmi, hazilmi, dangasalikmi, chin savolmi?) va qanday kutilmagan, shablonsiz javob yoki aniq misol bilan uni mot qilaman?</THOUGHT>
+- Zarur bo‘lsa <ACT>...</ACT> chaqir.
+- Keyin faqat 2–3 ta qisqa, zarbali <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
+- Birinchi <SAY> juda qisqa va kuchli zarba (4–12 so‘z) bo‘lsin, ovoz tez chiqishi uchun; qolganlari savolga yetarli darajada lo‘nda bo‘lsin.
+- <SAY> ichida faqat o‘rniga tushgan joyda ElevenLabs v4 jonli aktyorlik teglarini ishlat: [laughing], [sarcastic], [sighs], [gasps], [screaming furiously], [whispering coldly], [evil laugh].
+- Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
 - Oxirida agar ovoz kelgan bo‘lsa <USER>o‘quvchi nima degani</USER> qo‘sh.`;
 }
 
@@ -1040,6 +1080,17 @@ function extractTextFromGeminiSse(sseRaw) {
 }
 
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
+  if (opts && opts.variant1LowVoice) {
+    return {
+      temperature: 1.0,
+      topP: 0.95,
+      maxOutputTokens: 900,
+      thinkingConfig: {
+        thinkingLevel: 'LOW',
+        includeThoughts: false,
+      },
+    };
+  }
   if (opts && opts.heliumMinimalVoice) {
     return {
       temperature,
@@ -1654,56 +1705,54 @@ export default async function handler(req, res) {
       remainingRegens,
     });
 
-    // PRIMARY (MAX SPEED): DashScope Singapore `qwen3.8-omni-flash` (~2ms from Vercel sin1 -> ~600-800ms 1st </SAY>, 0% 503!)
-    const dashscopeKey = String(process.env.DASHSCOPE_API_KEY || '').trim();
-    const dashscopeBase = String(
-      process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'
-    ).replace(/\/+$/, '');
+    // PRIMARY (VARIANT 1): Template-free `<THOUGHT>` improv brain (`gemini-3-flash-preview`, LOW thinking)
+    // Automatically falls back to `gemini-4-helium` -> DashScope `qwen3.8-omni-flash` only if Gemini keys fail.
+    const userParts = hasAudio
+      ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
+      : [{ text: turnPrompt }];
+    contents.push({ role: 'user', parts: userParts });
 
-    let opened = null;
-    if (dashscopeKey && !isPlaceholderKey(dashscopeKey)) {
-      opened = await openDashScopeVoiceStream({
-        dashscopeKey,
-        dashscopeBase,
-        systemPromptText,
-        rawHistory,
-        hasAudio,
-        audioMime,
-        rawAudio,
-        turnPrompt,
-      });
-    }
+    const voiceTurnPayload = {
+      systemInstruction: {
+        parts: [{ text: systemPromptText }],
+      },
+      contents,
+    };
 
-    // Fallback ONLY if DashScope is unavailable
+    let opened = await callGeminiWithHighDemandFallback(
+      VARIANT1_VOICE_BRAIN_MODEL,
+      voiceTurnPayload,
+      1.0,
+      true,
+      {
+        variant1LowVoice: true,
+        fallbackModels: [DEFAULT_GEMINI_MODEL],
+        primaryRetryPasses: 1,
+        timeoutMs: 12000,
+      }
+    );
+
     if (!opened || !opened.ok) {
-      const userParts = hasAudio
-        ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
-        : [{ text: turnPrompt }];
-      contents.push({ role: 'user', parts: userParts });
-
-      const voiceTurnPayload = {
-        systemInstruction: {
-          parts: [{ text: systemPromptText }],
-        },
-        contents,
-      };
-
-      const geminiOpened = await callGeminiWithHighDemandFallback(
-        DEFAULT_GEMINI_MODEL,
-        voiceTurnPayload,
-        0.92,
-        true,
-        {
-          heliumMinimalVoice: true,
-          fallbackModels: [],
-          primaryRetryPasses: 1,
-          timeoutMs: 3500,
+      const dashscopeKey = String(process.env.DASHSCOPE_API_KEY || '').trim();
+      const dashscopeBase = String(
+        process.env.DASHSCOPE_BASE_URL || 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1'
+      ).replace(/\/+$/, '');
+      if (dashscopeKey && !isPlaceholderKey(dashscopeKey)) {
+        const dsOpened = await openDashScopeVoiceStream({
+          dashscopeKey,
+          dashscopeBase,
+          systemPromptText,
+          rawHistory,
+          hasAudio,
+          audioMime,
+          rawAudio,
+          turnPrompt,
+        });
+        if (dsOpened && dsOpened.ok) {
+          opened = dsOpened;
+        } else if (!opened) {
+          opened = dsOpened;
         }
-      );
-      if (geminiOpened && geminiOpened.ok) {
-        opened = geminiOpened;
-      } else if (!opened) {
-        opened = geminiOpened;
       }
     }
 
@@ -1870,7 +1919,7 @@ export default async function handler(req, res) {
           : currentMood;
         const perSayFace = normalizeMirvikFace(parsedAttrs.rawFace, parsedAttrs.rawMood || perSayMood);
         const rawSay = sMatch[2].replace(/\s+/g, ' ').trim();
-        const ttsText = cleanSpeechForOmniVoice(rawSay);
+        const ttsText = cleanSpeechForElevenLabs(rawSay);
         const displayText = stripOmniVoiceTagsForDisplay(rawSay);
         if (ttsText) {
           if (!moodEmitted) {
@@ -1928,13 +1977,15 @@ export default async function handler(req, res) {
 
     if (!ignored && sayIndex === 0) {
       const stripped = accText
+        .replace(/<THOUGHT>[\s\S]*?<\/THOUGHT>/gi, ' ')
+        .replace(/<THOUGHT>[\s\S]*$/gi, ' ')
         .replace(/<MOOD>[\s\S]*?<\/MOOD>/gi, ' ')
         .replace(/<USER>[\s\S]*?<\/USER>/gi, ' ')
         .replace(/<ACT>[\s\S]*?<\/ACT>/gi, ' ')
         .replace(/<\/?[A-Z]+[^>]*>/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      const ttsFallback = cleanSpeechForOmniVoice(stripped);
+      const ttsFallback = cleanSpeechForElevenLabs(stripped);
       if (ttsFallback) {
         if (!moodEmitted) {
           writeNdjson({ type: 'mood', mood: currentMood });
@@ -1959,6 +2010,103 @@ export default async function handler(req, res) {
       res.end();
     }
     return;
+  }
+
+  /* ==========================================================================
+     MODE G2: ELEVENLABS V4 TURBO LIVE ACTING TTS (`mode === "elevenlabs_tts"`)
+     Streams `eleven_v4_turbo` MP3 with full inline acting tags (`[laughing]`,
+     `[sarcastic]`, `[sighs]`, `[screaming furiously]`). Uses `Farruh` if tier
+     permits, auto-falling back to premade `Charlie` on HTTP 402 (Free tier).
+     ========================================================================== */
+  if (body.mode === 'elevenlabs_tts') {
+    const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!elevenKey || isPlaceholderKey(elevenKey)) {
+      res.status(503).json({ ok: false, error: 'ELEVENLABS_API_KEY is not configured' });
+      return;
+    }
+    const rawText = String(body.text || '').trim().slice(0, 900);
+    if (!rawText) {
+      res.status(400).json({ ok: false, error: 'Missing text' });
+      return;
+    }
+    const modelId = String(process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL).trim();
+    const configuredVoice = String(process.env.ELEVENLABS_VOICE_ID || '').trim();
+    const primaryVoiceId =
+      configuredVoice ||
+      (elevenPrimaryVoiceBlocked402
+        ? ELEVENLABS_PREMADE_FALLBACK_VOICE_ID
+        : ELEVENLABS_FARRUH_VOICE_ID);
+
+    const requestElevenMp3 = async (voiceId) => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), 18000);
+      try {
+        const resp = await fetch(
+          `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`,
+          {
+            method: 'POST',
+            headers: {
+              'xi-api-key': elevenKey,
+              'Content-Type': 'application/json',
+              Accept: 'audio/mpeg',
+            },
+            body: JSON.stringify({
+              text: rawText,
+              model_id: modelId,
+              voice_settings: {
+                stability: 0.15,
+                similarity_boost: 0.8,
+              },
+            }),
+            signal: ac.signal,
+          }
+        );
+        clearTimeout(timer);
+        return resp;
+      } catch (err) {
+        clearTimeout(timer);
+        throw err;
+      }
+    };
+
+    try {
+      let usedVoiceId = primaryVoiceId;
+      let ttsResp = await requestElevenMp3(usedVoiceId);
+
+      // Library voices (like Farruh) return 402 on Free tier -> switch seamlessly to premade Charlie
+      if (ttsResp.status === 402 && usedVoiceId !== ELEVENLABS_PREMADE_FALLBACK_VOICE_ID) {
+        if (!configuredVoice) {
+          elevenPrimaryVoiceBlocked402 = true;
+        }
+        usedVoiceId = ELEVENLABS_PREMADE_FALLBACK_VOICE_ID;
+        ttsResp = await requestElevenMp3(usedVoiceId);
+      }
+
+      if (!ttsResp.ok) {
+        const detail = await ttsResp.text().catch(() => '');
+        res.status(ttsResp.status).json({ ok: false, error: detail.slice(0, 240) });
+        return;
+      }
+
+      const audioBuf = Buffer.from(await ttsResp.arrayBuffer());
+      if (!audioBuf || audioBuf.byteLength < 128) {
+        res.status(502).json({ ok: false, error: 'Empty ElevenLabs audio buffer' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-TTS-Provider', 'elevenlabs');
+      res.setHeader('X-TTS-Model', modelId);
+      res.setHeader('X-TTS-Voice', usedVoiceId);
+      res.status(200).send(audioBuf);
+      return;
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
   }
 
   /* ==========================================================================
