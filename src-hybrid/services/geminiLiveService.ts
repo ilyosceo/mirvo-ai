@@ -459,6 +459,11 @@ class GeminiFourLiveController {
   private lastCaptionSignature = '';
   private speechRecognition: BrowserSpeechRecognitionLike | null = null;
   private liveUserInterimText = '';
+  private liveSttEpoch = 0;
+  private liveSttTimerId: number | null = null;
+  private liveSttInFlight = false;
+  private liveSttLastTranscribedMs = 0;
+  private liveSttAbort: AbortController | null = null;
 
   // Stateful Affect Engine (hard-locked `sen` register + cumulative patience/energy/streak) + 0ms same-speaker fillers
   private affectState: MirvikAffectState = createInitialAffectState();
@@ -523,34 +528,75 @@ class GeminiFourLiveController {
     }
   }
 
+  private async requestGroqStt(
+    pcmChunks: Int16Array[],
+    topic: string,
+    timeoutMs = 2600,
+    externalSignal?: AbortSignal
+  ): Promise<string> {
+    if (pcmChunks.length === 0) return '';
+    const trimmed = trimSilenceFromPcm16Chunks(pcmChunks);
+    const wavB64 = encodePcm16ChunksToWavBase64(trimmed, 16000);
+    if (wavB64.length < 160) return '';
+
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), timeoutMs);
+    const onExtAbort = () => ac.abort();
+    externalSignal?.addEventListener('abort', onExtAbort, { once: true });
+    try {
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'stt_groq',
+          audioBase64: wavB64,
+          topic,
+        }),
+        signal: ac.signal,
+      });
+      window.clearTimeout(timer);
+      if (!resp.ok) return '';
+      const data = (await resp.json()) as { ok?: boolean; text?: string };
+      return typeof data?.text === 'string' ? data.text.replace(/\s+/g, ' ').trim() : '';
+    } catch {
+      window.clearTimeout(timer);
+      return '';
+    } finally {
+      externalSignal?.removeEventListener('abort', onExtAbort);
+    }
+  }
+
   private startBrowserSpeechRecognition() {
+    // Replaced flaky browser webkitSpeechRecognition with cross-browser live Groq Whisper polling (~700ms cadence)
     this.stopBrowserSpeechRecognition();
     if (typeof window === 'undefined') return;
-    const win = window as unknown as {
-      SpeechRecognition?: new () => BrowserSpeechRecognitionLike;
-      webkitSpeechRecognition?: new () => BrowserSpeechRecognitionLike;
-    };
-    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!SR) return;
+    const myEpoch = ++this.liveSttEpoch;
+    this.liveSttInFlight = false;
+    this.liveSttLastTranscribedMs = 0;
 
-    try {
-      const recog = new SR();
-      recog.lang = 'uz-UZ';
-      recog.continuous = true;
-      recog.interimResults = true;
-      recog.maxAlternatives = 1;
-      recog.onresult = (ev) => {
-        if (!this.isRecordingUserAudio) return;
-        let combined = '';
-        for (let i = 0; i < ev.results.length; i++) {
-          const piece = ev.results[i]?.[0]?.transcript || '';
-          if (piece) {
-            combined += piece;
-          }
+    const pollOnce = () => {
+      if (!this.isRecordingUserAudio || myEpoch !== this.liveSttEpoch) return;
+      if (this.liveSttInFlight) return;
+      if (this.manualRecordDurationMs < 520 || this.manualRecordPeakRms < 0.003) return;
+      if (this.manualRecordDurationMs - this.liveSttLastTranscribedMs < 420) return;
+
+      const snapshotChunks = this.manualRecordChunks.slice(0);
+      const snapshotMs = this.manualRecordDurationMs;
+      const { topic } = this.resolveActiveTopicAndContext();
+
+      this.liveSttInFlight = true;
+      const ac = new AbortController();
+      this.liveSttAbort = ac;
+
+      void this.requestGroqStt(snapshotChunks, topic, 2600, ac.signal).then((clean) => {
+        if (this.liveSttAbort === ac) {
+          this.liveSttAbort = null;
         }
-        const clean = combined.replace(/\s+/g, ' ').trim();
-        this.liveUserInterimText = clean;
+        this.liveSttInFlight = false;
+        if (!this.isRecordingUserAudio || myEpoch !== this.liveSttEpoch) return;
+        this.liveSttLastTranscribedMs = snapshotMs;
         if (clean) {
+          this.liveUserInterimText = clean;
           this.emitUserTranscript(clean, false);
           this.emitCaption({
             speaker: 'user',
@@ -560,32 +606,30 @@ class GeminiFourLiveController {
             isStreaming: true,
           });
         }
-      };
-      recog.onerror = () => {
-        // Silently ignore (WAV capture to Gemini Helium still handles 100% of audio)
-      };
-      recog.onend = () => {
-        if (this.speechRecognition === recog) {
-          this.speechRecognition = null;
-        }
-      };
-      this.speechRecognition = recog;
-      recog.start();
-    } catch {
-      this.speechRecognition = null;
-    }
+      });
+    };
+
+    this.liveSttTimerId = window.setInterval(pollOnce, 700);
   }
 
   private stopBrowserSpeechRecognition() {
-    if (!this.speechRecognition) return;
-    const recog = this.speechRecognition;
-    this.speechRecognition = null;
-    recog.onresult = null;
-    recog.onerror = null;
-    recog.onend = null;
-    try {
-      recog.stop();
-    } catch {
+    this.liveSttEpoch += 1;
+    if (this.liveSttTimerId !== null) {
+      window.clearInterval(this.liveSttTimerId);
+      this.liveSttTimerId = null;
+    }
+    if (this.liveSttAbort) {
+      try {
+        this.liveSttAbort.abort();
+      } catch {
+        // ignore
+      }
+      this.liveSttAbort = null;
+    }
+    this.liveSttInFlight = false;
+    if (this.speechRecognition) {
+      const recog = this.speechRecognition;
+      this.speechRecognition = null;
       try {
         recog.abort();
       } catch {
@@ -1898,9 +1942,12 @@ class GeminiFourLiveController {
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
     const localSpeechHint = this.liveUserInterimText.trim();
+    const lastTranscribedMs = this.liveSttLastTranscribedMs;
+    const mySessionEpoch = this.sessionEpoch;
 
     this.resetManualRecordBuffers();
     this.liveUserInterimText = '';
+    this.liveSttLastTranscribedMs = 0;
     this.micMuted = true;
     this.emitMicLevel(0);
     this.emitMicMuted(true);
@@ -1920,17 +1967,11 @@ class GeminiFourLiveController {
         revealedChars: 0,
         isStreaming: true,
       });
-      const wordCount = localSpeechHint ? localSpeechHint.split(/\s+/).filter(Boolean).length : 0;
-      const hasReliableInstantTranscript =
-        localSpeechHint.length >= 3 && (totalMs < 2400 || wordCount >= 2);
 
-      // Update stateful Affect Machine BEFORE firing network turn & play 0ms same-speaker Liam micro-reaction!
-      const nextAffect = this.advanceAffectStateFromSpeech(localSpeechHint, peakRms, totalMs);
-      this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
-
-      if (hasReliableInstantTranscript) {
-        // 0ms fast path: browser `uz-UZ` SpeechRecognition already captured the words while button was held!
-        // Skip 120KB+ ocean-hopping WAV upload (~3s saved!) while passing measured vocal acoustics to `qwen3.8-omni-flash`.
+      const dispatchResolvedText = (finalText: string) => {
+        const wordCount = finalText.split(/\s+/).filter(Boolean).length;
+        const nextAffect = this.advanceAffectStateFromSpeech(finalText, peakRms, totalMs);
+        this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
         const voiceEnergyHint =
           peakRms >= 0.22
             ? 'baland va emotsional ovozda'
@@ -1939,21 +1980,43 @@ class GeminiFourLiveController {
               : wordCount / Math.max(0.8, totalMs / 1000) >= 2.6
                 ? 'tez va qiziqqon ohangda'
                 : 'tabiiy jonli ovozda';
-        this.emitUserTranscript(localSpeechHint, true);
+        this.emitUserTranscript(finalText, true);
         void this.runHeliumVoiceTurn({
           kind: 'user_text',
-          userText: localSpeechHint,
+          userText: finalText,
           voiceEnergyHint,
           skipAffectAdvance: true,
         });
+      };
+
+      const isInterimFresh =
+        localSpeechHint.length >= 3 && totalMs - lastTranscribedMs <= 450;
+
+      if (isInterimFresh) {
+        // 0ms fast path: live Groq Whisper already transcribed the complete utterance while user spoke!
+        dispatchResolvedText(localSpeechHint);
       } else {
-        const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
-        const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
-        void this.runHeliumVoiceTurn({
-          kind: 'user_audio',
-          audioBase64: wavB64,
-          skipAffectAdvance: true,
-          ...(localSpeechHint ? { speechHint: localSpeechHint } : {}),
+        // One ultra-fast final Groq Whisper pass (~220ms) so the very last words are never clipped;
+        // falls back to raw WAV audio turn automatically if Groq ever fails.
+        const { topic } = this.resolveActiveTopicAndContext();
+        void this.requestGroqStt(capturedChunks, topic, 2200).then((finalStt) => {
+          if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
+            return;
+          }
+          const bestText = (finalStt || localSpeechHint).trim();
+          if (bestText.length >= 2) {
+            dispatchResolvedText(bestText);
+          } else {
+            const nextAffect = this.advanceAffectStateFromSpeech('', peakRms, totalMs);
+            this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
+            const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
+            const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
+            void this.runHeliumVoiceTurn({
+              kind: 'user_audio',
+              audioBase64: wavB64,
+              skipAffectAdvance: true,
+            });
+          }
         });
       }
     } else {

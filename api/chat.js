@@ -2013,6 +2013,84 @@ export default async function handler(req, res) {
   }
 
   /* ==========================================================================
+     MODE I: REAL-TIME GROQ WHISPER UZBEK STT (`mode === "stt_groq"`)
+     Sub-300ms Uzbek speech-to-text via `whisper-large-v3-turbo` for live
+     while-speaking captions across ALL browsers (Chrome/Safari/Firefox/iOS/Android).
+     ========================================================================== */
+  if (body.mode === 'stt_groq') {
+    const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+    if (!groqKey || isPlaceholderKey(groqKey)) {
+      res.status(503).json({ ok: false, error: 'GROQ_API_KEY is not configured' });
+      return;
+    }
+    const rawAudio = String(body.audioBase64 || '')
+      .trim()
+      .replace(/^data:[^,]+,/, '');
+    if (rawAudio.length < 120) {
+      res.status(200).json({ ok: true, text: '' });
+      return;
+    }
+    const topicHint = String(body.topic || '').trim().slice(0, 120);
+    const audioBuf = Buffer.from(rawAudio, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([audioBuf], { type: 'audio/wav' }), 'speech.wav');
+    form.append('model', 'whisper-large-v3-turbo');
+    form.append('language', 'uz');
+    form.append('response_format', 'json');
+    form.append('temperature', '0');
+    if (topicHint) {
+      form.append('prompt', `Mavzu: ${topicHint}. O‘zbek tilida jonli savol.`);
+    }
+
+    const t0 = Date.now();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 5500);
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${groqKey}`,
+          'User-Agent': 'mirvo-stt/1.0',
+        },
+        body: form,
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        const detail = await resp.text().catch(() => '');
+        res.status(resp.status).json({ ok: false, error: detail.slice(0, 200) });
+        return;
+      }
+      const data = await resp.json();
+      let cleanText = String(data?.text || '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // Filter well-known Whisper silence hallucinations
+      if (
+        /^(?:rahmat\.?|obuna\s+bo['‘ʻ]?ling\.?|thank\s+you\.?|subtitles?\s+by.*|продолжение\s+следует\.?|\.+)$/i.test(
+          cleanText
+        )
+      ) {
+        cleanText = '';
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        text: cleanText,
+        ms: Date.now() - t0,
+      });
+      return;
+    } catch (err) {
+      clearTimeout(timer);
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
+
+  /* ==========================================================================
      MODE C: GEMINI 4 LIVE EPHEMERAL AUTH TOKEN (`mode === "live_token"`)
      Mints short-lived browser WebSocket token using the 3-key sequential ring
      inside `/api/chat` (stays within Vercel Hobby 12-function limit & warm iad1!).
