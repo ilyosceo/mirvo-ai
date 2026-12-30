@@ -798,28 +798,7 @@ class GeminiFourLiveController {
   }
 
   private scheduleMicroFillerPrewarm() {
-    if (this.microFillerWarmStarted || typeof window === 'undefined') return;
-    if (this.microFillerTimerId !== null) {
-      window.clearTimeout(this.microFillerTimerId);
-    }
-    // Quietly cache 5 short (0.5s) same-speaker Liam vocal reactions 6.5s after session opens
-    // so zero competition with opening turn, and 0ms instant vocal reaction on subsequent mic releases!
-    this.microFillerTimerId = window.setTimeout(() => {
-      this.microFillerTimerId = null;
-      if (this.intentionalClose || this.state !== 'connected') return;
-      this.microFillerWarmStarted = true;
-      void (async () => {
-        for (const spec of MICRO_FILLER_SPECS) {
-          if (this.intentionalClose || this.state !== 'connected') return;
-          if (this.microFillerCache.has(spec.directive)) continue;
-          const ac = new AbortController();
-          const buf = await this.fetchOmniVoiceAudioBuffer(spec.text, spec.mood, ac.signal, 1);
-          if (buf) {
-            this.microFillerCache.set(spec.directive, buf);
-          }
-        }
-      })();
-    }, 6500);
+    // Template-free mode: never waste Modal GPU / network slots pre-fetching canned fillers!
   }
 
   private playInstantSameSpeakerMicroFiller(_directive: MirvikAffectDirective) {
@@ -1047,10 +1026,11 @@ class GeminiFourLiveController {
 
     let rawAudioBytes: ArrayBuffer | null = null;
     try {
+      // Use `text/plain` (CORS simple request) so Chrome sends ZERO `OPTIONS` preflight round-trips!
       const directResp = await fetch(`${MODAL_OMNIVOICE_BASE_URL}/speak`, {
         method: 'POST',
         mode: 'cors',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify({
           text: ttsText,
           mood,
@@ -1385,6 +1365,16 @@ class GeminiFourLiveController {
         if (disp) {
           fullMirvikDisplay = fullMirvikDisplay ? `${fullMirvikDisplay} ${disp}` : disp;
           this.emitMirvikTranscript(fullMirvikDisplay, false);
+          // Show chunk #0 text on screen at 0ms as soon as LLM emits it (never freeze on "Javob tayyorlanmoqda"!)
+          if (sayIdx === 0 && this.scheduledSources.size === 0) {
+            this.emitCaption({
+              speaker: 'mirvik',
+              phase: 'speaking',
+              fullText: disp,
+              revealedChars: disp.length,
+              isStreaming: true,
+            });
+          }
         }
 
         let audioPromise: Promise<AudioBuffer | null>;

@@ -623,7 +623,8 @@ class MirvikOmniVoice:
     @modal.asgi_app()
     def tts_app(self):
         import time as _time
-        from fastapi import FastAPI, HTTPException, Response as FastAPIResponse
+        from fastapi import FastAPI, HTTPException, Request, Response as FastAPIResponse
+        from fastapi.concurrency import run_in_threadpool
         from fastapi.middleware.cors import CORSMiddleware
         from pydantic import BaseModel
 
@@ -634,6 +635,7 @@ class MirvikOmniVoice:
             allow_credentials=False,
             allow_methods=["*"],
             allow_headers=["*"],
+            max_age=86400,
         )
 
         class DirectSpeakPayload(BaseModel):
@@ -660,19 +662,26 @@ class MirvikOmniVoice:
 
         @gpu_web.post("/speak")
         @gpu_web.post("/tts")
-        def direct_speak(payload: DirectSpeakPayload):
+        async def direct_speak(request: Request):
             t0 = _time.time()
+            raw_body = await request.body()
+            try:
+                data_obj = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception:
+                raise HTTPException(status_code=400, detail="Invalid JSON payload")
+            payload = DirectSpeakPayload(**(data_obj if isinstance(data_obj, dict) else {}))
             raw_text = (payload.text or "").strip()
             if not raw_text:
                 raise HTTPException(status_code=400, detail="Text is required")
             eff_mood = _resolve_emotion_archetype(payload.ttsMood or payload.mood or "friendly")
             out_fmt = "wav" if (payload.format or "mp3").lower() == "wav" else "mp3"
-            audio_bytes, mime = self._synthesize_encoded(
-                text=raw_text,
-                speed=float(payload.speed or 1.0),
-                num_step=int(payload.num_step or 24),
-                mood=eff_mood,
-                out_format=out_fmt,
+            audio_bytes, mime = await run_in_threadpool(
+                self._synthesize_encoded,
+                raw_text,
+                float(payload.speed or 1.0),
+                int(payload.num_step or 24),
+                eff_mood,
+                out_fmt,
             )
             if not audio_bytes:
                 raise HTTPException(status_code=502, detail="Empty audio")
