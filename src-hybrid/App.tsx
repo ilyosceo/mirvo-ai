@@ -65,6 +65,24 @@ const EMPTY_CAPTION_STATE: LiveCaptionState = {
   isStreaming: false,
 };
 
+function dedupeRecentLessonsByTopic(items: SavedMirvoLesson[]): SavedMirvoLesson[] {
+  const seen = new Set<string>();
+  const out: SavedMirvoLesson[] = [];
+  for (const item of items) {
+    const key = String(item?.topic || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[‘’ʻʼ'`]/g, '')
+      .replace(/\s+/g, ' ');
+    const dedupeKey = key || item.id;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(item);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 function inferMoodFromTutorText(text: string): MirvikMood | null {
   const lower = text.toLowerCase();
   if (/asabimni|baqirma|bezbet|kasofat|nima balo|o['‘ʻ]?ynama/i.test(lower)) {
@@ -285,8 +303,8 @@ export const App: React.FC = () => {
         void syncMirvoUserProfile(nextUser).then((prof) => {
           if (prof) setUserProfile(prof);
         });
-        void fetchRecentMirvoLessons(nextUser, 4).then((items) => {
-          setRecentLessons(items);
+        void fetchRecentMirvoLessons(nextUser, 12).then((items) => {
+          setRecentLessons(dedupeRecentLessonsByTopic(items));
         });
       } else {
         setUserProfile(null);
@@ -735,7 +753,7 @@ export const App: React.FC = () => {
             }).then((saved) => {
               if (saved) {
                 setRecentLessons((prev) =>
-                  [saved, ...prev.filter((item) => item.id !== saved.id)].slice(0, 4)
+                  dedupeRecentLessonsByTopic([saved, ...prev.filter((item) => item.id !== saved.id)])
                 );
                 setUserProfile((prev) => (prev ? { ...prev, lastTopic: topic } : prev));
               }
@@ -887,7 +905,7 @@ export const App: React.FC = () => {
               }).then((saved) => {
                 if (saved) {
                   setRecentLessons((prev) =>
-                    [saved, ...prev.filter((item) => item.id !== saved.id)].slice(0, 4)
+                    dedupeRecentLessonsByTopic([saved, ...prev.filter((item) => item.id !== saved.id)])
                   );
                 }
               });
@@ -1685,7 +1703,7 @@ export const App: React.FC = () => {
               )}
             </div>
 
-            <p className="w-full max-w-[348px] sm:max-w-[580px] text-[14.5px] sm:text-[16px] leading-[1.42] font-semibold text-[#0F2922] line-clamp-2 break-words min-h-[22px]">
+            <p className="w-full max-w-[348px] sm:max-w-[600px] text-[14.5px] sm:text-[16px] leading-[1.42] font-semibold text-[#0F2922] line-clamp-4 break-words min-h-[22px]">
               {isMicListening ? (
                 liveCaption.speaker === 'user' && liveCaption.fullText ? (
                   <>

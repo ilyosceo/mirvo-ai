@@ -489,6 +489,18 @@ function cleanSpeechForElevenLabs(rawSpeech) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+function containsNonUzbekHallucination(rawText) {
+  const s = String(rawText || '');
+  if (!s) return false;
+  // Block CJK (Chinese/Japanese/Korean), Arabic, Devanagari, Thai hallucinations
+  if (/[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F]/.test(s)) {
+    return true;
+  }
+  // Block heavy Cyrillic script drift (Uzbek output must be Latin script)
+  const cyrCount = (s.match(/[\u0400-\u04FF]/g) || []).length;
+  return cyrCount >= 8 && cyrCount > s.length * 0.25;
+}
+
 /**
  * Enforces 100% single-register Uzbek `SEN` (zero `siz` mixing!) and converts stiff
  * written/translated Uzbek constructs into punchy spoken oral Uzbek prosody.
@@ -665,23 +677,20 @@ Zarur bo‘lsa faqat mavjud ID/parametrlar bilan <ACT> chaqir:
 Kimliging:
 - O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan yaqin do‘sti.
 - Sen rasmiy ustoz yoki muloyim AI yordamchi emassan — avval tirik suhbatdoshsan, fan esa suhbat orasida tabiiy chiqadi.
-- Har doim «sen»lab, sof jonli o‘zbek ko‘cha-og‘zaki tilida gapirasan. Kitobiy gap, rasmiy salom-alik va tayyor shablonlar senda umuman yo‘q.
-- Birorta ham yodlangan laqab yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin.
-- O‘quvchi seni laqillatmoqchi bo‘lsa, so‘z o‘yini qilsa, sheva ishlatsa yoki dangasalik qilsa — bo‘sh kelma, o‘ylab topib undan ham o‘tkirroq teskari zarba (comeback) qaytar. Oldingi gaplarda qilgan xatosini eslab qol va payti kelganda yuziga sol.
-- O‘quvchi rostdan tushunmay qiynalsa — qovurishni to‘xtatib, eng sodda va yorqin hayotiy tasavvur bilan bittada tushuntir.
+- QAT’IY TIL QOIDASI: FAQAT lotin alifbosidagi sof ko‘cha-og‘zaki O‘ZBEK TILIDA «sen»lab gapirasan! Xitoy, rus (kirill), ingliz yoki boshqa tilda jumla yozish MUTLAQO TAQIQLANADI.
+- Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin.
+- O‘quvchi seni laqillatmoqchi bo‘lsa, so‘z o‘yini qilsa, sheva ishlatsa yoki dangasalik qilsa — bo‘sh kelma, undan ham o‘tkirroq teskari zarba (comeback) qaytar. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
+- O‘quvchi rostdan tushunmay qiynalsa (ayniqsa qiyin matematika/fizika savolida) — qovurishni to‘xtatib, aniq mantiq va yorqin hayotiy tasavvur bilan bittada tushuntir.
 - O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Son va birliklarni so‘z bilan yoz, emoji ishlatma.
 
 Mavzu: «${topic}». ${ctxHint}
 ${simSection}
 
-Chiqish formati (markdown yozma):
+Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
 - Agar audio faqat shovqin bo‘lsa: <IGNORE>1</IGNORE>
-- Aks holda AVVAL yashirin ichki fikr yoz (bu foydalanuvchiga ko‘rinmaydi):
-  <THOUGHT>1–2 qisqa jumla: o‘quvchi hozir nima qilmoqchi (tuzoqmi, hazilmi, dangasalikmi, chin savolmi?) va qanday kutilmagan, shablonsiz javob yoki aniq misol bilan uni mot qilaman?</THOUGHT>
-- Zarur bo‘lsa <ACT>...</ACT> chaqir.
-- Keyin faqat 2–3 ta qisqa, zarbali <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
-- Birinchi <SAY> juda qisqa va kuchli zarba (4–12 so‘z) bo‘lsin, ovoz tez chiqishi uchun; qolganlari savolga yetarli darajada lo‘nda bo‘lsin.
-- <SAY> ichida faqat o‘rniga tushgan joyda ElevenLabs v4 jonli aktyorlik teglarini ishlat: [laughing], [sarcastic], [sighs], [gasps], [screaming furiously], [whispering coldly], [evil laugh].
+- Aks holda zarur bo‘lsa <ACT>...</ACT> chaqir, keyin FAQAT 2–3 ta qisqa, zarbali <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
+- Har bir <SAY> bo‘lagi 6–16 so‘z oralig‘ida lo‘nda bo‘lsin (uzun ma’ruza yozma!). Birinchi <SAY> juda qisqa (5–11 so‘z) bo‘lsin, ovoz darhol chiqishi uchun.
+- Har bir <SAY> boshiga ohangiga mos bitta ElevenLabs v4 jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sighs], [gasps], [screaming furiously], [whispering coldly], [excited].
 - Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
 - Oxirida agar ovoz kelgan bo‘lsa <USER>o‘quvchi nima degani</USER> qo‘sh.`;
 }
@@ -1082,11 +1091,11 @@ function extractTextFromGeminiSse(sseRaw) {
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
   if (opts && opts.variant1LowVoice) {
     return {
-      temperature: 1.0,
-      topP: 0.95,
-      maxOutputTokens: 900,
+      temperature,
+      topP: 0.92,
+      maxOutputTokens: 2048,
       thinkingConfig: {
-        thinkingLevel: 'LOW',
+        thinkingLevel: 'MINIMAL',
         includeThoughts: false,
       },
     };
@@ -1722,13 +1731,13 @@ export default async function handler(req, res) {
     let opened = await callGeminiWithHighDemandFallback(
       VARIANT1_VOICE_BRAIN_MODEL,
       voiceTurnPayload,
-      1.0,
+      0.82,
       true,
       {
         variant1LowVoice: true,
         fallbackModels: [DEFAULT_GEMINI_MODEL],
         primaryRetryPasses: 1,
-        timeoutMs: 12000,
+        timeoutMs: 9000,
       }
     );
 
@@ -1862,6 +1871,7 @@ export default async function handler(req, res) {
     let actCursor = 0;
     let sayCursor = 0;
     let sayIndex = 0;
+    let hallucinationBlocked = false;
 
     const scanVoiceStream = () => {
       if (ignored) return;
@@ -1919,6 +1929,10 @@ export default async function handler(req, res) {
           : currentMood;
         const perSayFace = normalizeMirvikFace(parsedAttrs.rawFace, parsedAttrs.rawMood || perSayMood);
         const rawSay = sMatch[2].replace(/\s+/g, ' ').trim();
+        if (containsNonUzbekHallucination(rawSay)) {
+          hallucinationBlocked = true;
+          continue;
+        }
         const ttsText = cleanSpeechForElevenLabs(rawSay);
         const displayText = stripOmniVoiceTagsForDisplay(rawSay);
         if (ttsText) {
@@ -1985,7 +1999,17 @@ export default async function handler(req, res) {
         .replace(/<\/?[A-Z]+[^>]*>/gi, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      const ttsFallback = cleanSpeechForElevenLabs(stripped);
+      const isBadLang = containsNonUzbekHallucination(stripped);
+      if (isBadLang) {
+        hallucinationBlocked = true;
+      }
+      const safeFallbackRaw =
+        !isBadLang && stripped
+          ? stripped
+          : hallucinationBlocked
+            ? `[sighs] Xo‘sh, «${topic}» bo‘yicha ekranga qara — hozir hammasini bittada tushuntiraman.`
+            : '';
+      const ttsFallback = cleanSpeechForElevenLabs(safeFallbackRaw);
       if (ttsFallback) {
         if (!moodEmitted) {
           writeNdjson({ type: 'mood', mood: currentMood });
@@ -1994,7 +2018,7 @@ export default async function handler(req, res) {
           type: 'say',
           index: 0,
           mood: currentMood,
-          displayText: stripOmniVoiceTagsForDisplay(stripped) || ttsFallback,
+          displayText: stripOmniVoiceTagsForDisplay(safeFallbackRaw) || ttsFallback,
           ttsText: ttsFallback,
           inlineAudio: false,
         });
@@ -2027,6 +2051,10 @@ export default async function handler(req, res) {
     const rawText = String(body.text || '').trim().slice(0, 900);
     if (!rawText) {
       res.status(400).json({ ok: false, error: 'Missing text' });
+      return;
+    }
+    if (containsNonUzbekHallucination(rawText)) {
+      res.status(400).json({ ok: false, code: 'invalid_language', error: 'Rejected non-Uzbek hallucinated text' });
       return;
     }
     const modelId = String(process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL).trim();
@@ -2084,7 +2112,13 @@ export default async function handler(req, res) {
 
       if (!ttsResp.ok) {
         const detail = await ttsResp.text().catch(() => '');
-        res.status(ttsResp.status).json({ ok: false, error: detail.slice(0, 240) });
+        const errCode = /concurrent_limit_exceeded/i.test(detail)
+          ? 'concurrent_limit_exceeded'
+          : /quota_exceeded/i.test(detail)
+            ? 'quota_exceeded'
+            : `http_${ttsResp.status}`;
+        res.setHeader('X-TTS-Error-Code', errCode);
+        res.status(ttsResp.status).json({ ok: false, code: errCode, error: detail.slice(0, 240) });
         return;
       }
 
@@ -2117,6 +2151,10 @@ export default async function handler(req, res) {
     const rawText = String(body.text || '').trim().slice(0, 900);
     if (!rawText) {
       res.status(400).json({ ok: false, error: 'Missing text' });
+      return;
+    }
+    if (containsNonUzbekHallucination(rawText)) {
+      res.status(400).json({ ok: false, code: 'invalid_language', error: 'Rejected non-Uzbek hallucinated text' });
       return;
     }
     const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
@@ -2178,17 +2216,13 @@ export default async function handler(req, res) {
       res.status(200).json({ ok: true, text: '' });
       return;
     }
-    const topicHint = String(body.topic || '').trim().slice(0, 120);
     const audioBuf = Buffer.from(rawAudio, 'base64');
     const form = new FormData();
     form.append('file', new Blob([audioBuf], { type: 'audio/wav' }), 'speech.wav');
     form.append('model', 'whisper-large-v3-turbo');
     form.append('language', 'uz');
-    form.append('response_format', 'json');
+    form.append('response_format', 'verbose_json');
     form.append('temperature', '0');
-    if (topicHint) {
-      form.append('prompt', `Mavzu: ${topicHint}. O‘zbek tilida jonli savol.`);
-    }
 
     const t0 = Date.now();
     const ac = new AbortController();
@@ -2210,12 +2244,22 @@ export default async function handler(req, res) {
         return;
       }
       const data = await resp.json();
-      let cleanText = String(data?.text || '')
-        .replace(/\s+/g, ' ')
-        .trim();
-      // Filter well-known Whisper silence hallucinations
+      const segs = Array.isArray(data?.segments) ? data.segments : [];
+      const allNoSpeech =
+        segs.length > 0 &&
+        segs.every(
+          (seg) =>
+            (typeof seg?.no_speech_prob === 'number' && seg.no_speech_prob >= 0.62) ||
+            (typeof seg?.avg_logprob === 'number' && seg.avg_logprob <= -1.25)
+        );
+      let cleanText = allNoSpeech
+        ? ''
+        : String(data?.text || '')
+            .replace(/\s+/g, ' ')
+            .trim();
+      // Filter well-known Whisper silence hallucinations & prompt echoes
       if (
-        /^(?:rahmat\.?|obuna\s+bo['‘ʻ]?ling\.?|thank\s+you\.?|subtitles?\s+by.*|продолжение\s+следует\.?|\.+)$/i.test(
+        /^(?:mavzu:?|rahmat\.?|obuna\s+bo['‘ʻ]?ling\.?|thank\s+you\.?|subtitles?\s+by.*|продолжение\s+следует\.?|o['‘ʻ]?zbek\s+tilida\s+jonli\s+savol\.?|\.+)$/i.test(
           cleanText
         )
       ) {

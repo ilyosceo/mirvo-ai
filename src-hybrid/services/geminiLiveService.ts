@@ -577,7 +577,7 @@ class GeminiFourLiveController {
     const pollOnce = () => {
       if (!this.isRecordingUserAudio || myEpoch !== this.liveSttEpoch) return;
       if (this.liveSttInFlight) return;
-      if (this.manualRecordDurationMs < 520 || this.manualRecordPeakRms < 0.003) return;
+      if (this.manualRecordDurationMs < 520 || this.manualRecordPeakRms < 0.012) return;
       if (this.manualRecordDurationMs - this.liveSttLastTranscribedMs < 420) return;
 
       const snapshotChunks = this.manualRecordChunks.slice(0);
@@ -902,6 +902,44 @@ class GeminiFourLiveController {
    * has fallen back to Modal (avoids burning idle GPU cost during Variant 1 live testing).
    */
   private elevenLabsDisabledForSession = false;
+  private elevenInFlightCount = 0;
+  private readonly elevenMaxConcurrency = 2;
+  private elevenWaitQueue: Array<() => void> = [];
+
+  private async acquireElevenSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false;
+    if (this.elevenInFlightCount < this.elevenMaxConcurrency) {
+      this.elevenInFlightCount += 1;
+      return true;
+    }
+    return await new Promise<boolean>((resolve) => {
+      const onAbort = () => {
+        const idx = this.elevenWaitQueue.indexOf(grant);
+        if (idx >= 0) this.elevenWaitQueue.splice(idx, 1);
+        resolve(false);
+      };
+      const grant = () => {
+        signal.removeEventListener('abort', onAbort);
+        if (signal.aborted) {
+          this.releaseElevenSlot();
+          resolve(false);
+          return;
+        }
+        resolve(true);
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.elevenWaitQueue.push(grant);
+    });
+  }
+
+  private releaseElevenSlot() {
+    const next = this.elevenWaitQueue.shift();
+    if (next) {
+      next();
+    } else {
+      this.elevenInFlightCount = Math.max(0, this.elevenInFlightCount - 1);
+    }
+  }
 
   prewarmToken(minIntervalMs = 60000): Promise<void> {
     if (!this.elevenLabsDisabledForSession) {
@@ -1068,28 +1106,63 @@ class GeminiFourLiveController {
 
     let rawAudioBytes: ArrayBuffer | null = null;
 
-    // PRIMARY (VARIANT 1): ElevenLabs v4 Turbo live acting via server proxy (keeps API key secret!)
+    // PRIMARY (VARIANT 1): ElevenLabs v4 Turbo live acting via server proxy
+    // Strictly capped at 2 concurrent requests (ElevenLabs Free-Tier limit) so HTTP 429 never fires mid-turn!
     if (!this.elevenLabsDisabledForSession && !signal.aborted) {
-      try {
-        const elResp = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            mode: 'elevenlabs_tts',
-            text: ttsText,
-            mood,
-          }),
-          signal,
-        });
-        if (elResp.ok) {
-          rawAudioBytes = await elResp.arrayBuffer();
-        } else if (elResp.status === 401 || elResp.status === 402 || elResp.status === 429) {
-          // Credits exhausted or auth failed -> permanently switch this session to Modal OmniVoice fallback
-          this.elevenLabsDisabledForSession = true;
-          void this.prewarmToken(0);
+      const gotSlot = await this.acquireElevenSlot(signal);
+      if (gotSlot) {
+        try {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            if (signal.aborted) break;
+            if (attempt > 0) {
+              await new Promise<void>((resolve) => {
+                const tid = window.setTimeout(resolve, 480);
+                signal.addEventListener(
+                  'abort',
+                  () => {
+                    window.clearTimeout(tid);
+                    resolve();
+                  },
+                  { once: true }
+                );
+              });
+              if (signal.aborted) break;
+            }
+            const elResp = await fetch('/api/chat', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                mode: 'elevenlabs_tts',
+                text: ttsText,
+                mood,
+              }),
+              signal,
+            });
+            if (elResp.ok) {
+              rawAudioBytes = await elResp.arrayBuffer();
+              break;
+            }
+            const errCode = (elResp.headers.get('X-TTS-Error-Code') || '').toLowerCase();
+            if (elResp.status === 429 && errCode === 'concurrent_limit_exceeded') {
+              // Transient concurrency spike -> retry once inside slot, NEVER kill ElevenLabs for session!
+              continue;
+            }
+            if (
+              elResp.status === 401 ||
+              elResp.status === 402 ||
+              (elResp.status === 429 && errCode === 'quota_exceeded')
+            ) {
+              // Credits exhausted or auth failed -> switch this session cleanly to Modal OmniVoice fallback
+              this.elevenLabsDisabledForSession = true;
+              void this.prewarmToken(0);
+            }
+            break;
+          }
+        } catch {
+          if (signal.aborted) return null;
+        } finally {
+          this.releaseElevenSlot();
         }
-      } catch {
-        if (signal.aborted) return null;
       }
     }
 
@@ -1993,8 +2066,8 @@ class GeminiFourLiveController {
       this.state === 'connected' &&
       !this.intentionalClose &&
       capturedChunks.length > 0 &&
-      totalMs >= 160 &&
-      peakRms >= 0.0025
+      totalMs >= 200 &&
+      peakRms >= 0.012
     ) {
       // 0ms instant green turn handoff: the exact instant user releases the mic, flip left badge to green "Mirvik"!
       this.emitCaption({
