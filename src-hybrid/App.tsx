@@ -95,7 +95,7 @@ function renderTopicCategoryIcon(title: string): React.ReactNode {
   if (/(havo|shamol|bosim|gaz|atmosfera|tovush|to['‘ʻ]?lqin)/i.test(t)) {
     return <Wind className={cls} />;
   }
-  if (/(suv|sut|suyuqlik|arximed|gidro|okean|yomg['‘ʻ]?ir|qon)/i.test(t)) {
+  if (/(suv|sut|suyuqlik|arximed|gidro|okean|yomg['‘ʻ]?ir|\bqon(?:i|da|ga|ni)?\b)/i.test(t)) {
     return <Droplets className={cls} />;
   }
   if (/(om\b|elektr|tok|zanjir|kuchlanish|qarshilik|yarimo['‘ʻ]?tkazgich|kremniy|magnit|batareya)/i.test(t)) {
@@ -114,14 +114,45 @@ function renderTopicCategoryIcon(title: string): React.ReactNode {
 }
 
 const MirvoBrandMark: React.FC<{ size?: number }> = ({ size = 34 }) => (
-  <img
-    src="/icon.svg?v=3"
-    alt="Mirvo"
+  <svg
     width={size}
     height={size}
+    viewBox="0 0 64 64"
+    fill="none"
+    aria-hidden="true"
     className="rounded-[10px] shadow-[0_6px_16px_rgba(13,148,136,0.22)] shrink-0 select-none"
-    style={{ width: size, height: size }}
-  />
+  >
+    <defs>
+      <linearGradient id="mirvoHdrBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#2DD4BF" />
+        <stop offset="46%" stopColor="#0D9488" />
+        <stop offset="100%" stopColor="#0F6B64" />
+      </linearGradient>
+      <radialGradient
+        id="mirvoHdrGlow"
+        cx="0"
+        cy="0"
+        r="1"
+        gradientUnits="userSpaceOnUse"
+        gradientTransform="translate(42.5 19.5) scale(10.5)"
+      >
+        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
+        <stop offset="42%" stopColor="#CCFBF1" stopOpacity="0.48" />
+        <stop offset="100%" stopColor="#2DD4BF" stopOpacity="0" />
+      </radialGradient>
+    </defs>
+    <rect x="0" y="0" width="64" height="64" rx="16.5" fill="url(#mirvoHdrBg)" />
+    <path
+      d="M11 44.5 C15 44.5 16.5 19.5 21.5 19.5 C26.5 19.5 27.2 44.5 32 44.5 C36.8 44.5 37.5 19.5 42.5 19.5 C47.5 19.5 49 44.5 53 44.5"
+      stroke="#FFFFFF"
+      strokeOpacity="0.96"
+      strokeWidth="3.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <circle cx="42.5" cy="19.5" r="9" fill="url(#mirvoHdrGlow)" />
+    <circle cx="42.5" cy="19.5" r="3.5" fill="#FFFFFF" />
+  </svg>
 );
 
 const EMPTY_CAPTION_STATE: LiveCaptionState = {
@@ -1386,7 +1417,7 @@ export const App: React.FC = () => {
                 type="text"
                 value={inputValue}
                 onChange={(e) => handleInputChange(e.target.value)}
-                placeholder="Masalan: Om qonuni, Kvadrat tenglama, Yarimo‘tkazgich..."
+                placeholder="Mavzu yoz: Om qonuni, Kvadrat tenglama..."
                 autoComplete="off"
                 enterKeyHint="go"
                 className="flex-1 min-w-0 h-11 sm:h-12 px-3.5 sm:px-4 bg-transparent text-[15.5px] sm:text-[16px] leading-normal text-[#0F2922] placeholder:text-[#86A199] focus:outline-none"
