@@ -360,6 +360,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     const el = textareaRef.current;
     if (!el || stage !== 'ENTRY') return;
+    if (!inputValue) {
+      el.style.height = '';
+      return;
+    }
     el.style.height = 'auto';
     const maxHeight = typeof window !== 'undefined' && window.innerWidth < 640 ? 136 : 168;
     const nextHeight = Math.min(el.scrollHeight, maxHeight);
@@ -1495,10 +1499,10 @@ export const App: React.FC = () => {
                       }
                     }
                   }}
-                  placeholder="Mavzu yoz: Om qonuni, Kvadrat tenglama..."
+                  placeholder="Mavzu yoki savolingni yoz..."
                   autoComplete="off"
                   enterKeyHint="send"
-                  className="flex-1 min-w-0 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F2922] placeholder:text-[#86A199] focus:outline-none resize-none overflow-y-auto break-words"
+                  className="flex-1 min-w-0 h-11 sm:h-12 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F2922] placeholder:text-[#86A199] focus:outline-none resize-none overflow-y-auto break-words"
                 />
 
                 {inputValue.length > 0 && (
@@ -1833,7 +1837,8 @@ export const App: React.FC = () => {
                     <div
                       role="dialog"
                       aria-label="Kiritilgan to‘liq matn"
-                      className="absolute left-0 top-[calc(100%+8px)] z-50 w-[min(86vw,440px)] max-h-[42dvh] overflow-y-auto rounded-[20px] bg-white/98 backdrop-blur-xl border border-[#DCE7E3] shadow-[0_18px_46px_rgba(15,41,34,0.14)] p-4 text-left"
+                      className="fixed left-3 right-3 sm:left-5 sm:right-auto sm:w-[440px] z-50 max-h-[42dvh] overflow-y-auto rounded-[20px] bg-white/98 backdrop-blur-xl border border-[#DCE7E3] shadow-[0_18px_46px_rgba(15,41,34,0.14)] p-4 text-left"
+                      style={{ top: 'calc(max(10px, env(safe-area-inset-top)) + 48px)' }}
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0D9488]">
