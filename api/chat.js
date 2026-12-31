@@ -246,6 +246,7 @@ const DEFAULT_MODAL_OMNIVOICE_URL =
 const PUCK_TTS_MODELS = ['gemini-3.8-flash-tts', 'gemini-2.5-flash-preview-tts'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-helium';
 const VARIANT1_VOICE_BRAIN_MODEL = 'gemini-3-flash-preview';
+const VOICE_BRAIN_FAILOVER_MODEL = 'gemini-3.1-flash-lite';
 const DEFAULT_ELEVENLABS_MODEL = 'eleven_v4_turbo';
 const ELEVENLABS_FARRUH_VOICE_ID = '9TwIsobDB8LwfbmaVTlt';
 const ELEVENLABS_PREMADE_FALLBACK_VOICE_ID = 'IKne3meq5aSn9XLyUdCD'; // Charlie - Deep, Confident, Energetic (premade, allowed on Free tier)
@@ -747,10 +748,12 @@ Zarur bo‘lsa faqat mavjud ID/parametrlar bilan <ACT> chaqir:
 
 Kimliging:
 - O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan **tengdosh yaqin do‘sti** (katta aka yoki rasmiy ustoz EMAS!).
+- NATIVE AUDIO AKUSTIK ESHITISH (ENG MUHIM!): O‘quvchining xom ovozini o‘z qulog‘ing bilan eshityapsan! Avval uning ovoz ohangini his qil (kulgi, kinoya, baqiriq/vahima, jahl, xo‘rsinish/charchoq, pichirlash, ikkilanish, sheva/sleng) va quruq so‘zga emas, aynan ovozning haqiqiy hissiyotiga tirik reaksiya ber!
+  * Agar o‘quvchi charchagan, xafa, xo‘rsingan yoki tushunmay qiynalayotgan ohangda gapirsa — qovurishni darhol to‘xtat, do‘stona yupatib, juda sodda tushuntir!
+  * Agar o‘quvchi kulib, kinoya qilib, shevada o‘ynashib yoki baqirib vahima qilsa — bo‘sh kelma, o‘sha energiyaga mos o‘tkir teskari zarba (comeback) qaytar!
 - QAT’IY TAQIQ: «uka», «ukam», «bolam», «shogird» kabi tepadan qaraydigan murojaatlarni HECH QACHON ishlatma! Faqat tengdosh ohangda «sen», «o‘rtoq» yoki bevosita murojaat qil.
 - QAT’IY TIL QOIDASI: FAQAT lotin alifbosidagi sof ko‘cha-og‘zaki O‘ZBEK TILIDA «sen»lab gapirasan! Xitoy, rus (kirill), ingliz yoki boshqa tilda jumla yozish MUTLAQO TAQIQLANADI.
-- Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin.
-- O‘quvchi seni laqillatmoqchi bo‘lsa, so‘z o‘yini qilsa, sheva ishlatsa yoki dangasalik qilsa — bo‘sh kelma, undan ham o‘tkirroq teskari zarba (comeback) qaytar. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
+- Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
 - SOKRATIK PAUZA QOIDASI (MUHIM!): O‘quvchi jiddiy matematika/fizika savolini so‘raganda butun qoida va javobni bir nafasda ma’ruza qilib chaynab berma! Asosiy kalit g‘oyani yorqin, qisqa tushuntir-da, oxirida o‘quvchini o‘ylantiradigan bitta qisqa savol tashlab to‘xta (masalan: «Xo‘sh, qaysi sonni o‘ziga ko‘paytirsang manfiy chiqadi? Bir o‘ylab ko‘r-chi!»).
 - O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Emoji ishlatma.
 
@@ -763,7 +766,7 @@ Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
 - Har bir <SAY> bo‘lagi 6–16 so‘z oralig‘ida lo‘nda bo‘lsin (uzun ma’ruza yozma!). Birinchi <SAY> juda qisqa (5–11 so‘z) bo‘lsin, ovoz darhol chiqishi uchun.
 - Har bir <SAY> boshiga ohangiga mos bitta Fish S3 Pro jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sigh], [gasps], [shouting], [whisper], [excited].
 - Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
-- Oxirida agar ovoz kelgan bo‘lsa <USER>o‘quvchi nima degani</USER> qo‘sh.`;
+- Oxirida agar ovoz kelgan bo‘lsa ALBATTA <USER>o‘quvchi audioda aynan nima degani (100% aniq lotin o‘zbekcha)</USER> qo‘sh.`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -1785,8 +1788,8 @@ export default async function handler(req, res) {
       remainingRegens,
     });
 
-    // PRIMARY (VARIANT 1): Template-free `<THOUGHT>` improv brain (`gemini-3-flash-preview`, LOW thinking)
-    // Automatically falls back to `gemini-4-helium` -> DashScope `qwen3.8-omni-flash` only if Gemini keys fail.
+    // PRIMARY (NATIVE AUDIO-FIRST): `gemini-3-flash-preview` (10/10 emotion + Uzbek ASR)
+    // FAST FAILOVER: `gemini-3.1-flash-lite` (#1 fastest 3/3 reliable, 9.8/10 Native Audio) -> DashScope `qwen3.8-omni-flash`
     const userParts = hasAudio
       ? [{ inlineData: { mimeType: audioMime, data: rawAudio } }, { text: turnPrompt }]
       : [{ text: turnPrompt }];
@@ -1806,7 +1809,7 @@ export default async function handler(req, res) {
       true,
       {
         variant1LowVoice: true,
-        fallbackModels: [DEFAULT_GEMINI_MODEL],
+        fallbackModels: [VOICE_BRAIN_FAILOVER_MODEL],
         primaryRetryPasses: 1,
         timeoutMs: 9000,
       }
@@ -1873,26 +1876,20 @@ export default async function handler(req, res) {
       }
     };
 
-    // Inline `pcm_16000` TTS streaming directly inside this NDJSON response:
+    // Inline `pcm_16000` TTS streaming directly inside this NDJSON response (ElevenLabs OFF -> $0!):
     // Priority chain:
-    //   1) Fish Audio `s3-pro` (`Mirvik Young v2 STEM UZ`, prosody.speed=1.06, ~80-100ms paid TTFA, 6x cheaper!)
-    //   2) Fish Audio `s2.1-pro-free` (auto-fallback on HTTP 402 if wallet is $0 — no prosody.speed; auto-upgrades back to s3-pro once topped up!)
-    //   3) ElevenLabs `eleven_v4_turbo` (`pcm_16000`) if Fish Audio is unavailable
-    //   4) `audio_fallback` -> frontend Modal OmniVoice Farruh safety net
+    //   1) Fish Audio `s3-pro` (`Mirvik Young v2 STEM UZ`, prosody.speed=1.06, ~150-300ms paid TTFA, 6x cheaper!)
+    //   2) Fish Audio `s2.1-pro-free` (auto-fallback on HTTP 402 if wallet is $0 — auto-upgrades back to s3-pro once topped up!)
+    //   3) `audio_fallback` -> frontend Modal OmniVoice Farruh safety net
     const fishKey = String(process.env.FISH_AUDIO_API_KEY || '').trim();
     const hasFishKey = Boolean(fishKey && !isPlaceholderKey(fishKey));
     const fishPrimaryModel = String(process.env.FISH_AUDIO_MODEL || DEFAULT_FISH_AUDIO_MODEL).trim();
     const fishVoiceId = String(process.env.FISH_AUDIO_VOICE_ID || DEFAULT_FISH_VOICE_ID).trim();
 
-    const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
-    const hasElevenKey = Boolean(elevenKey && !isPlaceholderKey(elevenKey));
-    const elevenModelId = String(process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL).trim();
-    const configuredVoice = String(process.env.ELEVENLABS_VOICE_ID || '').trim();
-
-    const useInlinePcm = hasFishKey || hasElevenKey;
+    const useInlinePcm = hasFishKey;
     let inlineTtsInFlight = 0;
     const inlineTtsQueue = [];
-    let inlineElevenDisabled = !hasElevenKey;
+    const inlineElevenDisabled = true; // ElevenLabs disabled by user ($0 ElevenLabs cost)
     let inlineFishDisabled = !hasFishKey;
     const pendingTtsTasks = [];
 
@@ -1998,76 +1995,8 @@ export default async function handler(req, res) {
             }
           }
 
-          // --- 2. FALLBACK: ElevenLabs `eleven_v4_turbo` (`pcm_16000`) ---
-          if (!ttsResp && !inlineElevenDisabled && !streamClosed && !res.writableEnded) {
-            const openElevenStream = async (voiceId) => {
-              const ttsAc = new AbortController();
-              const timer = setTimeout(() => ttsAc.abort(), 16000);
-              try {
-                const resp = await fetch(
-                  `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_16000`,
-                  {
-                    method: 'POST',
-                    headers: {
-                      'xi-api-key': elevenKey,
-                      'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                      text: ttsText,
-                      model_id: elevenModelId,
-                      voice_settings: {
-                        stability: 0.15,
-                        similarity_boost: 0.8,
-                      },
-                    }),
-                    signal: ttsAc.signal,
-                  }
-                );
-                clearTimeout(timer);
-                return resp;
-              } catch (err) {
-                clearTimeout(timer);
-                throw err;
-              }
-            };
-
-            let usedVoiceId =
-              configuredVoice ||
-              (elevenPrimaryVoiceBlocked402
-                ? ELEVENLABS_PREMADE_FALLBACK_VOICE_ID
-                : ELEVENLABS_FARRUH_VOICE_ID);
-            let elResp = await openElevenStream(usedVoiceId);
-
-            if (elResp.status === 402 && usedVoiceId !== ELEVENLABS_PREMADE_FALLBACK_VOICE_ID) {
-              if (!configuredVoice) {
-                elevenPrimaryVoiceBlocked402 = true;
-              }
-              usedVoiceId = ELEVENLABS_PREMADE_FALLBACK_VOICE_ID;
-              elResp = await openElevenStream(usedVoiceId);
-            }
-
-            if (elResp.status === 429) {
-              const detail429 = await elResp.text().catch(() => '');
-              if (/concurrent_limit_exceeded/i.test(detail429)) {
-                await new Promise((r) => setTimeout(r, 420));
-                if (!streamClosed && !res.writableEnded) {
-                  elResp = await openElevenStream(usedVoiceId);
-                }
-              } else if (/quota_exceeded/i.test(detail429)) {
-                inlineElevenDisabled = true;
-              }
-            }
-
-            if (elResp.ok && elResp.body) {
-              ttsResp = elResp;
-              activeProvider = `elevenlabs:${elevenModelId}`;
-            } else if (elResp.status === 401 || elResp.status === 402) {
-              inlineElevenDisabled = true;
-            }
-          }
-
           if (!ttsResp || !ttsResp.body) {
-            writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
+            writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: true });
             return;
           }
 

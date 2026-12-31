@@ -540,296 +540,53 @@ class GeminiFourLiveController {
     }
   }
 
-  private scribeWs: WebSocket | null = null;
-  private scribeWsReady = false;
-  private scribeWsConnecting = false;
-  private scribeWsEpoch = 0;
-  private scribePendingPcmFrames: Int16Array[] = [];
-  private scribeCommitResolver: ((text: string) => void) | null = null;
-  private cachedScribeToken: string | null = null;
-  private cachedScribeTokenAt = 0;
-  private scribeTokenInFlight: Promise<string | null> | null = null;
-
-  private encodeInt16ToBase64(pcm: Int16Array): string {
-    const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-    let bin = '';
-    const step = 0x4000;
-    for (let i = 0; i < bytes.length; i += step) {
-      bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
-    }
-    return btoa(bin);
-  }
-
-  private prefetchScribeToken(): Promise<string | null> {
-    if (this.cachedScribeToken && Date.now() - this.cachedScribeTokenAt < 10 * 60 * 1000) {
-      return Promise.resolve(this.cachedScribeToken);
-    }
-    if (this.scribeTokenInFlight) return this.scribeTokenInFlight;
-    const p = (async () => {
-      try {
-        const resp = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'scribe_token' }),
-        });
-        if (!resp.ok) return null;
-        const data = (await resp.json()) as { ok?: boolean; token?: string };
-        if (data?.token) {
-          this.cachedScribeToken = data.token;
-          this.cachedScribeTokenAt = Date.now();
-          return data.token;
-        }
-        return null;
-      } catch {
-        return null;
-      } finally {
-        this.scribeTokenInFlight = null;
-      }
-    })();
-    this.scribeTokenInFlight = p;
-    return p;
-  }
-
-  private consumeScribeToken(): Promise<string | null> {
-    if (this.cachedScribeToken && Date.now() - this.cachedScribeTokenAt < 10 * 60 * 1000) {
-      const tok = this.cachedScribeToken;
-      this.cachedScribeToken = null;
-      this.cachedScribeTokenAt = 0;
-      return Promise.resolve(tok);
-    }
-    return this.prefetchScribeToken().then((tok) => {
-      if (tok && this.cachedScribeToken === tok) {
-        this.cachedScribeToken = null;
-        this.cachedScribeTokenAt = 0;
-      }
-      return tok;
-    });
-  }
-
-  private sendScribePcmChunk(pcm: Int16Array) {
-    if (!this.scribeWs || !this.scribeWsReady || this.scribeWs.readyState !== WebSocket.OPEN) {
-      return;
-    }
-    try {
-      this.scribeWs.send(
-        JSON.stringify({
-          message_type: 'input_audio_chunk',
-          audio_base_64: this.encodeInt16ToBase64(pcm),
-          commit: false,
-          sample_rate: 16000,
-        })
-      );
-    } catch {
-      // ignore send race
-    }
-  }
-
-  private ensureScribeRealtimeSocketStarted() {
-    if (this.scribeWs || this.scribeWsConnecting || !this.isRecordingUserAudio) return;
-    if (typeof WebSocket === 'undefined') return;
-
-    const myEpoch = ++this.scribeWsEpoch;
-    this.scribeWsConnecting = true;
-    this.scribeWsReady = false;
-
-    void this.consumeScribeToken().then((token) => {
-      if (!token || !this.isRecordingUserAudio || myEpoch !== this.scribeWsEpoch) {
-        this.scribeWsConnecting = false;
-        return;
-      }
-      try {
-        const wsUrl =
-          `wss://api.elevenlabs.io/v1/speech-to-text/realtime` +
-          `?token=${encodeURIComponent(token)}` +
-          `&model_id=scribe_v3_live` +
-          `&language_code=uz` +
-          `&audio_format=pcm_16000` +
-          `&commit_strategy=manual`;
-        const ws = new WebSocket(wsUrl);
-        this.scribeWs = ws;
-
-        ws.onmessage = (ev) => {
-          if (myEpoch !== this.scribeWsEpoch) return;
-          try {
-            const msg = JSON.parse(String(ev.data)) as {
-              message_type?: string;
-              text?: string;
-            };
-            if (msg.message_type === 'session_started') {
-              this.scribeWsReady = true;
-              this.scribeWsConnecting = false;
-              // Flush pre-roll buffered PCM frames so the very first syllable is never clipped!
-              const buffered = this.scribePendingPcmFrames;
-              this.scribePendingPcmFrames = [];
-              for (const frame of buffered) {
-                this.sendScribePcmChunk(frame);
-              }
-              return;
-            }
-            if (msg.message_type === 'partial_transcript') {
-              const clean = String(msg.text || '')
-                .replace(/\[[^\]]{1,48}\]/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim();
-              if (clean && this.isRecordingUserAudio) {
-                this.liveUserInterimText = clean;
-                this.liveSttLastTranscribedMs = this.manualRecordDurationMs;
-                this.emitUserTranscript(clean, false);
-                this.emitCaption({
-                  speaker: 'user',
-                  phase: 'listening',
-                  fullText: clean,
-                  revealedChars: clean.length,
-                  isStreaming: true,
-                });
-              }
-              return;
-            }
-            if (
-              msg.message_type === 'committed_transcript' ||
-              msg.message_type === 'committed_transcript_with_timestamps'
-            ) {
-              const clean = String(msg.text || '')
-                .replace(/\[[^\]]{1,48}\]/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim();
-              const resolver = this.scribeCommitResolver;
-              this.scribeCommitResolver = null;
-              if (resolver) {
-                resolver(clean);
-              }
-            }
-          } catch {
-            // ignore malformed WS frame
-          }
-        };
-
-        ws.onerror = () => {
-          if (myEpoch !== this.scribeWsEpoch) return;
-          this.scribeWsConnecting = false;
-          this.scribeWsReady = false;
-          const resolver = this.scribeCommitResolver;
-          this.scribeCommitResolver = null;
-          if (resolver) resolver('');
-        };
-
-        ws.onclose = () => {
-          if (myEpoch !== this.scribeWsEpoch) return;
-          this.scribeWs = null;
-          this.scribeWsConnecting = false;
-          this.scribeWsReady = false;
-          const resolver = this.scribeCommitResolver;
-          this.scribeCommitResolver = null;
-          if (resolver) resolver('');
-        };
-      } catch {
-        this.scribeWsConnecting = false;
-        this.scribeWs = null;
-      }
-    });
-  }
-
-  private async commitAndCloseScribeSocket(timeoutMs = 1100): Promise<string> {
-    const ws = this.scribeWs;
-    if (!ws || !this.scribeWsReady || ws.readyState !== WebSocket.OPEN) {
-      this.closeScribeSocketImmediate();
-      return '';
-    }
-    const committed = await new Promise<string>((resolve) => {
-      const tid = window.setTimeout(() => {
-        if (this.scribeCommitResolver === finish) {
-          this.scribeCommitResolver = null;
-        }
-        resolve('');
-      }, timeoutMs);
-      const finish = (txt: string) => {
-        window.clearTimeout(tid);
-        resolve(txt);
-      };
-      this.scribeCommitResolver = finish;
-      try {
-        ws.send(
-          JSON.stringify({
-            message_type: 'input_audio_chunk',
-            audio_base_64: '',
-            commit: true,
-            sample_rate: 16000,
-          })
-        );
-      } catch {
-        finish('');
-      }
-    });
-    this.closeScribeSocketImmediate();
-    // Quietly replenish single-use token for next button press ($0 until WS opens!)
-    void this.prefetchScribeToken();
-    return committed;
-  }
-
   private closeScribeSocketImmediate() {
-    this.scribeWsEpoch += 1;
-    this.scribeWsReady = false;
-    this.scribeWsConnecting = false;
-    this.scribePendingPcmFrames = [];
-    const resolver = this.scribeCommitResolver;
-    this.scribeCommitResolver = null;
-    if (resolver) resolver('');
-    if (this.scribeWs) {
-      const ws = this.scribeWs;
-      this.scribeWs = null;
-      try {
-        ws.onclose = null;
-        ws.onerror = null;
-        ws.onmessage = null;
-        ws.close();
-      } catch {
-        // ignore
-      }
-    }
-  }
-
-  private async requestElevenLabsScribeStt(
-    pcmChunks: Int16Array[],
-    timeoutMs = 5500,
-    externalSignal?: AbortSignal
-  ): Promise<string> {
-    if (pcmChunks.length === 0) return '';
-    const trimmed = trimSilenceFromPcm16Chunks(pcmChunks);
-    const wavB64 = encodePcm16ChunksToWavBase64(trimmed, 16000);
-    if (wavB64.length < 160) return '';
-
-    const ac = new AbortController();
-    const timer = window.setTimeout(() => ac.abort(), timeoutMs);
-    const onExtAbort = () => ac.abort();
-    externalSignal?.addEventListener('abort', onExtAbort, { once: true });
-    try {
-      const resp = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: 'stt_elevenlabs',
-          audioBase64: wavB64,
-        }),
-        signal: ac.signal,
-      });
-      window.clearTimeout(timer);
-      if (!resp.ok) return '';
-      const data = (await resp.json()) as { ok?: boolean; text?: string };
-      return typeof data?.text === 'string' ? data.text.replace(/\s+/g, ' ').trim() : '';
-    } catch {
-      window.clearTimeout(timer);
-      return '';
-    } finally {
-      externalSignal?.removeEventListener('abort', onExtAbort);
-    }
+    // ElevenLabs Scribe disabled — Native Audio-First sends raw 16kHz audio directly to Gemini
   }
 
   private startBrowserSpeechRecognition() {
-    // Live ElevenLabs `scribe_v3_live` WebSocket STT:
-    // Opens lazily on first spoken syllable (rms >= 0.010) so silent mic taps bill $0!
+    // Zero-cost browser SpeechRecognition preview ONLY for live visual caption while holding mic;
+    // Gemini Native Audio ALWAYS receives the raw 16kHz voice waveform on release ($0 STT cost!).
     this.stopBrowserSpeechRecognition();
-    this.scribePendingPcmFrames = [];
-    void this.prefetchScribeToken();
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => BrowserSpeechRecognitionLike;
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    try {
+      const recog = new Ctor();
+      recog.lang = 'uz-UZ';
+      recog.continuous = true;
+      recog.interimResults = true;
+      recog.onresult = (event) => {
+        if (!this.isRecordingUserAudio) return;
+        let combined = '';
+        for (let i = 0; i < event.results.length; i++) {
+          combined += event.results[i]?.[0]?.transcript || '';
+        }
+        const clean = combined.replace(/\s+/g, ' ').trim();
+        if (clean) {
+          this.liveUserInterimText = clean;
+          this.emitUserTranscript(clean, false);
+          this.emitCaption({
+            speaker: 'user',
+            phase: 'listening',
+            fullText: clean,
+            revealedChars: clean.length,
+            isStreaming: true,
+          });
+        }
+      };
+      recog.onerror = () => {
+        // Silent no-op: raw 16kHz WAV always goes directly to Gemini Native Audio
+      };
+      this.speechRecognition = recog;
+      recog.start();
+    } catch {
+      this.speechRecognition = null;
+    }
   }
 
   private stopBrowserSpeechRecognition() {
@@ -1118,48 +875,10 @@ class GeminiFourLiveController {
   }
 
   /**
-   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container ONLY when ElevenLabs
-   * has fallen back to Modal (avoids burning idle GPU cost during Variant 1 live testing).
+   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container ONLY when Fish Audio
+   * inline PCM has fallen back to Modal (avoids burning idle GPU cost during normal sessions).
    */
   private elevenLabsDisabledForSession = false;
-  private elevenInFlightCount = 0;
-  private readonly elevenMaxConcurrency = 2;
-  private elevenWaitQueue: Array<() => void> = [];
-
-  private async acquireElevenSlot(signal: AbortSignal): Promise<boolean> {
-    if (signal.aborted) return false;
-    if (this.elevenInFlightCount < this.elevenMaxConcurrency) {
-      this.elevenInFlightCount += 1;
-      return true;
-    }
-    return await new Promise<boolean>((resolve) => {
-      const onAbort = () => {
-        const idx = this.elevenWaitQueue.indexOf(grant);
-        if (idx >= 0) this.elevenWaitQueue.splice(idx, 1);
-        resolve(false);
-      };
-      const grant = () => {
-        signal.removeEventListener('abort', onAbort);
-        if (signal.aborted) {
-          this.releaseElevenSlot();
-          resolve(false);
-          return;
-        }
-        resolve(true);
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-      this.elevenWaitQueue.push(grant);
-    });
-  }
-
-  private releaseElevenSlot() {
-    const next = this.elevenWaitQueue.shift();
-    if (next) {
-      next();
-    } else {
-      this.elevenInFlightCount = Math.max(0, this.elevenInFlightCount - 1);
-    }
-  }
 
   prewarmToken(minIntervalMs = 60000): Promise<void> {
     if (!this.elevenLabsDisabledForSession) {
@@ -1326,67 +1045,8 @@ class GeminiFourLiveController {
 
     let rawAudioBytes: ArrayBuffer | null = null;
 
-    // PRIMARY (VARIANT 1): ElevenLabs v4 Turbo live acting via server proxy
-    // Strictly capped at 2 concurrent requests (ElevenLabs Free-Tier limit) so HTTP 429 never fires mid-turn!
-    if (!this.elevenLabsDisabledForSession && !signal.aborted) {
-      const gotSlot = await this.acquireElevenSlot(signal);
-      if (gotSlot) {
-        try {
-          for (let attempt = 0; attempt < 2; attempt++) {
-            if (signal.aborted) break;
-            if (attempt > 0) {
-              await new Promise<void>((resolve) => {
-                const tid = window.setTimeout(resolve, 480);
-                signal.addEventListener(
-                  'abort',
-                  () => {
-                    window.clearTimeout(tid);
-                    resolve();
-                  },
-                  { once: true }
-                );
-              });
-              if (signal.aborted) break;
-            }
-            const elResp = await fetch('/api/chat', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                mode: 'elevenlabs_tts',
-                text: ttsText,
-                mood,
-              }),
-              signal,
-            });
-            if (elResp.ok) {
-              rawAudioBytes = await elResp.arrayBuffer();
-              break;
-            }
-            const errCode = (elResp.headers.get('X-TTS-Error-Code') || '').toLowerCase();
-            if (elResp.status === 429 && errCode === 'concurrent_limit_exceeded') {
-              // Transient concurrency spike -> retry once inside slot, NEVER kill ElevenLabs for session!
-              continue;
-            }
-            if (
-              elResp.status === 401 ||
-              elResp.status === 402 ||
-              (elResp.status === 429 && errCode === 'quota_exceeded')
-            ) {
-              // Credits exhausted or auth failed -> switch this session cleanly to Modal OmniVoice fallback
-              this.elevenLabsDisabledForSession = true;
-              void this.prewarmToken(0);
-            }
-            break;
-          }
-        } catch {
-          if (signal.aborted) return null;
-        } finally {
-          this.releaseElevenSlot();
-        }
-      }
-    }
-
-    // AUTOMATIC FALLBACK: Modal L4 OmniVoice (Farruh) if ElevenLabs is unavailable or out of credits
+    // AUTOMATIC FALLBACK: Modal L4 OmniVoice (Farruh) ONLY if Fish Audio inline PCM was unavailable
+    // (ElevenLabs TTS is disabled -> $0 ElevenLabs cost!)
     if (!rawAudioBytes && !signal.aborted) {
       const modalSafeText = ttsText
         .replace(/\[[^\]]{1,32}\]/g, ' ')
@@ -2348,19 +2008,6 @@ class GeminiFourLiveController {
             this.manualRecordPeakRms = rms;
           }
 
-          // Stream live PCM to ElevenLabs `scribe_v3_live` once voice energy crosses silence floor
-          if (this.scribeWsReady) {
-            this.sendScribePcmChunk(pcm16);
-          } else {
-            this.scribePendingPcmFrames.push(pcm16);
-            if (this.scribePendingPcmFrames.length > 40) {
-              this.scribePendingPcmFrames.shift();
-            }
-            if (this.manualRecordPeakRms >= 0.01) {
-              this.ensureScribeRealtimeSocketStarted();
-            }
-          }
-
           // Safety cap: auto-send if user leaves mic open continuously for 25s
           if (this.manualRecordDurationMs >= 25000) {
             this.finishManualRecordingAndSend();
@@ -2500,10 +2147,6 @@ class GeminiFourLiveController {
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
     const localSpeechHint = this.liveUserInterimText.trim();
-    const mySessionEpoch = this.sessionEpoch;
-    const hasOpenScribeWs = Boolean(
-      this.scribeWs && this.scribeWsReady && this.scribeWs.readyState === WebSocket.OPEN
-    );
 
     this.resetManualRecordBuffers();
     this.liveUserInterimText = '';
@@ -2528,61 +2171,18 @@ class GeminiFourLiveController {
         isStreaming: true,
       });
 
-      const dispatchResolvedText = (finalText: string) => {
-        const wordCount = finalText.split(/\s+/).filter(Boolean).length;
-        const nextAffect = this.advanceAffectStateFromSpeech(finalText, peakRms, totalMs);
-        this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
-        const voiceEnergyHint =
-          peakRms >= 0.22
-            ? 'baland va emotsional ovozda'
-            : peakRms <= 0.035
-              ? 'past va sokin ovozda'
-              : wordCount / Math.max(0.8, totalMs / 1000) >= 2.6
-                ? 'tez va qiziqqon ohangda'
-                : 'tabiiy jonli ovozda';
-        this.emitUserTranscript(finalText, true);
-        void this.runHeliumVoiceTurn({
-          kind: 'user_text',
-          userText: finalText,
-          voiceEnergyHint,
-          skipAffectAdvance: true,
-        });
-      };
-
-      void (async () => {
-        // 1. Primary (~240ms): commit open ElevenLabs `scribe_v3_live` WebSocket session
-        let finalTranscript = hasOpenScribeWs ? await this.commitAndCloseScribeSocket(1100) : '';
-        if (!hasOpenScribeWs) {
-          this.closeScribeSocketImmediate();
-        }
-        if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
-          return;
-        }
-        if (!finalTranscript && localSpeechHint.length >= 2) {
-          finalTranscript = localSpeechHint;
-        }
-        // 2. Fallback: HTTP ElevenLabs `scribe_v3` if WS had not finished connecting yet
-        if (!finalTranscript) {
-          finalTranscript = await this.requestElevenLabsScribeStt(capturedChunks, 5500);
-        }
-        if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
-          return;
-        }
-        const bestText = finalTranscript.trim();
-        if (bestText.length >= 2) {
-          dispatchResolvedText(bestText);
-        } else {
-          const nextAffect = this.advanceAffectStateFromSpeech('', peakRms, totalMs);
-          this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
-          const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
-          const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
-          void this.runHeliumVoiceTurn({
-            kind: 'user_audio',
-            audioBase64: wavB64,
-            skipAffectAdvance: true,
-          });
-        }
-      })();
+      // ZERO-LOSS NATIVE AUDIO-FIRST (0ms STT wait, $0 ElevenLabs):
+      // Send raw 16kHz WAV directly to Gemini 3 Flash so Mirvik hears real emotion, sarcasm, laughter, anger, whispers & Uzbek dialect!
+      const nextAffect = this.advanceAffectStateFromSpeech(localSpeechHint, peakRms, totalMs);
+      this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
+      const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
+      const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
+      void this.runHeliumVoiceTurn({
+        kind: 'user_audio',
+        audioBase64: wavB64,
+        speechHint: localSpeechHint || undefined,
+        skipAffectAdvance: true,
+      });
     } else {
       this.closeScribeSocketImmediate();
       this.emitCaption({
