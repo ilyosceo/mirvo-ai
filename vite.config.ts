@@ -49,30 +49,30 @@ export default defineConfig({
       ],
       manifest: {
         id: '/',
-        name: 'Mirvo AI — Interaktiv Doska',
-        short_name: 'Mirvo AI',
+        name: 'Mirvo — Jonli AI Dars',
+        short_name: 'Mirvo',
         description:
-          "O'zbek tilidagi interaktiv 2D/3D vizual doska, ovozli ustoz va videodan dars yaratish muhiti.",
-        theme_color: '#F5F5F7',
-        background_color: '#F5F5F7',
+          "Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya qurib jonli o‘zbekcha ovozda tushuntiradi.",
+        theme_color: '#FAF8F5',
+        background_color: '#FAF8F5',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: '/pwa-192x192.png?v=3',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-512x512.png',
+            src: '/pwa-512x512.png?v=3',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-maskable-512x512.png',
+            src: '/pwa-maskable-512x512.png?v=3',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

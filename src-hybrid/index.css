@@ -21,10 +21,23 @@ body,
 .mirvo-entry-shell {
   min-height: 100dvh;
   overscroll-behavior-y: auto;
-  padding-top: max(64px, calc(env(safe-area-inset-top) + 52px));
-  padding-bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
-  padding-left: max(14px, env(safe-area-inset-left));
-  padding-right: max(14px, env(safe-area-inset-right));
+  background-color: #FAF8F5;
+  background-image:
+    radial-gradient(85% 48% at 50% 0%, rgba(204, 251, 241, 0.42) 0%, rgba(250, 248, 245, 0) 70%),
+    radial-gradient(rgba(15, 41, 34, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+  padding-top: 0;
+  padding-bottom: max(28px, calc(env(safe-area-inset-bottom) + 18px));
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.mirvo-paper-grid {
+  background-color: #FAF8F5;
+  background-image:
+    radial-gradient(85% 48% at 50% 0%, rgba(204, 251, 241, 0.42) 0%, rgba(250, 248, 245, 0) 70%),
+    radial-gradient(rgba(15, 41, 34, 0.065) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
 }
 
 .mirvo-live-stage {
@@ -47,36 +60,36 @@ body,
   -webkit-touch-callout: none;
 }
 
-/* 60-30-10 Tactile 10% 3D Coral-Red CTA & Hardware Orb */
+/* 60-30-10 Tactile 10% 3D Coral-Red CTA & Hardware Orb (#F04E37) */
 .mirvo-cta-3d {
-  background: linear-gradient(180deg, #FF5E4F 0%, #FF4D3D 54%, #DC2626 100%);
+  background: linear-gradient(180deg, #F6614A 0%, #F04E37 54%, #DC3B24 100%);
   box-shadow:
-    0 12px 28px rgba(255, 77, 61, 0.34),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -2px 0 rgba(153, 27, 27, 0.32);
+    0 10px 24px rgba(240, 78, 55, 0.3),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.38),
+    inset 0 -2px 0 rgba(153, 27, 27, 0.28);
 }
 
 .mirvo-orb-3d {
-  background: radial-gradient(circle at 32% 24%, #FF786B 0%, #FF4D3D 52%, #C81E1E 100%);
+  background: radial-gradient(circle at 32% 24%, #FF7864 0%, #F04E37 54%, #C9311C 100%);
   box-shadow:
-    0 14px 32px rgba(255, 77, 61, 0.38),
-    inset 0 2px 3px rgba(255, 255, 255, 0.48),
-    inset 0 -4px 8px rgba(127, 29, 29, 0.34);
+    0 14px 30px rgba(240, 78, 55, 0.34),
+    inset 0 2px 3px rgba(255, 255, 255, 0.44),
+    inset 0 -4px 8px rgba(127, 29, 29, 0.3);
 }
 
 .mirvo-orb-3d--active {
-  background: radial-gradient(circle at 32% 24%, #FF867A 0%, #FF3B30 52%, #B91C1C 100%);
+  background: radial-gradient(circle at 32% 24%, #FF8472 0%, #E53E28 54%, #B91C1C 100%);
   box-shadow:
-    0 16px 38px rgba(220, 38, 38, 0.5),
-    inset 0 2px 4px rgba(255, 255, 255, 0.52),
-    inset 0 -4px 8px rgba(127, 29, 29, 0.4);
+    0 16px 36px rgba(229, 62, 40, 0.46),
+    inset 0 2px 4px rgba(255, 255, 255, 0.48),
+    inset 0 -4px 8px rgba(127, 29, 29, 0.38);
 }
 
 @media (min-width: 640px) {
   .mirvo-entry-shell {
-    padding-top: max(72px, calc(env(safe-area-inset-top) + 56px));
-    padding-left: max(20px, env(safe-area-inset-left));
-    padding-right: max(20px, env(safe-area-inset-right));
+    padding-top: 0;
+    padding-left: 0;
+    padding-right: 0;
   }
 }
 

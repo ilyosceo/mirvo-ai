@@ -3,11 +3,19 @@ import './index.css';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
+  Atom,
+  Calculator,
+  Compass,
+  Droplets,
   History,
+  Leaf,
   LogOut,
   Mic,
   RefreshCw,
+  Wind,
+  Zap,
 } from 'lucide-react';
 import {
   createMirvoRuntimeRouter,
@@ -56,6 +64,65 @@ const IFRAME_READY_TIMEOUT_MS = 3000;
 const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
 const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
+
+const STARTER_TOPICS = [
+  { id: 'starter-ohm', title: 'Om qonuni', prompt: 'Om qonuni' },
+  { id: 'starter-quad', title: 'Kvadrat tenglama', prompt: 'Kvadrat tenglama va diskriminant' },
+  { id: 'starter-semi', title: 'Yarimo‘tkazgichlar', prompt: 'Yarimo‘tkazgichlar va kremniy' },
+  { id: 'starter-photo', title: 'O‘simlik va fotosintez', prompt: 'O‘simlik va fotosintez' },
+] as const;
+
+function formatCleanLearnerName(rawName: string, isAnonymous: boolean): string {
+  const cleaned = String(rawName || '')
+    .trim()
+    .split(/\s+/)[0]
+    .replace(/[._-]+/g, ' ')
+    .trim()
+    .split(/\s+/)[0]
+    .replace(/\d+$/g, '')
+    .trim();
+  if (!cleaned) {
+    return isAnonymous ? 'Mehmon' : 'Do‘stim';
+  }
+  // If raw email handle was concatenated like "ilyosbekorolov", keep it neat & readable
+  const capped = cleaned.length > 12 ? cleaned.slice(0, 12) : cleaned;
+  return capped.charAt(0).toUpperCase() + capped.slice(1);
+}
+
+function renderTopicCategoryIcon(title: string): React.ReactNode {
+  const t = String(title || '').toLowerCase();
+  const cls = 'w-[18px] h-[18px] text-[#0D9488] stroke-[2.1]';
+  if (/(havo|shamol|bosim|gaz|atmosfera|tovush|to['‘ʻ]?lqin)/i.test(t)) {
+    return <Wind className={cls} />;
+  }
+  if (/(suv|sut|suyuqlik|arximed|gidro|okean|yomg['‘ʻ]?ir|qon)/i.test(t)) {
+    return <Droplets className={cls} />;
+  }
+  if (/(om\b|elektr|tok|zanjir|kuchlanish|qarshilik|yarimo['‘ʻ]?tkazgich|kremniy|magnit|batareya)/i.test(t)) {
+    return <Zap className={cls} />;
+  }
+  if (/(o['‘ʻ]?simlik|fotosintez|biologiya|hujayra|it\b|hayvon|tabiat|barg)/i.test(t)) {
+    return <Leaf className={cls} />;
+  }
+  if (/(kvadrat|tenglama|diskriminant|hosila|integral|matematika|trigonometr|geometriya|uchburchak|logarifm|funksiya)/i.test(t)) {
+    return <Calculator className={cls} />;
+  }
+  if (/(atom|kimyo|molekula|kvant|fizika|nyuton|gravitatsiya|inersiya|termodinamika)/i.test(t)) {
+    return <Atom className={cls} />;
+  }
+  return <Compass className={cls} />;
+}
+
+const MirvoBrandMark: React.FC<{ size?: number }> = ({ size = 34 }) => (
+  <img
+    src="/icon.svg?v=3"
+    alt="Mirvo"
+    width={size}
+    height={size}
+    className="rounded-[10px] shadow-[0_6px_16px_rgba(13,148,136,0.22)] shrink-0 select-none"
+    style={{ width: size, height: size }}
+  />
+);
 
 const EMPTY_CAPTION_STATE: LiveCaptionState = {
   speaker: 'idle',
@@ -949,10 +1016,9 @@ export const App: React.FC = () => {
    * - Flow A: `models/gemini-4-live` voice dialogue (< 2s) with centered audio-reactive Mirvik;
    * - Flow B: `/api/lesson/prepare` (`gemini-4-hydrogen` MEDIUM, zero fallback models) in background.
    */
-  const handleSubmit = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      const trimmed = inputValue.trim();
+  const launchTopicPrompt = useCallback(
+    (rawPrompt: string) => {
+      const trimmed = rawPrompt.trim();
       if (!trimmed) return;
 
       geminiLiveController.unlockPlaybackAudio();
@@ -1010,7 +1076,7 @@ export const App: React.FC = () => {
       setReactionNonce((n) => n + 1);
       setStage('LIVE_BRIDGE');
 
-      // FLOW A — Instant Two-Way Voice Dialogue (`models/gemini-4-live`)
+      // FLOW A — Instant Two-Way Voice Dialogue (`gemini-3-flash-preview` Native Audio + Fish S3 Pro)
       void geminiLiveController.connectLiveBridge({
         topic,
         userContext,
@@ -1018,7 +1084,7 @@ export const App: React.FC = () => {
         onRegenerateSimulation: handleVoiceRegenerateSimulation,
       });
 
-      // FLOW B — 100% From-Scratch Studio Full-Screen Simulation (`gemini-4-hydrogen` MEDIUM)
+      // FLOW B — 100% From-Scratch Studio Full-Screen Simulation (`gemini-4-helium` MEDIUM)
       launchSimulationPrepare(runId, topic, userContext);
     },
     [
@@ -1026,10 +1092,17 @@ export const App: React.FC = () => {
       clearUserTouchTimer,
       destroyAllControllers,
       handleVoiceRegenerateSimulation,
-      inputValue,
       launchSimulationPrepare,
       sessionContext,
     ]
+  );
+
+  const handleSubmit = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      launchTopicPrompt(inputValue);
+    },
+    [inputValue, launchTopicPrompt]
   );
 
   const handleOpenSavedLesson = useCallback(
@@ -1168,219 +1241,228 @@ export const App: React.FC = () => {
       );
     }
 
-    const learnerFirstName =
-      (
-        userProfile?.displayName ||
+    const learnerFirstName = formatCleanLearnerName(
+      userProfile?.displayName ||
         authUser.displayName ||
-        (authUser.email ? authUser.email.split('@')[0] : '')
-      )
-        .trim()
-        .split(/\s+/)[0] || (authUser.isAnonymous ? 'Mehmon' : 'Do‘stim');
+        (authUser.email ? authUser.email.split('@')[0] : ''),
+      authUser.isAnonymous
+    );
+
+    const hasSavedLessons = recentLessons.length > 0;
 
     return (
-      <main
-        className="mirvo-root mirvo-entry-shell relative w-full flex flex-col items-center justify-center overflow-x-hidden"
-        style={{
-          background:
-            'radial-gradient(120% 95% at 50% 0%, #FFFFFF 0%, #FAF8F5 58%, #EEF6F3 100%)',
-        }}
-      >
-        {/* 60-30-10 Tactile 3D Clay & Frosted Glass Spheres (Emerald-Teal + Subtle Coral) */}
-        <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center">
-          <div
-            className="mirvo-ambient-orb-a absolute w-[190px] h-[190px] sm:w-[290px] sm:h-[290px] rounded-full -translate-x-[150px] sm:-translate-x-[300px] -translate-y-[100px] opacity-82"
-            style={{
-              background:
-                'radial-gradient(circle at 30% 26%, #FFFFFF 0%, #99F6E4 34%, #0D9488 78%, #0F5149 100%)',
-              boxShadow:
-                '0 32px 64px rgba(13, 148, 136, 0.2), inset -12px -16px 28px rgba(15, 41, 34, 0.28), inset 10px 10px 22px rgba(255, 255, 255, 0.72)',
-            }}
-          />
-          <div
-            className="mirvo-ambient-orb-b absolute w-[132px] h-[132px] sm:w-[195px] sm:h-[195px] rounded-full translate-x-[145px] sm:translate-x-[295px] translate-y-[120px] opacity-74"
-            style={{
-              background:
-                'radial-gradient(circle at 30% 26%, #FFF1F0 0%, #FDA4AF 36%, #FF4D3D 78%, #B91C1C 100%)',
-              boxShadow:
-                '0 26px 54px rgba(255, 77, 61, 0.18), inset -10px -14px 24px rgba(127, 29, 29, 0.26), inset 8px 8px 18px rgba(255, 255, 255, 0.7)',
-            }}
-          />
-        </div>
-
-        {/* Top-Right Safe-Area Frosted Profile + Google Account Link Pill (Guaranteed >=44px Mobile Touch Targets) */}
-        <div
-          className="absolute z-20 flex items-center gap-2 max-w-[calc(100vw-24px)]"
+      <main className="mirvo-root mirvo-entry-shell relative w-full flex flex-col overflow-x-hidden">
+        {/* Clean Full-Width Editorial Top Navigation Bar (New To‘lqin Logo Left + Compact Profile Right) */}
+        <header
+          className="relative z-20 w-full border-b border-[#0F2922]/[0.06] bg-[#FAF8F5]/75 backdrop-blur-md"
           style={{
-            top: 'max(12px, env(safe-area-inset-top))',
-            right: 'max(12px, env(safe-area-inset-right))',
+            paddingTop: 'max(10px, env(safe-area-inset-top))',
           }}
         >
-          {authUser.isAnonymous && (
-            <button
-              type="button"
-              disabled={googleLinking}
-              onClick={handleLinkGuestToGoogle}
-              className="h-11 px-3.5 sm:px-4 rounded-full bg-white/95 hover:bg-white border border-[#D5E8E2] text-[13px] font-bold text-[#0F2922] shadow-[0_6px_18px_rgba(15,41,34,0.07)] flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#EA4335"
-                  d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.05l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.03H12z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2l-3.41 2.64C4.57 19.73 8.01 22 12 22z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M6.3 13.75A5.98 5.98 0 0 1 5.98 12c0-.61.11-1.2.32-1.75L2.89 7.61A9.98 9.98 0 0 0 2 12c0 1.61.39 3.13 1.08 4.39l3.22-2.64z"
-                />
-                <path
-                  fill="#4285F4"
-                  d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.02 14.75 2 12 2 8.01 2 4.57 4.27 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
-                />
-              </svg>
-              <span className="sm:hidden">{googleLinking ? '...' : 'Google'}</span>
-              <span className="hidden sm:inline">
-                {googleLinking ? 'Ulanmoqda...' : 'Google bilan kirish'}
+          <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+            {/* Brand Lockup (Left) */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <MirvoBrandMark size={34} />
+              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] text-[#0F2922]">
+                Mirvo
               </span>
-            </button>
-          )}
-          <div
-            className="h-11 pl-2 pr-1 rounded-full flex items-center gap-1.5 sm:gap-2 min-w-0"
-            style={{
-              background: 'rgba(255, 255, 255, 0.92)',
-              backdropFilter: 'blur(18px)',
-              WebkitBackdropFilter: 'blur(18px)',
-              border: '1px solid #E6E3DC',
-              boxShadow: '0 8px 20px rgba(15, 41, 34, 0.06)',
-            }}
-          >
-            {authUser.photoURL ? (
-              <img
-                src={authUser.photoURL}
-                alt={learnerFirstName}
-                referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-full object-cover shrink-0"
-              />
-            ) : (
-              <span className="w-7 h-7 rounded-full bg-[#0D9488] text-white text-[12px] font-bold flex items-center justify-center shrink-0">
-                {learnerFirstName.charAt(0).toUpperCase()}
-              </span>
-            )}
-            <span className="text-[13px] font-bold text-[#0F2922] max-w-[84px] sm:max-w-[116px] truncate">
-              {learnerFirstName}
-            </span>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              aria-label="Hisobdan chiqish"
-              title="Chiqish"
-              className="w-9 h-9 rounded-full hover:bg-[#FAF8F5] flex items-center justify-center text-[#4C6B62] cursor-pointer transition-colors shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            </div>
+
+            {/* Clean Profile & Account Controls (Right) */}
+            <div className="flex items-center gap-2 min-w-0">
+              {authUser.isAnonymous && (
+                <button
+                  type="button"
+                  disabled={googleLinking}
+                  onClick={handleLinkGuestToGoogle}
+                  className="h-10 px-3 sm:px-4 rounded-full bg-white hover:bg-[#F7FCFA] border border-[#DCE8E4] text-[12.5px] sm:text-[13px] font-bold text-[#0F2922] shadow-[0_4px_12px_rgba(15,41,34,0.04)] flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#EA4335"
+                      d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.05l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.03H12z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2l-3.41 2.64C4.57 19.73 8.01 22 12 22z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M6.3 13.75A5.98 5.98 0 0 1 5.98 12c0-.61.11-1.2.32-1.75L2.89 7.61A9.98 9.98 0 0 0 2 12c0 1.61.39 3.13 1.08 4.39l3.22-2.64z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.02 14.75 2 12 2 8.01 2 4.57 4.27 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
+                    />
+                  </svg>
+                  <span className="sm:hidden">{googleLinking ? '...' : 'Google'}</span>
+                  <span className="hidden sm:inline">
+                    {googleLinking ? 'Ulanmoqda...' : 'Google bilan kirish'}
+                  </span>
+                </button>
+              )}
+
+              <div className="h-10 pl-1.5 pr-1 rounded-full bg-white border border-[#E2EAE7] shadow-[0_4px_14px_rgba(15,41,34,0.04)] flex items-center gap-1.5 sm:gap-2 min-w-0">
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={learnerFirstName}
+                    referrerPolicy="no-referrer"
+                    className="w-7 h-7 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <span className="w-7 h-7 rounded-full bg-[#0D9488] text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
+                    {learnerFirstName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span className="hidden sm:inline text-[13.5px] font-bold text-[#0F2922] max-w-[116px] truncate">
+                  {learnerFirstName}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  aria-label="Hisobdan chiqish"
+                  title="Chiqish"
+                  className="w-8 h-8 rounded-full hover:bg-[#F2F7F5] flex items-center justify-center text-[#547269] hover:text-[#0F2922] cursor-pointer transition-colors shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        </header>
 
-        {/* Expanded Liquid-Glass Welcome & Lesson Launcher Card */}
-        <div
-          className="relative z-10 w-full max-w-[600px] rounded-[30px] sm:rounded-[36px] px-5 py-7 sm:px-10 sm:py-10 flex flex-col items-center gap-6"
-          style={{
-            background:
-              'linear-gradient(155deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.74) 100%)',
-            backdropFilter: 'blur(28px) saturate(165%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(165%)',
-            border: '1.5px solid rgba(255, 255, 255, 0.95)',
-            boxShadow:
-              '0 28px 72px rgba(15, 41, 34, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
-          }}
-        >
-          <div className="flex flex-col items-center text-center">
-            <div className="mirvo-idle-breathe select-none mb-2 sm:hidden">
-              <MirvikMascot
-                mood="friendly"
-                reactionNonce={1}
-                isSpeaking={false}
-                mouthLevel={0}
-                size={120}
+        {/* Open Airy Editorial Hero Workspace (Zero Box Modal, Zero Floating Balls, 100% Original Mirvik!) */}
+        <section className="relative z-10 flex-1 w-full max-w-[820px] mx-auto px-4 sm:px-6 pt-5 sm:pt-10 pb-8 flex flex-col items-center justify-center">
+          {/* 100% Original 3D Mirvik Mascot (`public/mirvik/friendly.webp`) — Compact 96px Mobile / 132px Desktop */}
+          <div className="relative flex flex-col items-center text-center mb-5 sm:mb-6">
+            <div className="relative mb-2 sm:mb-3 select-none">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute left-1/2 -bottom-1 -translate-x-1/2 w-[78px] sm:w-[104px] h-4 rounded-full blur-md bg-[#0D9488]/20"
               />
+              <div className="mirvo-idle-breathe sm:hidden">
+                <MirvikMascot
+                  mood="friendly"
+                  reactionNonce={1}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={96}
+                />
+              </div>
+              <div className="mirvo-idle-breathe hidden sm:block">
+                <MirvikMascot
+                  mood="friendly"
+                  reactionNonce={1}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={132}
+                />
+              </div>
             </div>
-            <div className="mirvo-idle-breathe select-none mb-2 hidden sm:block">
-              <MirvikMascot
-                mood="friendly"
-                reactionNonce={1}
-                isSpeaking={false}
-                mouthLevel={0}
-                size={148}
-              />
-            </div>
-            <h1 className="text-[24px] sm:text-[28px] font-extrabold tracking-tight text-[#0F2922]">
-              Salom, {learnerFirstName}!
+
+            <h1 className="text-[24px] sm:text-[36px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#0F2922] max-w-[540px]">
+              Bugun nimani jonli sinab ko‘ramiz?
             </h1>
-            <p className="mt-1.5 text-[14px] text-[#4C6B62] font-medium px-1 max-w-[420px]">
-              {recentLessons.length > 0
-                ? `Sizda ${recentLessons.length} ta saqlangan simulyatsiya bor — yangi mavzu yozing yoki davom eting`
-                : 'Istalgan mavzuni yozing — Mirvik jonli simulyatsiya bilan tushuntiradi'}
+            <p className="mt-2 text-[13.5px] sm:text-[15.5px] text-[#527168] font-medium max-w-[490px]">
+              Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya quradi
             </p>
             {googleLinkNotice && (
-              <p className="mt-2 text-[12.5px] font-semibold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-1.5">
+              <p className="mt-2.5 text-[12.5px] font-semibold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-1.5">
                 {googleLinkNotice}
               </p>
             )}
           </div>
 
-          <form onSubmit={handleSubmit} className="w-full">
+          {/* Signature Hero Command Bar (10% Tactile Coral-Red Action Button ONLY!) */}
+          <form onSubmit={handleSubmit} className="w-full max-w-[660px] mb-7 sm:mb-9">
             <div
-              className="w-full flex items-center gap-2 p-1.5 sm:p-2 rounded-[24px] sm:rounded-[26px] transition-all"
+              className="w-full flex items-center gap-2 p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#DCE7E3] focus-within:border-[#0D9488]/55 focus-within:ring-4 focus-within:ring-[#0D9488]/10 transition-all"
               style={{
-                background: '#FFFFFF',
-                border: '1.5px solid #D5E8E2',
-                boxShadow: '0 14px 34px rgba(15, 41, 34, 0.07)',
+                boxShadow: '0 14px 36px rgba(15, 41, 34, 0.06), 0 2px 6px rgba(15, 41, 34, 0.03)',
               }}
             >
               <input
                 type="text"
                 value={inputValue}
                 onChange={(e) => handleInputChange(e.target.value)}
-                placeholder="Mavzu va hayotiy misol..."
+                placeholder="Masalan: Om qonuni, Kvadrat tenglama, Yarimo‘tkazgich..."
                 autoComplete="off"
                 enterKeyHint="go"
-                className="flex-1 min-w-0 h-12 px-3.5 sm:px-4 bg-transparent text-[16px] leading-normal text-[#0F2922] placeholder:text-[#7C9B91] focus:outline-none"
+                className="flex-1 min-w-0 h-11 sm:h-12 px-3.5 sm:px-4 bg-transparent text-[15.5px] sm:text-[16px] leading-normal text-[#0F2922] placeholder:text-[#86A199] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!inputValue.trim()}
                 aria-label="Boshlash"
-                className="mirvo-cta-3d w-12 h-12 rounded-[19px] sm:rounded-[20px] active:scale-95 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
+                className="mirvo-cta-3d w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] sm:rounded-[16px] hover:brightness-105 active:scale-95 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
               >
-                <ArrowUp className="w-5 h-5 stroke-[2.5]" />
+                <ArrowUp className="w-5 h-5 stroke-[2.6]" />
               </button>
             </div>
           </form>
 
-          {/* Dynamic Saved Lessons from Cloud Firestore */}
-          {recentLessons.length > 0 && (
-            <div className="w-full pt-0.5">
-              <div className="flex items-center gap-1.5 px-1 mb-2.5 text-[12px] font-bold text-[#0D9488]">
-                <History className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
-                Saqlangan simulyatsiyalaringiz
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {recentLessons.map((item) => (
+          {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) OR Starter Interactive Cards */}
+          <div className="w-full max-w-[780px]">
+            <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#0D9488]">
+              <History className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+              <span>{hasSavedLessons ? 'Saqlangan simulyatsiyalar' : 'Tez boshlash uchun mavzular'}</span>
+            </div>
+
+            {hasSavedLessons ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+                {recentLessons.slice(0, 8).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleOpenSavedLesson(item)}
-                    className="min-h-[42px] px-4 py-2 rounded-full bg-white hover:bg-[#FAF8F5] border border-[#D7EAE4] text-[13px] font-bold text-[#0F2922] shadow-[0_4px_12px_rgba(15,41,34,0.04)] active:scale-95 transition-all cursor-pointer max-w-full sm:max-w-[240px] truncate"
+                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFC] border border-[#E3ECE8] hover:border-[#0D9488]/40 shadow-[0_6px_18px_rgba(15,41,34,0.035)] hover:shadow-[0_12px_28px_rgba(13,148,136,0.09)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
                   >
-                    {item.title}
+                    <div>
+                      <div className="w-9 h-9 rounded-[11px] bg-[#EBF7F4] flex items-center justify-center mb-3 group-hover:bg-[#DCF4EE] transition-colors">
+                        {renderTopicCategoryIcon(item.title)}
+                      </div>
+                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F2922] leading-[1.28] line-clamp-2 break-words">
+                        {item.title}
+                      </h2>
+                    </div>
+                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#0D9488]">
+                      <span>Davom etish</span>
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </div>
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+                {STARTER_TOPICS.map((starter) => (
+                  <button
+                    key={starter.id}
+                    type="button"
+                    onClick={() => {
+                      setInputValue(starter.prompt);
+                      launchTopicPrompt(starter.prompt);
+                    }}
+                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFC] border border-[#E3ECE8] hover:border-[#0D9488]/40 shadow-[0_6px_18px_rgba(15,41,34,0.035)] hover:shadow-[0_12px_28px_rgba(13,148,136,0.09)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
+                  >
+                    <div>
+                      <div className="w-9 h-9 rounded-[11px] bg-[#EBF7F4] flex items-center justify-center mb-3 group-hover:bg-[#DCF4EE] transition-colors">
+                        {renderTopicCategoryIcon(starter.title)}
+                      </div>
+                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F2922] leading-[1.28] line-clamp-2">
+                        {starter.title}
+                      </h2>
+                    </div>
+                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#0D9488]">
+                      <span>Sinab ko‘rish</span>
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
       </main>
     );
   }
@@ -1712,8 +1794,8 @@ export const App: React.FC = () => {
                   </>
                 ) : (
                   <span className="text-[#4C6B62]">
-                    Gapiring, qo‘yib yuborishingiz bilan Mirvik javob beradi...
-                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-1 align-[-2px] bg-[#FF4D3D] animate-pulse" />
+                    Gapir, qo‘yib yuborishing bilan Mirvik javob beradi...
+                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-1 align-[-2px] bg-[#F04E37] animate-pulse" />
                   </span>
                 )
               ) : liveCaption.phase === 'thinking' && !liveCaption.fullText ? (
@@ -1777,7 +1859,7 @@ export const App: React.FC = () => {
                     reactionNonce={reactionNonce}
                     isSpeaking={isSpeaking}
                     mouthLevel={audioLevel}
-                    size={66}
+                    size={58}
                   />
                 </div>
                 <div
@@ -1792,7 +1874,7 @@ export const App: React.FC = () => {
                     reactionNonce={reactionNonce}
                     isSpeaking={isSpeaking}
                     mouthLevel={audioLevel}
-                    size={76}
+                    size={72}
                   />
                 </div>
               </div>

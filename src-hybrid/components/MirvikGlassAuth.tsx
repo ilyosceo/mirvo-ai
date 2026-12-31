@@ -170,57 +170,38 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   return (
     <div
-      className="relative w-full min-h-[100dvh] flex items-center justify-center px-4 sm:px-6 overflow-x-hidden overflow-y-auto select-none"
+      className="mirvo-paper-grid relative w-full min-h-[100dvh] flex flex-col overflow-x-hidden overflow-y-auto select-none"
       style={{
-        paddingTop: 'max(20px, env(safe-area-inset-top))',
         paddingBottom: 'max(24px, env(safe-area-inset-bottom))',
-        background:
-          'radial-gradient(120% 95% at 50% 0%, #FFFFFF 0%, #FAF8F5 56%, #EEF6F3 100%)',
       }}
     >
-      {/* 60-30-10 Tactile 3D Clay & Frosted Glass Accents (Emerald-Teal + Subtle Coral) */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden flex items-center justify-center">
-        <div
-          className="mirvo-ambient-orb-a absolute w-[180px] h-[180px] sm:w-[270px] sm:h-[270px] rounded-full -translate-x-[155px] sm:-translate-x-[255px] -translate-y-[105px] opacity-85"
-          style={{
-            background:
-              'radial-gradient(circle at 30% 26%, #FFFFFF 0%, #99F6E4 34%, #0D9488 78%, #0F5149 100%)',
-            boxShadow:
-              '0 32px 64px rgba(13, 148, 136, 0.2), inset -12px -16px 28px rgba(15, 41, 34, 0.28), inset 10px 10px 22px rgba(255, 255, 255, 0.72)',
-          }}
-        />
-        <div
-          className="mirvo-ambient-orb-b absolute w-[128px] h-[128px] sm:w-[175px] sm:h-[175px] rounded-full translate-x-[150px] sm:translate-x-[245px] translate-y-[125px] opacity-75"
-          style={{
-            background:
-              'radial-gradient(circle at 30% 26%, #FFF1F0 0%, #FDA4AF 36%, #FF4D3D 78%, #B91C1C 100%)',
-            boxShadow:
-              '0 26px 54px rgba(255, 77, 61, 0.18), inset -10px -14px 24px rgba(127, 29, 29, 0.26), inset 8px 8px 18px rgba(255, 255, 255, 0.7)',
-          }}
-        />
-        <div
-          className="hidden sm:block absolute w-[168px] h-[168px] rounded-full translate-x-[215px] -translate-y-[195px]"
-          style={{
-            border: '20px solid rgba(13, 148, 136, 0.14)',
-            boxShadow:
-              '0 18px 40px rgba(13, 148, 136, 0.08), inset 0 6px 12px rgba(255, 255, 255, 0.85)',
-          }}
-        />
-      </div>
+      {/* Clean Minimal Brand Header */}
+      <header
+        className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 flex items-center justify-between"
+        style={{
+          paddingTop: 'max(16px, env(safe-area-inset-top))',
+          paddingBottom: '12px',
+        }}
+      >
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/icon.svg?v=3"
+            alt="Mirvo"
+            className="w-9 h-9 rounded-[11px] shadow-[0_6px_16px_rgba(13,148,136,0.22)] shrink-0"
+          />
+          <span className="text-[20px] font-extrabold tracking-tight text-[#0F2922]">Mirvo</span>
+        </div>
+      </header>
 
-      {/* Refractive Liquid-Glass Card */}
+      <div className="flex-1 flex items-center justify-center px-4 sm:px-6 py-4">
+      {/* Crisp Editorial Auth Card (Zero Cheesy Background Spheres!) */}
       <div
-        className={`relative z-10 w-full max-w-[416px] rounded-[28px] sm:rounded-[34px] px-5 py-6 sm:px-8 sm:py-8 transition-all duration-500 ease-out ${
+        className={`relative z-10 w-full max-w-[412px] rounded-[28px] sm:rounded-[32px] px-5 py-6 sm:px-8 sm:py-8 transition-all duration-500 ease-out bg-white ${
           status === 'success' ? 'scale-[0.985]' : 'scale-100'
         }`}
         style={{
-          background:
-            'linear-gradient(155deg, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.72) 100%)',
-          backdropFilter: 'blur(28px) saturate(165%)',
-          WebkitBackdropFilter: 'blur(28px) saturate(165%)',
-          border: '1.5px solid rgba(255, 255, 255, 0.94)',
-          boxShadow:
-            '0 28px 72px rgba(15, 41, 34, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.96)',
+          border: '1px solid #E3ECE8',
+          boxShadow: '0 22px 60px rgba(15, 41, 34, 0.07), 0 2px 6px rgba(15, 41, 34, 0.03)',
         }}
       >
         {/* Top Interactive 3D Mirvik */}
@@ -490,6 +471,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             {actionSource === 'guest' && status !== 'idle' ? 'Kirilmoqda...' : 'Mehmon'}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );
