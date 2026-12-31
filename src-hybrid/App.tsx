@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Atom,
   Calculator,
+  ChevronDown,
   Compass,
   Droplets,
   History,
@@ -15,6 +16,7 @@ import {
   Mic,
   RefreshCw,
   Wind,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -223,21 +225,65 @@ function isAbortError(err: unknown, signal: AbortSignal): boolean {
     : Boolean(err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError');
 }
 
+const MAX_TOPIC_INPUT_CHARS = 2000;
+
+function deriveShortTopicLabel(rawInput: string): string {
+  const flat = String(rawInput || '').replace(/\s+/g, ' ').trim();
+  if (flat.length <= 48) return flat;
+  const firstClause = flat.split(/(?:[.!?]\s+|\n)/)[0]?.trim() || flat;
+  const candidate = firstClause.length <= 52 ? firstClause : flat;
+  if (candidate.length <= 52) return candidate;
+  const words = candidate.split(' ');
+  let acc = '';
+  for (const w of words) {
+    const next = acc ? `${acc} ${w}` : w;
+    if (next.length > 44) break;
+    acc = next;
+  }
+  return (acc || candidate.slice(0, 44)).replace(/[,;:\-–—]+$/, '').trim() + '…';
+}
+
 /**
- * Splits a single natural user input into `{ topic, userContext }` without hardcoding any domain.
+ * Splits a natural user input into `{ topic, displayLabel, userContext, fullPrompt }`:
+ * - Short single-line inputs keep explicit `Topic — analogy` separation.
+ * - Long paragraphs/essays (> 90 chars or multi-sentence) are NEVER chopped at the first comma:
+ *   the full text flows intact to AI, while the header shows a crisp readable label.
  */
-function parseTopicAndContext(rawInput: string): { topic: string; userContext: string } {
-  const clean = rawInput.trim();
-  const sepMatch = clean.match(/^(.+?)\s*(?:—|--|\||:|,|bilan|misolida)\s+(.+)$/i);
-  if (sepMatch && sepMatch[1].trim().length >= 3 && sepMatch[2].trim().length >= 3) {
+function parseTopicAndContext(rawInput: string): {
+  topic: string;
+  displayLabel: string;
+  userContext: string;
+  fullPrompt: string;
+} {
+  const clean = rawInput.replace(/\r\n/g, '\n').trim().slice(0, MAX_TOPIC_INPUT_CHARS);
+  const isLongOrMultiSentence =
+    clean.length > 90 || clean.includes('\n') || /[.!?]\s+\S/.test(clean);
+
+  if (!isLongOrMultiSentence) {
+    const sepMatch = clean.match(/^(.+?)\s*(?:—|--|\||:|,|bilan|misolida)\s+(.+)$/i);
+    if (sepMatch && sepMatch[1].trim().length >= 3 && sepMatch[2].trim().length >= 3) {
+      const t = sepMatch[1].trim();
+      const c = sepMatch[2].trim();
+      return {
+        topic: t,
+        displayLabel: deriveShortTopicLabel(t),
+        userContext: c,
+        fullPrompt: clean,
+      };
+    }
     return {
-      topic: sepMatch[1].trim(),
-      userContext: sepMatch[2].trim(),
+      topic: clean,
+      displayLabel: deriveShortTopicLabel(clean),
+      userContext: '',
+      fullPrompt: clean,
     };
   }
+
   return {
-    topic: clean,
-    userContext: '',
+    topic: deriveShortTopicLabel(clean),
+    displayLabel: deriveShortTopicLabel(clean),
+    userContext: clean.replace(/\s+/g, ' ').trim(),
+    fullPrompt: clean,
   };
 }
 
@@ -263,8 +309,11 @@ export const App: React.FC = () => {
   const [activeSimIndex, setActiveSimIndex] = useState<number>(0);
   const [regenTargetAnalogy, setRegenTargetAnalogy] = useState<string | null>(null);
   const [activeTopic, setActiveTopic] = useState<string>('');
+  const [activeFullPrompt, setActiveFullPrompt] = useState<string>('');
+  const [topicPopoverOpen, setTopicPopoverOpen] = useState<boolean>(false);
   const [activeUserContext, setActiveUserContext] = useState<string>('');
   const [simBuildFailed, setSimBuildFailed] = useState<boolean>(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -307,6 +356,15 @@ export const App: React.FC = () => {
   activeTopicRef.current = activeTopic;
 
   const sessionContext = useMemo(() => createSessionContext(), []);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || stage !== 'ENTRY') return;
+    el.style.height = 'auto';
+    const maxHeight = typeof window !== 'undefined' && window.innerWidth < 640 ? 136 : 168;
+    const nextHeight = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${Math.max(44, nextHeight)}px`;
+  }, [inputValue, stage]);
 
   const clearAllReadyTimers = useCallback(() => {
     readyTimersMapRef.current.forEach((timerId) => {
@@ -828,10 +886,14 @@ export const App: React.FC = () => {
           }
 
           const srcDoc = injectMirvoRuntimeSdk(data.html, data.manifest);
+          const resolvedTitle = String(data.manifest.titleUz || '').trim();
+          if (resolvedTitle) {
+            setActiveTopic(resolvedTitle);
+          }
           const firstSim: SessionSimulationItem = {
             id: `sim-${runId}-${Date.now()}`,
-            title: data.manifest.titleUz || topic,
-            analogy: userContext || data.manifest.titleUz || 'Asosiy dars',
+            title: resolvedTitle || topic,
+            analogy: userContext || resolvedTitle || 'Asosiy dars',
             html: data.html,
             srcDoc,
             manifest: data.manifest,
@@ -1055,7 +1117,7 @@ export const App: React.FC = () => {
       geminiLiveController.unlockPlaybackAudio();
       void geminiLiveController.startMicrophoneInGesture();
 
-      const { topic, userContext } = parseTopicAndContext(trimmed);
+      const { topic, displayLabel, userContext, fullPrompt } = parseTopicAndContext(trimmed);
       const runId = activeRunIdRef.current + 1;
       activeRunIdRef.current = runId;
 
@@ -1098,8 +1160,11 @@ export const App: React.FC = () => {
       lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
       setLessonSecondsLeft(LESSON_DURATION_SEC);
       setLessonExpired(false);
-      setActiveTopic(topic);
+      setActiveTopic(displayLabel);
+      setActiveFullPrompt(fullPrompt);
+      setTopicPopoverOpen(false);
       setActiveUserContext(userContext);
+      setInputValue('');
       setSimulations([]);
       setActiveSimIndex(0);
       setRegenTargetAnalogy(null);
@@ -1194,7 +1259,9 @@ export const App: React.FC = () => {
       lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
       setLessonSecondsLeft(LESSON_DURATION_SEC);
       setLessonExpired(false);
-      setActiveTopic(saved.topic);
+      setActiveTopic(saved.title || deriveShortTopicLabel(saved.topic));
+      setActiveFullPrompt(saved.userContext || saved.topic);
+      setTopicPopoverOpen(false);
       setActiveUserContext(saved.userContext);
       setSimBuildFailed(false);
       setRegenTargetAnalogy(null);
@@ -1405,31 +1472,72 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* Signature Hero Command Bar (10% Tactile Coral-Red Action Button ONLY!) */}
+          {/* Signature Auto-Expanding Hero Command Bar (1 line short -> smooth 5-6 line scroll for long essays!) */}
           <form onSubmit={handleSubmit} className="w-full max-w-[660px] mb-7 sm:mb-9">
             <div
-              className="w-full flex items-center gap-2 p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#DCE7E3] focus-within:border-[#0D9488]/55 focus-within:ring-4 focus-within:ring-[#0D9488]/10 transition-all"
+              className="w-full flex flex-col p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#DCE7E3] focus-within:border-[#0D9488]/55 focus-within:ring-4 focus-within:ring-[#0D9488]/10 transition-all"
               style={{
                 boxShadow: '0 14px 36px rgba(15, 41, 34, 0.06), 0 2px 6px rgba(15, 41, 34, 0.03)',
               }}
             >
-              <input
-                type="text"
-                value={inputValue}
-                onChange={(e) => handleInputChange(e.target.value)}
-                placeholder="Mavzu yoz: Om qonuni, Kvadrat tenglama..."
-                autoComplete="off"
-                enterKeyHint="go"
-                className="flex-1 min-w-0 h-11 sm:h-12 px-3.5 sm:px-4 bg-transparent text-[15.5px] sm:text-[16px] leading-normal text-[#0F2922] placeholder:text-[#86A199] focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!inputValue.trim()}
-                aria-label="Boshlash"
-                className="mirvo-cta-3d w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] sm:rounded-[16px] hover:brightness-105 active:scale-95 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
-              >
-                <ArrowUp className="w-5 h-5 stroke-[2.6]" />
-              </button>
+              <div className="w-full flex items-end gap-1.5 sm:gap-2">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
+                  maxLength={MAX_TOPIC_INPUT_CHARS}
+                  value={inputValue}
+                  onChange={(e) => handleInputChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      if (inputValue.trim()) {
+                        launchTopicPrompt(inputValue);
+                      }
+                    }
+                  }}
+                  placeholder="Mavzu yoz: Om qonuni, Kvadrat tenglama..."
+                  autoComplete="off"
+                  enterKeyHint="send"
+                  className="flex-1 min-w-0 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F2922] placeholder:text-[#86A199] focus:outline-none resize-none overflow-y-auto break-words"
+                />
+
+                {inputValue.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInputValue('');
+                      textareaRef.current?.focus();
+                    }}
+                    aria-label="Matnni tozalash"
+                    title="Tozalash"
+                    className="w-9 h-9 mb-1 sm:mb-1.5 rounded-full text-[#7C9B91] hover:text-[#0F2922] hover:bg-[#F2F7F5] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4 stroke-[2.25]" />
+                  </button>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!inputValue.trim()}
+                  aria-label="Boshlash"
+                  className="mirvo-cta-3d w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] sm:rounded-[16px] hover:brightness-105 active:scale-95 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
+                >
+                  <ArrowUp className="w-5 h-5 stroke-[2.6]" />
+                </button>
+              </div>
+
+              {inputValue.length > 120 && (
+                <div className="flex items-center justify-between px-3 pt-1.5 pb-0.5 border-t border-[#0F2922]/[0.05] mt-1 text-[11px] font-semibold text-[#6A847C]">
+                  <span>Shift + Enter — yangi qator</span>
+                  <span
+                    className={
+                      inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80 ? 'text-[#F04E37]' : ''
+                    }
+                  >
+                    {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
+                  </span>
+                </div>
+              )}
             </div>
           </form>
 
@@ -1680,19 +1788,74 @@ export const App: React.FC = () => {
               <ArrowLeft className="w-[18px] h-[18px]" />
             </button>
 
-            {activeTopic && (
-              <div className="pointer-events-auto h-10 sm:h-11 px-3.5 sm:px-5 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center min-w-0">
-                <span
-                  className={`text-[13.5px] sm:text-[15.5px] font-extrabold tracking-tight text-[#0F2922] truncate ${
-                    readySimEntries.length >= 2
-                      ? 'max-w-[30vw] sm:max-w-[320px]'
-                      : 'max-w-[44vw] sm:max-w-[380px]'
-                  }`}
-                >
-                  {activeTopic}
-                </span>
-              </div>
-            )}
+            {activeTopic && (() => {
+              const hasFullPromptDetail =
+                Boolean(activeFullPrompt) &&
+                activeFullPrompt.replace(/\s+/g, ' ').trim().length > activeTopic.length + 6;
+              const pillMaxW =
+                readySimEntries.length >= 2
+                  ? 'max-w-[34vw] sm:max-w-[320px]'
+                  : 'max-w-[52vw] sm:max-w-[380px]';
+              return (
+                <div className="relative pointer-events-auto min-w-0 flex items-center">
+                  <button
+                    type="button"
+                    disabled={!hasFullPromptDetail}
+                    onClick={() => {
+                      if (hasFullPromptDetail) setTopicPopoverOpen((v) => !v);
+                    }}
+                    title={activeFullPrompt || activeTopic}
+                    aria-label={
+                      hasFullPromptDetail ? 'To‘liq mavzuni ko‘rish' : activeTopic
+                    }
+                    aria-expanded={hasFullPromptDetail ? topicPopoverOpen : undefined}
+                    className={`h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center gap-1.5 min-w-0 transition-colors ${
+                      hasFullPromptDetail
+                        ? 'hover:border-[#0D9488]/45 cursor-pointer active:scale-[0.98]'
+                        : 'cursor-default'
+                    }`}
+                  >
+                    <span
+                      className={`text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#0F2922] truncate ${pillMaxW}`}
+                    >
+                      {activeTopic}
+                    </span>
+                    {hasFullPromptDetail && (
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-[#0D9488] shrink-0 transition-transform duration-200 ${
+                          topicPopoverOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    )}
+                  </button>
+
+                  {hasFullPromptDetail && topicPopoverOpen && (
+                    <div
+                      role="dialog"
+                      aria-label="Kiritilgan to‘liq matn"
+                      className="absolute left-0 top-[calc(100%+8px)] z-50 w-[min(86vw,440px)] max-h-[42dvh] overflow-y-auto rounded-[20px] bg-white/98 backdrop-blur-xl border border-[#DCE7E3] shadow-[0_18px_46px_rgba(15,41,34,0.14)] p-4 text-left"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0D9488]">
+                          Kiritilgan mavzu
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTopicPopoverOpen(false)}
+                          aria-label="Yopish"
+                          className="w-7 h-7 rounded-full hover:bg-[#F2F7F5] text-[#547269] flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-[13.5px] leading-[1.52] text-[#0F2922] font-medium whitespace-pre-wrap break-words">
+                        {activeFullPrompt}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Top-Left 15:00 Active Lesson Timer & GPU Keep-Alive Status Pill */}
             <div

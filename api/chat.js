@@ -1540,8 +1540,8 @@ export default async function handler(req, res) {
         `manifest.steps` before returning to the client.
      ========================================================================== */
   if (isQueryLessonPrepare || body.mode === 'lesson_prepare') {
-    const topic = String(body.topic || '').trim().slice(0, 220);
-    const userContext = String(body.userContext || '').trim().slice(0, 280);
+    const topic = String(body.topic || '').trim().slice(0, 1800);
+    const userContext = String(body.userContext || '').trim().slice(0, 1800);
     const confusionPoint = String(body.confusionPoint || '').trim().slice(0, 240);
     const newAnalogy = String(body.newAnalogy || '').trim().slice(0, 220);
     const previousSummary = String(body.previousSummary || '').trim().slice(0, 250);
@@ -1719,8 +1719,8 @@ export default async function handler(req, res) {
      ========================================================================== */
   if (body.mode === 'helium_voice_turn') {
     const kind = String(body.kind || 'user_audio').trim();
-    const topic = String(body.topic || 'Asosiy mavzu').trim().slice(0, 220);
-    const userContext = String(body.userContext || '').trim().slice(0, 260);
+    const topic = String(body.topic || 'Asosiy mavzu').trim().slice(0, 1800);
+    const userContext = String(body.userContext || '').trim().slice(0, 1800);
     const simulationReady = Boolean(body.simulationReady);
     const compactManifest =
       typeof body.compactManifest === 'string'
