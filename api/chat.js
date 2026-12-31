@@ -250,6 +250,11 @@ const DEFAULT_ELEVENLABS_MODEL = 'eleven_v4_turbo';
 const ELEVENLABS_FARRUH_VOICE_ID = '9TwIsobDB8LwfbmaVTlt';
 const ELEVENLABS_PREMADE_FALLBACK_VOICE_ID = 'IKne3meq5aSn9XLyUdCD'; // Charlie - Deep, Confident, Energetic (premade, allowed on Free tier)
 let elevenPrimaryVoiceBlocked402 = false;
+const FISH_AUDIO_TTS_URL = 'https://api.fish.audio/v1/tts';
+const DEFAULT_FISH_AUDIO_MODEL = 's3-pro';
+const FISH_AUDIO_FREE_FALLBACK_MODEL = 's2.1-pro-free';
+const DEFAULT_FISH_VOICE_ID = '2c654989ce6c438d9c9427e992c31967'; // Mirvik Young v2 STEM UZ (3-clip 36s clone)
+let fishPaidBlocked402Until = 0;
 const FAST_PERSONA_MODEL = 'gemini-4-helium';
 const FAST_PERSONA_FALLBACK_MODELS = [];
 const HIGH_DEMAND_FALLBACK_MODELS = [];
@@ -457,6 +462,80 @@ function cleanSpeechForOmniVoice(rawSpeech) {
     .trim();
 }
 
+function normalizeFishActingTag(rawInner) {
+  const tag = String(rawInner || '').trim().toLowerCase();
+  if (tag === 'sighs' || tag === 'sighing' || tag === 'groan') return '[sigh]';
+  if (tag === 'screaming furiously' || tag === 'screaming' || tag === 'yelling') return '[shouting]';
+  if (tag === 'whispering coldly' || tag === 'whispering' || tag === 'whispers') return '[whisper]';
+  if (tag === 'laughs' || tag === 'laughter' || tag === 'giggles') return '[laughing]';
+  return `[${tag}]`;
+}
+
+function normalizeUzbekStemSymbolsForTts(rawText) {
+  return String(rawText || '')
+    // Chemistry formulas
+    .replace(/\bH[₂2]SO[₄4]\b/g, 'ash ikki es o to‘rt')
+    .replace(/\bH[₂2]O\b/g, 'ash ikki o')
+    .replace(/\bCO[₂2]\b/g, 'se o ikki')
+    .replace(/\bO[₂2]\b/g, 'o ikki')
+    .replace(/\bNaCl\b/g, 'natriy xlor')
+    // Classic school formulas
+    .replace(/\bD\s*=\s*b[²2]\s*[-−]\s*4ac\b/g, 'de teng be kvadrat minus to‘rt a se')
+    .replace(/\bE\s*=\s*mc[²2]\b/g, 'ye teng em se kvadrat')
+    .replace(/\bI\s*=\s*U\s*\/\s*R\b/g, 'i teng u bo‘lingan er')
+    .replace(/\bU\s*=\s*I\s*[*·×]\s*R\b/g, 'u teng i karra er')
+    .replace(/\bF\s*=\s*m\s*[*·×]?\s*a\b/g, 'ef teng em a')
+    // Greek letters
+    .replace(/α/g, ' alfa ')
+    .replace(/β/g, ' beta ')
+    .replace(/γ/g, ' gamma ')
+    .replace(/θ/g, ' teta ')
+    .replace(/π/g, ' pi ')
+    .replace(/Δ/g, ' delta ')
+    .replace(/λ/g, ' lambda ')
+    .replace(/μ/g, ' myu ')
+    .replace(/ρ/g, ' ro ')
+    .replace(/ω/g, ' omega ')
+    .replace(/φ/g, ' fi ')
+    // Trigonometry functions
+    .replace(/\bsin\s*\(([^)]+)\)/gi, 'sinus $1')
+    .replace(/\bcos\s*\(([^)]+)\)/gi, 'kosinus $1')
+    .replace(/\btg\s*\(([^)]+)\)/gi, 'tangens $1')
+    .replace(/\bctg\s*\(([^)]+)\)/gi, 'kotangens $1')
+    // Square roots
+    .replace(/√\s*\(\s*([^)]+)\s*\)/g, 'ildiz ostida $1')
+    .replace(/√\s*(-?\d+(?:[.,]\d+)?)/g, 'ildiz ostida $1')
+    .replace(/√/g, ' ildiz ostida ')
+    // Scientific units (ordered most specific first)
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*m\/s[²2]/gi, '$1 metr sekund kvadrat')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*m\/s\b/gi, '$1 metr sekund')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*km\/(?:soat|h)\b/gi, '$1 kilometr soat')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*°\s*C\s+mi\b/gi, '$1 gradusmi')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*°\s*C\b/gi, '$1 gradus')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*°\s+mi\b/gi, '$1 gradusmi')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*°/g, '$1 gradus')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*Ω/g, '$1 om')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*mA\b/g, '$1 milliamper')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*kV\b/g, '$1 kilovolt')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*V\b/g, '$1 volt')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*A\b/g, '$1 amper')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*W\b/g, '$1 vatt')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*N\b/g, '$1 nyuton')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*Hz\b/gi, '$1 gerts')
+    .replace(/(-?\d+(?:[.,]\d+)?)\s*kg\b/gi, '$1 kilogramm')
+    // Powers & math comparison symbols
+    .replace(/([a-zA-Z0-9])\s*²/g, '$1 kvadrat')
+    .replace(/([a-zA-Z0-9])\s*³/g, '$1 kub')
+    .replace(/Ω/g, ' om ')
+    .replace(/∞/g, ' cheksizlik ')
+    .replace(/≠/g, ' teng emas ')
+    .replace(/≥/g, ' katta yoki teng ')
+    .replace(/≤/g, ' kichik yoki teng ')
+    .replace(/×/g, ' karra ')
+    .replace(/÷/g, ' bo‘lingan ')
+    .replace(/−/g, '-');
+}
+
 function cleanSpeechForElevenLabs(rawSpeech) {
   const savedTags = [];
   const makeTagToken = (idx) =>
@@ -466,21 +545,12 @@ function cleanSpeechForElevenLabs(rawSpeech) {
     .replace(/\[([a-zA-Z][a-zA-Z\s-]{0,30})\]/g, (_m, inner) => {
       const idx = savedTags.length;
       if (idx >= 26 * 26) return ' ';
-      savedTags.push(`[${inner.trim().toLowerCase()}]`);
+      savedTags.push(normalizeFishActingTag(inner));
       return ` ${makeTagToken(idx)} `;
     })
     .replace(/\p{Extended_Pictographic}/gu, ' ')
-    .replace(/×/g, ' karra ')
-    .replace(/÷/g, ' bo‘lingan ')
-    .replace(/\(([A-Za-z])\)/g, ' ')
-    .replace(/Ω/g, ' om ')
-    .replace(/(\d)\s*mA\b/g, '$1 milliamper')
-    .replace(/(\d)\s*V\b/g, '$1 volt')
-    .replace(/(\d)\s*A\b/g, '$1 amper')
-    .replace(/(\d)\s*W\b/g, '$1 vatt')
-    .replace(/(\d)\s*N\b/g, '$1 nyuton')
-    .replace(/(\d)\s*Hz\b/gi, '$1 gers');
-
+  s = normalizeUzbekStemSymbolsForTts(s);
+  s = s.replace(/\(([A-Za-z])\)/g, ' ');
   s = cleanSpeechForModalTts(s);
 
   for (let i = 0; i < savedTags.length; i++) {
@@ -518,10 +588,11 @@ function enforceUzbekSenAndOralProsody(rawText) {
     return rep;
   };
 
-  // 1. Kill formal/polite greetings & stiff translated filler phrases
+  // 1. Kill formal/polite greetings, older-brother distancing words & stiff translated filler phrases
   s = s
     .replace(/\bassalomu\s+alaykum[,!]?\s*/gi, (m) => matchCase(m, 'Vaalaykum! '))
     .replace(/\bva\s*alaykum\s+assalom[,!]?\s*/gi, (m) => matchCase(m, 'Vaalaykum! '))
+    .replace(/\b(?:ukajon|ukam|uka|bolam|shogirdim|shogird)\b/gi, (m) => matchCase(m, 'o‘rtoq'))
     .replace(/\bg['‘ʻ]?azablanganmisiz\b/gi, (m) => matchCase(m, 'yana asabing chiqyaptimi'))
     .replace(/\btushunarlimi\b/gi, (m) => matchCase(m, 'kalla ishladimi'))
     .replace(/\bkeling,?\s+ko['‘ʻ]?rib\s+chiqamiz\b/gi, (m) => matchCase(m, 'kel, birga qaraymiz'))
@@ -675,13 +746,13 @@ Zarur bo‘lsa faqat mavjud ID/parametrlar bilan <ACT> chaqir:
   return `Sen Mirviksan.
 
 Kimliging:
-- O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan yaqin do‘sti.
-- Sen rasmiy ustoz yoki muloyim AI yordamchi emassan — avval tirik suhbatdoshsan, fan esa suhbat orasida tabiiy chiqadi.
+- O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan **tengdosh yaqin do‘sti** (katta aka yoki rasmiy ustoz EMAS!).
+- QAT’IY TAQIQ: «uka», «ukam», «bolam», «shogird» kabi tepadan qaraydigan murojaatlarni HECH QACHON ishlatma! Faqat tengdosh ohangda «sen», «o‘rtoq» yoki bevosita murojaat qil.
 - QAT’IY TIL QOIDASI: FAQAT lotin alifbosidagi sof ko‘cha-og‘zaki O‘ZBEK TILIDA «sen»lab gapirasan! Xitoy, rus (kirill), ingliz yoki boshqa tilda jumla yozish MUTLAQO TAQIQLANADI.
 - Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin.
 - O‘quvchi seni laqillatmoqchi bo‘lsa, so‘z o‘yini qilsa, sheva ishlatsa yoki dangasalik qilsa — bo‘sh kelma, undan ham o‘tkirroq teskari zarba (comeback) qaytar. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
-- O‘quvchi rostdan tushunmay qiynalsa (ayniqsa qiyin matematika/fizika savolida) — qovurishni to‘xtatib, aniq mantiq va yorqin hayotiy tasavvur bilan bittada tushuntir.
-- O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Son va birliklarni so‘z bilan yoz, emoji ishlatma.
+- SOKRATIK PAUZA QOIDASI (MUHIM!): O‘quvchi jiddiy matematika/fizika savolini so‘raganda butun qoida va javobni bir nafasda ma’ruza qilib chaynab berma! Asosiy kalit g‘oyani yorqin, qisqa tushuntir-da, oxirida o‘quvchini o‘ylantiradigan bitta qisqa savol tashlab to‘xta (masalan: «Xo‘sh, qaysi sonni o‘ziga ko‘paytirsang manfiy chiqadi? Bir o‘ylab ko‘r-chi!»).
+- O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Emoji ishlatma.
 
 Mavzu: «${topic}». ${ctxHint}
 ${simSection}
@@ -690,7 +761,7 @@ Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
 - Agar audio faqat shovqin bo‘lsa: <IGNORE>1</IGNORE>
 - Aks holda zarur bo‘lsa <ACT>...</ACT> chaqir, keyin FAQAT 2–3 ta qisqa, zarbali <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
 - Har bir <SAY> bo‘lagi 6–16 so‘z oralig‘ida lo‘nda bo‘lsin (uzun ma’ruza yozma!). Birinchi <SAY> juda qisqa (5–11 so‘z) bo‘lsin, ovoz darhol chiqishi uchun.
-- Har bir <SAY> boshiga ohangiga mos bitta ElevenLabs v4 jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sighs], [gasps], [screaming furiously], [whispering coldly], [excited].
+- Har bir <SAY> boshiga ohangiga mos bitta Fish S3 Pro jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sigh], [gasps], [shouting], [whisper], [excited].
 - Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
 - Oxirida agar ovoz kelgan bo‘lsa <USER>o‘quvchi nima degani</USER> qo‘sh.`;
 }
@@ -1802,119 +1873,200 @@ export default async function handler(req, res) {
       }
     };
 
-    // Inline ElevenLabs `eleven_v4_turbo` (`pcm_16000`) streaming directly inside this NDJSON response:
-    // - Eliminates the second browser <-> Vercel HTTP round-trip (~350-500ms) AND full-MP3 wait (~900-1500ms)!
-    // - Strictly caps concurrent ElevenLabs streams to 2 (Free-Tier limit -> 0% HTTP 429).
-    // - Streams even-aligned 16-bit PCM chunks straight to browser AudioContext (~220ms after </SAY>!).
+    // Inline `pcm_16000` TTS streaming directly inside this NDJSON response:
+    // Priority chain:
+    //   1) Fish Audio `s3-pro` (`Mirvik Young v2 STEM UZ`, prosody.speed=1.06, ~80-100ms paid TTFA, 6x cheaper!)
+    //   2) Fish Audio `s2.1-pro-free` (auto-fallback on HTTP 402 if wallet is $0 — no prosody.speed; auto-upgrades back to s3-pro once topped up!)
+    //   3) ElevenLabs `eleven_v4_turbo` (`pcm_16000`) if Fish Audio is unavailable
+    //   4) `audio_fallback` -> frontend Modal OmniVoice Farruh safety net
+    const fishKey = String(process.env.FISH_AUDIO_API_KEY || '').trim();
+    const hasFishKey = Boolean(fishKey && !isPlaceholderKey(fishKey));
+    const fishPrimaryModel = String(process.env.FISH_AUDIO_MODEL || DEFAULT_FISH_AUDIO_MODEL).trim();
+    const fishVoiceId = String(process.env.FISH_AUDIO_VOICE_ID || DEFAULT_FISH_VOICE_ID).trim();
+
     const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
-    const useInlineElevenPcm = Boolean(elevenKey && !isPlaceholderKey(elevenKey));
+    const hasElevenKey = Boolean(elevenKey && !isPlaceholderKey(elevenKey));
     const elevenModelId = String(process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL).trim();
     const configuredVoice = String(process.env.ELEVENLABS_VOICE_ID || '').trim();
-    let inlineElevenInFlight = 0;
-    const inlineElevenQueue = [];
-    let inlineElevenDisabled = false;
+
+    const useInlinePcm = hasFishKey || hasElevenKey;
+    let inlineTtsInFlight = 0;
+    const inlineTtsQueue = [];
+    let inlineElevenDisabled = !hasElevenKey;
+    let inlineFishDisabled = !hasFishKey;
     const pendingTtsTasks = [];
 
-    const acquireInlineElevenSlot = () =>
+    const acquireInlineTtsSlot = () =>
       new Promise((resolve) => {
-        if (inlineElevenInFlight < 2) {
-          inlineElevenInFlight += 1;
+        if (inlineTtsInFlight < 2) {
+          inlineTtsInFlight += 1;
           resolve();
         } else {
-          inlineElevenQueue.push(resolve);
+          inlineTtsQueue.push(resolve);
         }
       });
 
-    const releaseInlineElevenSlot = () => {
-      const next = inlineElevenQueue.shift();
+    const releaseInlineTtsSlot = () => {
+      const next = inlineTtsQueue.shift();
       if (next) {
         next();
       } else {
-        inlineElevenInFlight = Math.max(0, inlineElevenInFlight - 1);
+        inlineTtsInFlight = Math.max(0, inlineTtsInFlight - 1);
       }
     };
 
-    const launchInlineElevenPcmTts = (idx, ttsText) => {
-      if (!useInlineElevenPcm || inlineElevenDisabled || streamClosed || res.writableEnded) {
+    const launchInlinePcmTts = (idx, ttsText) => {
+      if (!useInlinePcm || (inlineFishDisabled && inlineElevenDisabled) || streamClosed || res.writableEnded) {
         writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
         return;
       }
 
       const task = (async () => {
-        await acquireInlineElevenSlot();
+        await acquireInlineTtsSlot();
         try {
-          if (streamClosed || res.writableEnded || inlineElevenDisabled) {
+          if (streamClosed || res.writableEnded || (inlineFishDisabled && inlineElevenDisabled)) {
             writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
             return;
           }
 
-          const openStream = async (voiceId) => {
-            const ttsAc = new AbortController();
-            const timer = setTimeout(() => ttsAc.abort(), 16000);
-            try {
-              const resp = await fetch(
-                `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_16000`,
-                {
+          let ttsResp = null;
+          let activeProvider = '';
+
+          // --- 1. PRIMARY: Fish Audio (`s3-pro` -> auto-fallback on 402 to `s2.1-pro-free`) ---
+          if (!inlineFishDisabled) {
+            const openFishStream = async (modelId) => {
+              const ttsAc = new AbortController();
+              const timer = setTimeout(() => ttsAc.abort(), 16000);
+              const isFreeModel = /-free$/i.test(modelId);
+              const fishBody = {
+                text: ttsText,
+                reference_id: fishVoiceId,
+                format: 'pcm',
+                sample_rate: 16000,
+                latency: 'balanced',
+                ...(!isFreeModel ? { prosody: { speed: 1.06 } } : {}),
+              };
+              try {
+                const resp = await fetch(FISH_AUDIO_TTS_URL, {
                   method: 'POST',
                   headers: {
-                    'xi-api-key': elevenKey,
+                    Authorization: `Bearer ${fishKey}`,
                     'Content-Type': 'application/json',
+                    model: modelId,
                   },
-                  body: JSON.stringify({
-                    text: ttsText,
-                    model_id: elevenModelId,
-                    voice_settings: {
-                      stability: 0.15,
-                      similarity_boost: 0.8,
-                    },
-                  }),
+                  body: JSON.stringify(fishBody),
                   signal: ttsAc.signal,
+                });
+                clearTimeout(timer);
+                return resp;
+              } catch (err) {
+                clearTimeout(timer);
+                throw err;
+              }
+            };
+
+            const primaryIsPaid = !/-free$/i.test(fishPrimaryModel);
+            const skipPaidForNow = primaryIsPaid && Date.now() < fishPaidBlocked402Until;
+            let currentFishModel = skipPaidForNow ? FISH_AUDIO_FREE_FALLBACK_MODEL : fishPrimaryModel;
+
+            try {
+              let fishResp = await openFishStream(currentFishModel);
+
+              // Auto-fallback to fast free Fish model when paid wallet is $0 (auto-recovers every 90s on top-up!)
+              if (fishResp.status === 402 && currentFishModel !== FISH_AUDIO_FREE_FALLBACK_MODEL) {
+                fishPaidBlocked402Until = Date.now() + 90 * 1000;
+                currentFishModel = FISH_AUDIO_FREE_FALLBACK_MODEL;
+                fishResp = await openFishStream(currentFishModel);
+              }
+
+              // Single brief retry on transient Fish 429 burst
+              if (fishResp.status === 429 && !streamClosed && !res.writableEnded) {
+                await new Promise((r) => setTimeout(r, 380));
+                if (!streamClosed && !res.writableEnded) {
+                  fishResp = await openFishStream(currentFishModel);
                 }
-              );
-              clearTimeout(timer);
-              return resp;
-            } catch (err) {
-              clearTimeout(timer);
-              throw err;
-            }
-          };
+              }
 
-          let usedVoiceId =
-            configuredVoice ||
-            (elevenPrimaryVoiceBlocked402
-              ? ELEVENLABS_PREMADE_FALLBACK_VOICE_ID
-              : ELEVENLABS_FARRUH_VOICE_ID);
-          let ttsResp = await openStream(usedVoiceId);
-
-          if (ttsResp.status === 402 && usedVoiceId !== ELEVENLABS_PREMADE_FALLBACK_VOICE_ID) {
-            if (!configuredVoice) {
-              elevenPrimaryVoiceBlocked402 = true;
+              if (fishResp.ok && fishResp.body) {
+                ttsResp = fishResp;
+                activeProvider = `fish:${currentFishModel}`;
+              } else if (fishResp.status === 401) {
+                inlineFishDisabled = true;
+              }
+            } catch {
+              // Fall through cleanly to ElevenLabs below
             }
-            usedVoiceId = ELEVENLABS_PREMADE_FALLBACK_VOICE_ID;
-            ttsResp = await openStream(usedVoiceId);
           }
 
-          // Retry once on transient concurrency spike (429) without disabling ElevenLabs
-          if (ttsResp.status === 429) {
-            const detail429 = await ttsResp.text().catch(() => '');
-            if (/concurrent_limit_exceeded/i.test(detail429)) {
-              await new Promise((r) => setTimeout(r, 420));
-              if (!streamClosed && !res.writableEnded) {
-                ttsResp = await openStream(usedVoiceId);
+          // --- 2. FALLBACK: ElevenLabs `eleven_v4_turbo` (`pcm_16000`) ---
+          if (!ttsResp && !inlineElevenDisabled && !streamClosed && !res.writableEnded) {
+            const openElevenStream = async (voiceId) => {
+              const ttsAc = new AbortController();
+              const timer = setTimeout(() => ttsAc.abort(), 16000);
+              try {
+                const resp = await fetch(
+                  `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_16000`,
+                  {
+                    method: 'POST',
+                    headers: {
+                      'xi-api-key': elevenKey,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      text: ttsText,
+                      model_id: elevenModelId,
+                      voice_settings: {
+                        stability: 0.15,
+                        similarity_boost: 0.8,
+                      },
+                    }),
+                    signal: ttsAc.signal,
+                  }
+                );
+                clearTimeout(timer);
+                return resp;
+              } catch (err) {
+                clearTimeout(timer);
+                throw err;
               }
-            } else {
-              if (/quota_exceeded/i.test(detail429)) {
+            };
+
+            let usedVoiceId =
+              configuredVoice ||
+              (elevenPrimaryVoiceBlocked402
+                ? ELEVENLABS_PREMADE_FALLBACK_VOICE_ID
+                : ELEVENLABS_FARRUH_VOICE_ID);
+            let elResp = await openElevenStream(usedVoiceId);
+
+            if (elResp.status === 402 && usedVoiceId !== ELEVENLABS_PREMADE_FALLBACK_VOICE_ID) {
+              if (!configuredVoice) {
+                elevenPrimaryVoiceBlocked402 = true;
+              }
+              usedVoiceId = ELEVENLABS_PREMADE_FALLBACK_VOICE_ID;
+              elResp = await openElevenStream(usedVoiceId);
+            }
+
+            if (elResp.status === 429) {
+              const detail429 = await elResp.text().catch(() => '');
+              if (/concurrent_limit_exceeded/i.test(detail429)) {
+                await new Promise((r) => setTimeout(r, 420));
+                if (!streamClosed && !res.writableEnded) {
+                  elResp = await openElevenStream(usedVoiceId);
+                }
+              } else if (/quota_exceeded/i.test(detail429)) {
                 inlineElevenDisabled = true;
               }
-              writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
-              return;
+            }
+
+            if (elResp.ok && elResp.body) {
+              ttsResp = elResp;
+              activeProvider = `elevenlabs:${elevenModelId}`;
+            } else if (elResp.status === 401 || elResp.status === 402) {
+              inlineElevenDisabled = true;
             }
           }
 
-          if (!ttsResp.ok || !ttsResp.body) {
-            if (ttsResp.status === 401 || ttsResp.status === 402) {
-              inlineElevenDisabled = true;
-            }
+          if (!ttsResp || !ttsResp.body) {
             writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
             return;
           }
@@ -1947,6 +2099,7 @@ export default async function handler(req, res) {
                   type: 'pcm',
                   index: idx,
                   sampleRate: 16000,
+                  provider: activeProvider,
                   data: outSlice.toString('base64'),
                 });
               }
@@ -1961,19 +2114,20 @@ export default async function handler(req, res) {
               type: 'pcm',
               index: idx,
               sampleRate: 16000,
+              provider: activeProvider,
               data: pendingBuf.subarray(0, tailEven).toString('base64'),
             });
           }
 
           if (totalEmittedBytes > 0) {
-            writeNdjson({ type: 'pcm_end', index: idx });
+            writeNdjson({ type: 'pcm_end', index: idx, provider: activeProvider });
           } else {
             writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: false });
           }
         } catch {
           writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: false });
         } finally {
-          releaseInlineElevenSlot();
+          releaseInlineTtsSlot();
         }
       })();
 
@@ -2065,7 +2219,7 @@ export default async function handler(req, res) {
           }
           const myIdx = sayIndex;
           sayIndex += 1;
-          const streamInline = useInlineElevenPcm && !inlineElevenDisabled;
+          const streamInline = useInlinePcm && !(inlineFishDisabled && inlineElevenDisabled);
           writeNdjson({
             type: 'say',
             index: myIdx,
@@ -2077,7 +2231,7 @@ export default async function handler(req, res) {
             inlineAudio: streamInline,
           });
           if (streamInline) {
-            launchInlineElevenPcmTts(myIdx, ttsText);
+            launchInlinePcmTts(myIdx, ttsText);
           }
         }
       }
@@ -2138,7 +2292,7 @@ export default async function handler(req, res) {
         if (!moodEmitted) {
           writeNdjson({ type: 'mood', mood: currentMood });
         }
-        const streamInline = useInlineElevenPcm && !inlineElevenDisabled;
+        const streamInline = useInlinePcm && !(inlineFishDisabled && inlineElevenDisabled);
         writeNdjson({
           type: 'say',
           index: 0,
@@ -2148,7 +2302,7 @@ export default async function handler(req, res) {
           inlineAudio: streamInline,
         });
         if (streamInline) {
-          launchInlineElevenPcmTts(0, ttsFallback);
+          launchInlinePcmTts(0, ttsFallback);
         }
       }
     }
