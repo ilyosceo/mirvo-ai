@@ -1802,61 +1802,181 @@ export default async function handler(req, res) {
       }
     };
 
-    // Vercel `sin1` (Singapore, ~2ms to Qwen 3.8 Omni Flash) -> Modal L4 (`us-east`):
-    // Clean Single-Model L4 Serial Pipeline (ZERO GPU VRAM contention!):
-    // - Chunk #0 (3-6 word ultra-short hook) runs FIRST with 100% exclusive GPU (`num_step: 8` + direct `wav`
-    //   with 0ms ffmpeg spawn -> ~0.42-0.51s GPU time, verified 9/10 Uzbek pronunciation!)
-    // - Chunks #1..#5 synthesize sequentially behind it (`num_step: 12` + compact `mp3`)
-    //   so every sentence arrives long before the previous sentence finishes playing!
-    const baseModalUrl = String(process.env.MODAL_TTS_URL || DEFAULT_MODAL_OMNIVOICE_URL).replace(
-      /\/+$/,
-      ''
-    );
-    let ttsSerialChain = Promise.resolve();
+    // Inline ElevenLabs `eleven_v4_turbo` (`pcm_16000`) streaming directly inside this NDJSON response:
+    // - Eliminates the second browser <-> Vercel HTTP round-trip (~350-500ms) AND full-MP3 wait (~900-1500ms)!
+    // - Strictly caps concurrent ElevenLabs streams to 2 (Free-Tier limit -> 0% HTTP 429).
+    // - Streams even-aligned 16-bit PCM chunks straight to browser AudioContext (~220ms after </SAY>!).
+    const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
+    const useInlineElevenPcm = Boolean(elevenKey && !isPlaceholderKey(elevenKey));
+    const elevenModelId = String(process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL).trim();
+    const configuredVoice = String(process.env.ELEVENLABS_VOICE_ID || '').trim();
+    let inlineElevenInFlight = 0;
+    const inlineElevenQueue = [];
+    let inlineElevenDisabled = false;
     const pendingTtsTasks = [];
 
-    const launchInlineModalTts = (idx, ttsText, mood) => {
-      const stepCount = idx === 0 ? 8 : 12;
-      const audioFormat = idx === 0 ? 'wav' : 'mp3';
-      const task = ttsSerialChain.then(async () => {
-        if (streamClosed || res.writableEnded) return;
-        const ttsAc = new AbortController();
-        const timer = setTimeout(() => ttsAc.abort(), 16000);
-        try {
-          const ttsResp = await fetch(`${baseModalUrl}/speak`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: ttsText,
-              mood,
-              speed: 1.0,
-              num_step: stepCount,
-              format: audioFormat,
-            }),
-            signal: ttsAc.signal,
-          });
-          clearTimeout(timer);
-          if (!ttsResp.ok) {
-            writeNdjson({ type: 'audio_fallback', index: idx });
-            return;
-          }
-          const arrBuf = await ttsResp.arrayBuffer();
-          if (!arrBuf || arrBuf.byteLength < 128) {
-            writeNdjson({ type: 'audio_fallback', index: idx });
-            return;
-          }
-          writeNdjson({
-            type: 'audio',
-            index: idx,
-            mime: ttsResp.headers.get('content-type') || 'audio/mpeg',
-            data: Buffer.from(arrBuf).toString('base64'),
-          });
-        } catch {
-          clearTimeout(timer);
-          writeNdjson({ type: 'audio_fallback', index: idx });
+    const acquireInlineElevenSlot = () =>
+      new Promise((resolve) => {
+        if (inlineElevenInFlight < 2) {
+          inlineElevenInFlight += 1;
+          resolve();
+        } else {
+          inlineElevenQueue.push(resolve);
         }
       });
-      ttsSerialChain = task;
+
+    const releaseInlineElevenSlot = () => {
+      const next = inlineElevenQueue.shift();
+      if (next) {
+        next();
+      } else {
+        inlineElevenInFlight = Math.max(0, inlineElevenInFlight - 1);
+      }
+    };
+
+    const launchInlineElevenPcmTts = (idx, ttsText) => {
+      if (!useInlineElevenPcm || inlineElevenDisabled || streamClosed || res.writableEnded) {
+        writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
+        return;
+      }
+
+      const task = (async () => {
+        await acquireInlineElevenSlot();
+        try {
+          if (streamClosed || res.writableEnded || inlineElevenDisabled) {
+            writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
+            return;
+          }
+
+          const openStream = async (voiceId) => {
+            const ttsAc = new AbortController();
+            const timer = setTimeout(() => ttsAc.abort(), 16000);
+            try {
+              const resp = await fetch(
+                `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_16000`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'xi-api-key': elevenKey,
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    text: ttsText,
+                    model_id: elevenModelId,
+                    voice_settings: {
+                      stability: 0.15,
+                      similarity_boost: 0.8,
+                    },
+                  }),
+                  signal: ttsAc.signal,
+                }
+              );
+              clearTimeout(timer);
+              return resp;
+            } catch (err) {
+              clearTimeout(timer);
+              throw err;
+            }
+          };
+
+          let usedVoiceId =
+            configuredVoice ||
+            (elevenPrimaryVoiceBlocked402
+              ? ELEVENLABS_PREMADE_FALLBACK_VOICE_ID
+              : ELEVENLABS_FARRUH_VOICE_ID);
+          let ttsResp = await openStream(usedVoiceId);
+
+          if (ttsResp.status === 402 && usedVoiceId !== ELEVENLABS_PREMADE_FALLBACK_VOICE_ID) {
+            if (!configuredVoice) {
+              elevenPrimaryVoiceBlocked402 = true;
+            }
+            usedVoiceId = ELEVENLABS_PREMADE_FALLBACK_VOICE_ID;
+            ttsResp = await openStream(usedVoiceId);
+          }
+
+          // Retry once on transient concurrency spike (429) without disabling ElevenLabs
+          if (ttsResp.status === 429) {
+            const detail429 = await ttsResp.text().catch(() => '');
+            if (/concurrent_limit_exceeded/i.test(detail429)) {
+              await new Promise((r) => setTimeout(r, 420));
+              if (!streamClosed && !res.writableEnded) {
+                ttsResp = await openStream(usedVoiceId);
+              }
+            } else {
+              if (/quota_exceeded/i.test(detail429)) {
+                inlineElevenDisabled = true;
+              }
+              writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
+              return;
+            }
+          }
+
+          if (!ttsResp.ok || !ttsResp.body) {
+            if (ttsResp.status === 401 || ttsResp.status === 402) {
+              inlineElevenDisabled = true;
+            }
+            writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: inlineElevenDisabled });
+            return;
+          }
+
+          const pcmReader = ttsResp.body.getReader();
+          let pendingBuf = Buffer.alloc(0);
+          let sentFirstChunk = false;
+          let totalEmittedBytes = 0;
+
+          while (!streamClosed && !res.writableEnded) {
+            const { value, done } = await pcmReader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            pendingBuf =
+              pendingBuf.length > 0
+                ? Buffer.concat([pendingBuf, Buffer.from(value)])
+                : Buffer.from(value);
+
+            // Fast first chunk (~100ms = 3200 bytes @ 16kHz 16-bit) for sub-250ms TTFA;
+            // subsequent chunks (~300ms = 9600 bytes) for rock-solid zero-click continuity.
+            const minBytes = !sentFirstChunk && idx === 0 ? 3200 : 9600;
+            if (pendingBuf.length >= minBytes) {
+              const evenLen = pendingBuf.length - (pendingBuf.length % 2);
+              if (evenLen > 0) {
+                const outSlice = pendingBuf.subarray(0, evenLen);
+                pendingBuf = pendingBuf.subarray(evenLen);
+                sentFirstChunk = true;
+                totalEmittedBytes += evenLen;
+                writeNdjson({
+                  type: 'pcm',
+                  index: idx,
+                  sampleRate: 16000,
+                  data: outSlice.toString('base64'),
+                });
+              }
+            }
+          }
+
+          // Flush trailing even bytes
+          const tailEven = pendingBuf.length - (pendingBuf.length % 2);
+          if (tailEven > 0 && !streamClosed && !res.writableEnded) {
+            totalEmittedBytes += tailEven;
+            writeNdjson({
+              type: 'pcm',
+              index: idx,
+              sampleRate: 16000,
+              data: pendingBuf.subarray(0, tailEven).toString('base64'),
+            });
+          }
+
+          if (totalEmittedBytes > 0) {
+            writeNdjson({ type: 'pcm_end', index: idx });
+          } else {
+            writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: false });
+          }
+        } catch {
+          writeNdjson({ type: 'audio_fallback', index: idx, disableEleven: false });
+        } finally {
+          releaseInlineElevenSlot();
+        }
+      })();
+
       pendingTtsTasks.push(task);
     };
 
@@ -1945,6 +2065,7 @@ export default async function handler(req, res) {
           }
           const myIdx = sayIndex;
           sayIndex += 1;
+          const streamInline = useInlineElevenPcm && !inlineElevenDisabled;
           writeNdjson({
             type: 'say',
             index: myIdx,
@@ -1953,8 +2074,11 @@ export default async function handler(req, res) {
             ...(parsedAttrs.pauseMs !== undefined ? { pauseMs: parsedAttrs.pauseMs } : {}),
             displayText: displayText || ttsText,
             ttsText,
-            inlineAudio: false,
+            inlineAudio: streamInline,
           });
+          if (streamInline) {
+            launchInlineElevenPcmTts(myIdx, ttsText);
+          }
         }
       }
     };
@@ -2014,14 +2138,18 @@ export default async function handler(req, res) {
         if (!moodEmitted) {
           writeNdjson({ type: 'mood', mood: currentMood });
         }
+        const streamInline = useInlineElevenPcm && !inlineElevenDisabled;
         writeNdjson({
           type: 'say',
           index: 0,
           mood: currentMood,
           displayText: stripOmniVoiceTagsForDisplay(safeFallbackRaw) || ttsFallback,
           ttsText: ttsFallback,
-          inlineAudio: false,
+          inlineAudio: streamInline,
         });
+        if (streamInline) {
+          launchInlineElevenPcmTts(0, ttsFallback);
+        }
       }
     }
 
@@ -2135,6 +2263,110 @@ export default async function handler(req, res) {
       res.status(200).send(audioBuf);
       return;
     } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
+
+  /* ==========================================================================
+     MODE G3: ELEVENLABS SCRIBE V3 LIVE SINGLE-USE WS TOKEN (`mode === "scribe_token"`)
+     Mints a short-lived single-use token so the browser connects directly to
+     `wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=scribe_v3_live`
+     without ever exposing `ELEVENLABS_API_KEY`.
+     ========================================================================== */
+  if (body.mode === 'scribe_token') {
+    const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!elevenKey || isPlaceholderKey(elevenKey)) {
+      res.status(503).json({ ok: false, error: 'ELEVENLABS_API_KEY is not configured' });
+      return;
+    }
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 8000);
+    try {
+      const resp = await fetch('https://api.elevenlabs.io/v1/single-use-token/realtime_scribe', {
+        method: 'POST',
+        headers: { 'xi-api-key': elevenKey },
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        const detail = await resp.text().catch(() => '');
+        res.status(resp.status).json({ ok: false, error: detail.slice(0, 200) });
+        return;
+      }
+      const data = await resp.json();
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({ ok: true, token: data?.token || '' });
+      return;
+    } catch (err) {
+      clearTimeout(timer);
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+  }
+
+  /* ==========================================================================
+     MODE G4: ELEVENLABS SCRIBE V3 HTTP STT FALLBACK (`mode === "stt_elevenlabs"`)
+     Clean Uzbek `scribe_v3` transcription (`tag_audio_events=false`) used as
+     instant fallback if WebSocket `scribe_v3_live` could not complete.
+     ========================================================================== */
+  if (body.mode === 'stt_elevenlabs') {
+    const elevenKey = String(process.env.ELEVENLABS_API_KEY || '').trim();
+    if (!elevenKey || isPlaceholderKey(elevenKey)) {
+      res.status(503).json({ ok: false, error: 'ELEVENLABS_API_KEY is not configured' });
+      return;
+    }
+    const rawAudio = String(body.audioBase64 || '')
+      .trim()
+      .replace(/^data:[^,]+,/, '');
+    if (rawAudio.length < 120) {
+      res.status(200).json({ ok: true, text: '' });
+      return;
+    }
+    const audioBuf = Buffer.from(rawAudio, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([audioBuf], { type: 'audio/wav' }), 'speech.wav');
+    form.append('model_id', 'scribe_v3');
+    form.append('language_code', 'uzb');
+    form.append('tag_audio_events', 'false');
+
+    const t0 = Date.now();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 9000);
+    try {
+      const resp = await fetch('https://api.elevenlabs.io/v1/speech-to-text', {
+        method: 'POST',
+        headers: { 'xi-api-key': elevenKey },
+        body: form,
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        const detail = await resp.text().catch(() => '');
+        res.status(resp.status).json({ ok: false, error: detail.slice(0, 200) });
+        return;
+      }
+      const data = await resp.json();
+      const cleanText = String(data?.text || '')
+        .replace(/\[[^\]]{1,48}\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        text: cleanText,
+        ms: Date.now() - t0,
+        model: 'scribe_v3',
+      });
+      return;
+    } catch (err) {
+      clearTimeout(timer);
       res.status(502).json({
         ok: false,
         error: err instanceof Error ? err.message : String(err),

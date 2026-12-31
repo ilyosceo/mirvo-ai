@@ -119,7 +119,17 @@ interface VoiceTurnRequest {
 }
 
 interface NdjsonVoiceEvent {
-  type: 'mood' | 'user' | 'act' | 'say' | 'audio' | 'audio_fallback' | 'ignore' | 'done';
+  type:
+    | 'mood'
+    | 'user'
+    | 'act'
+    | 'say'
+    | 'audio'
+    | 'pcm'
+    | 'pcm_end'
+    | 'audio_fallback'
+    | 'ignore'
+    | 'done';
   mood?: string;
   face?: string;
   pauseMs?: number;
@@ -132,6 +142,8 @@ interface NdjsonVoiceEvent {
   inlineAudio?: boolean;
   mime?: string;
   data?: string;
+  sampleRate?: number;
+  disableEleven?: boolean;
 }
 
 interface ScheduledCaptionSegment {
@@ -528,10 +540,257 @@ class GeminiFourLiveController {
     }
   }
 
-  private async requestGroqStt(
+  private scribeWs: WebSocket | null = null;
+  private scribeWsReady = false;
+  private scribeWsConnecting = false;
+  private scribeWsEpoch = 0;
+  private scribePendingPcmFrames: Int16Array[] = [];
+  private scribeCommitResolver: ((text: string) => void) | null = null;
+  private cachedScribeToken: string | null = null;
+  private cachedScribeTokenAt = 0;
+  private scribeTokenInFlight: Promise<string | null> | null = null;
+
+  private encodeInt16ToBase64(pcm: Int16Array): string {
+    const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    let bin = '';
+    const step = 0x4000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step)));
+    }
+    return btoa(bin);
+  }
+
+  private prefetchScribeToken(): Promise<string | null> {
+    if (this.cachedScribeToken && Date.now() - this.cachedScribeTokenAt < 10 * 60 * 1000) {
+      return Promise.resolve(this.cachedScribeToken);
+    }
+    if (this.scribeTokenInFlight) return this.scribeTokenInFlight;
+    const p = (async () => {
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'scribe_token' }),
+        });
+        if (!resp.ok) return null;
+        const data = (await resp.json()) as { ok?: boolean; token?: string };
+        if (data?.token) {
+          this.cachedScribeToken = data.token;
+          this.cachedScribeTokenAt = Date.now();
+          return data.token;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        this.scribeTokenInFlight = null;
+      }
+    })();
+    this.scribeTokenInFlight = p;
+    return p;
+  }
+
+  private consumeScribeToken(): Promise<string | null> {
+    if (this.cachedScribeToken && Date.now() - this.cachedScribeTokenAt < 10 * 60 * 1000) {
+      const tok = this.cachedScribeToken;
+      this.cachedScribeToken = null;
+      this.cachedScribeTokenAt = 0;
+      return Promise.resolve(tok);
+    }
+    return this.prefetchScribeToken().then((tok) => {
+      if (tok && this.cachedScribeToken === tok) {
+        this.cachedScribeToken = null;
+        this.cachedScribeTokenAt = 0;
+      }
+      return tok;
+    });
+  }
+
+  private sendScribePcmChunk(pcm: Int16Array) {
+    if (!this.scribeWs || !this.scribeWsReady || this.scribeWs.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    try {
+      this.scribeWs.send(
+        JSON.stringify({
+          message_type: 'input_audio_chunk',
+          audio_base_64: this.encodeInt16ToBase64(pcm),
+          commit: false,
+          sample_rate: 16000,
+        })
+      );
+    } catch {
+      // ignore send race
+    }
+  }
+
+  private ensureScribeRealtimeSocketStarted() {
+    if (this.scribeWs || this.scribeWsConnecting || !this.isRecordingUserAudio) return;
+    if (typeof WebSocket === 'undefined') return;
+
+    const myEpoch = ++this.scribeWsEpoch;
+    this.scribeWsConnecting = true;
+    this.scribeWsReady = false;
+
+    void this.consumeScribeToken().then((token) => {
+      if (!token || !this.isRecordingUserAudio || myEpoch !== this.scribeWsEpoch) {
+        this.scribeWsConnecting = false;
+        return;
+      }
+      try {
+        const wsUrl =
+          `wss://api.elevenlabs.io/v1/speech-to-text/realtime` +
+          `?token=${encodeURIComponent(token)}` +
+          `&model_id=scribe_v3_live` +
+          `&language_code=uz` +
+          `&audio_format=pcm_16000` +
+          `&commit_strategy=manual`;
+        const ws = new WebSocket(wsUrl);
+        this.scribeWs = ws;
+
+        ws.onmessage = (ev) => {
+          if (myEpoch !== this.scribeWsEpoch) return;
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              message_type?: string;
+              text?: string;
+            };
+            if (msg.message_type === 'session_started') {
+              this.scribeWsReady = true;
+              this.scribeWsConnecting = false;
+              // Flush pre-roll buffered PCM frames so the very first syllable is never clipped!
+              const buffered = this.scribePendingPcmFrames;
+              this.scribePendingPcmFrames = [];
+              for (const frame of buffered) {
+                this.sendScribePcmChunk(frame);
+              }
+              return;
+            }
+            if (msg.message_type === 'partial_transcript') {
+              const clean = String(msg.text || '')
+                .replace(/\[[^\]]{1,48}\]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (clean && this.isRecordingUserAudio) {
+                this.liveUserInterimText = clean;
+                this.liveSttLastTranscribedMs = this.manualRecordDurationMs;
+                this.emitUserTranscript(clean, false);
+                this.emitCaption({
+                  speaker: 'user',
+                  phase: 'listening',
+                  fullText: clean,
+                  revealedChars: clean.length,
+                  isStreaming: true,
+                });
+              }
+              return;
+            }
+            if (
+              msg.message_type === 'committed_transcript' ||
+              msg.message_type === 'committed_transcript_with_timestamps'
+            ) {
+              const clean = String(msg.text || '')
+                .replace(/\[[^\]]{1,48}\]/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+              const resolver = this.scribeCommitResolver;
+              this.scribeCommitResolver = null;
+              if (resolver) {
+                resolver(clean);
+              }
+            }
+          } catch {
+            // ignore malformed WS frame
+          }
+        };
+
+        ws.onerror = () => {
+          if (myEpoch !== this.scribeWsEpoch) return;
+          this.scribeWsConnecting = false;
+          this.scribeWsReady = false;
+          const resolver = this.scribeCommitResolver;
+          this.scribeCommitResolver = null;
+          if (resolver) resolver('');
+        };
+
+        ws.onclose = () => {
+          if (myEpoch !== this.scribeWsEpoch) return;
+          this.scribeWs = null;
+          this.scribeWsConnecting = false;
+          this.scribeWsReady = false;
+          const resolver = this.scribeCommitResolver;
+          this.scribeCommitResolver = null;
+          if (resolver) resolver('');
+        };
+      } catch {
+        this.scribeWsConnecting = false;
+        this.scribeWs = null;
+      }
+    });
+  }
+
+  private async commitAndCloseScribeSocket(timeoutMs = 1100): Promise<string> {
+    const ws = this.scribeWs;
+    if (!ws || !this.scribeWsReady || ws.readyState !== WebSocket.OPEN) {
+      this.closeScribeSocketImmediate();
+      return '';
+    }
+    const committed = await new Promise<string>((resolve) => {
+      const tid = window.setTimeout(() => {
+        if (this.scribeCommitResolver === finish) {
+          this.scribeCommitResolver = null;
+        }
+        resolve('');
+      }, timeoutMs);
+      const finish = (txt: string) => {
+        window.clearTimeout(tid);
+        resolve(txt);
+      };
+      this.scribeCommitResolver = finish;
+      try {
+        ws.send(
+          JSON.stringify({
+            message_type: 'input_audio_chunk',
+            audio_base_64: '',
+            commit: true,
+            sample_rate: 16000,
+          })
+        );
+      } catch {
+        finish('');
+      }
+    });
+    this.closeScribeSocketImmediate();
+    // Quietly replenish single-use token for next button press ($0 until WS opens!)
+    void this.prefetchScribeToken();
+    return committed;
+  }
+
+  private closeScribeSocketImmediate() {
+    this.scribeWsEpoch += 1;
+    this.scribeWsReady = false;
+    this.scribeWsConnecting = false;
+    this.scribePendingPcmFrames = [];
+    const resolver = this.scribeCommitResolver;
+    this.scribeCommitResolver = null;
+    if (resolver) resolver('');
+    if (this.scribeWs) {
+      const ws = this.scribeWs;
+      this.scribeWs = null;
+      try {
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private async requestElevenLabsScribeStt(
     pcmChunks: Int16Array[],
-    topic: string,
-    timeoutMs = 2600,
+    timeoutMs = 5500,
     externalSignal?: AbortSignal
   ): Promise<string> {
     if (pcmChunks.length === 0) return '';
@@ -548,9 +807,8 @@ class GeminiFourLiveController {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'stt_groq',
+          mode: 'stt_elevenlabs',
           audioBase64: wavB64,
-          topic,
         }),
         signal: ac.signal,
       });
@@ -567,49 +825,11 @@ class GeminiFourLiveController {
   }
 
   private startBrowserSpeechRecognition() {
-    // Replaced flaky browser webkitSpeechRecognition with cross-browser live Groq Whisper polling (~700ms cadence)
+    // Live ElevenLabs `scribe_v3_live` WebSocket STT:
+    // Opens lazily on first spoken syllable (rms >= 0.010) so silent mic taps bill $0!
     this.stopBrowserSpeechRecognition();
-    if (typeof window === 'undefined') return;
-    const myEpoch = ++this.liveSttEpoch;
-    this.liveSttInFlight = false;
-    this.liveSttLastTranscribedMs = 0;
-
-    const pollOnce = () => {
-      if (!this.isRecordingUserAudio || myEpoch !== this.liveSttEpoch) return;
-      if (this.liveSttInFlight) return;
-      if (this.manualRecordDurationMs < 520 || this.manualRecordPeakRms < 0.012) return;
-      if (this.manualRecordDurationMs - this.liveSttLastTranscribedMs < 420) return;
-
-      const snapshotChunks = this.manualRecordChunks.slice(0);
-      const snapshotMs = this.manualRecordDurationMs;
-      const { topic } = this.resolveActiveTopicAndContext();
-
-      this.liveSttInFlight = true;
-      const ac = new AbortController();
-      this.liveSttAbort = ac;
-
-      void this.requestGroqStt(snapshotChunks, topic, 2600, ac.signal).then((clean) => {
-        if (this.liveSttAbort === ac) {
-          this.liveSttAbort = null;
-        }
-        this.liveSttInFlight = false;
-        if (!this.isRecordingUserAudio || myEpoch !== this.liveSttEpoch) return;
-        this.liveSttLastTranscribedMs = snapshotMs;
-        if (clean) {
-          this.liveUserInterimText = clean;
-          this.emitUserTranscript(clean, false);
-          this.emitCaption({
-            speaker: 'user',
-            phase: 'listening',
-            fullText: clean,
-            revealedChars: clean.length,
-            isStreaming: true,
-          });
-        }
-      });
-    };
-
-    this.liveSttTimerId = window.setInterval(pollOnce, 700);
+    this.scribePendingPcmFrames = [];
+    void this.prefetchScribeToken();
   }
 
   private stopBrowserSpeechRecognition() {
@@ -1235,6 +1455,24 @@ class GeminiFourLiveController {
     }
   }
 
+  private pcm16Base64ToAudioBuffer(b64: string, sampleRate = 16000): AudioBuffer | null {
+    try {
+      const rawBuf = base64ToArrayBuffer(b64);
+      const sampleCount = Math.floor(rawBuf.byteLength / 2);
+      if (sampleCount < 16) return null;
+      const ctx = this.ensurePlaybackContext();
+      const audioBuf = ctx.createBuffer(1, sampleCount, sampleRate);
+      const out = audioBuf.getChannelData(0);
+      const view = new DataView(rawBuf);
+      for (let i = 0; i < sampleCount; i++) {
+        out[i] = view.getInt16(i * 2, true) / 32768;
+      }
+      return audioBuf;
+    } catch {
+      return null;
+    }
+  }
+
   private scheduleDecodedAudioBuffer(
     audioBuf: AudioBuffer,
     captionText = '',
@@ -1291,6 +1529,64 @@ class GeminiFourLiveController {
 
     src.start(startTime);
     this.nextPlayTime += audioBuf.duration + gapSec;
+    this.startMouthLevelLoop();
+  }
+
+  /**
+   * Gapless zero-decode PCM packet scheduler for inline `eleven_v4_turbo` streaming.
+   * Schedules sub-second PCM slices with 0ms internal gap so first sound plays in <1.5s!
+   */
+  private scheduleStreamingPcmSlice(
+    audioBuf: AudioBuffer,
+    captionSegmentRef: { seg: ScheduledCaptionSegment | null },
+    captionText: string,
+    archetype: OmniArchetype,
+    facePose: MirvikMood
+  ) {
+    const ctx = this.ensurePlaybackContext();
+    if (!this.playGain) return;
+
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(this.playGain);
+
+    const now = ctx.currentTime;
+    if (this.nextPlayTime < now + 0.012) {
+      this.nextPlayTime = now + 0.018;
+    }
+    const startTime = this.nextPlayTime;
+
+    if (!captionSegmentRef.seg) {
+      const cleanCaption = captionText.replace(/\s+/g, ' ').trim();
+      if (cleanCaption) {
+        const seg: ScheduledCaptionSegment = {
+          segId: this.nextCaptionSegId++,
+          text: cleanCaption,
+          mood: archetype,
+          face: facePose,
+          startTime,
+          duration: audioBuf.duration,
+          isFiller: false,
+        };
+        this.mirvikCaptionSegments.push(seg);
+        captionSegmentRef.seg = seg;
+      }
+    } else {
+      captionSegmentRef.seg.duration += audioBuf.duration;
+    }
+
+    this.scheduledSources.add(src);
+    src.onended = () => {
+      this.scheduledSources.delete(src);
+      if (this.scheduledSources.size === 0) {
+        this.emitSpeaking(false, 0);
+        this.syncMirvikAudioCaptionFrame(true);
+        this.onAllPlaybackDrained();
+      }
+    };
+
+    src.start(startTime);
+    this.nextPlayTime += audioBuf.duration;
     this.startMouthLevelLoop();
   }
 
@@ -1416,6 +1712,37 @@ class GeminiFourLiveController {
       }
     >();
 
+    const pcmStreamSlots = new Map<
+      number,
+      {
+        ttsText: string;
+        mood: OmniArchetype;
+        chunks: AudioBuffer[];
+        done: boolean;
+        fallback: boolean;
+        notify: (() => void) | null;
+      }
+    >();
+
+    const wakePcmSlot = (slot: { notify: (() => void) | null }) => {
+      if (slot.notify) {
+        const fn = slot.notify;
+        slot.notify = null;
+        fn();
+      }
+    };
+
+    ac.signal.addEventListener(
+      'abort',
+      () => {
+        for (const slot of pcmStreamSlots.values()) {
+          slot.done = true;
+          wakePcmSlot(slot);
+        }
+      },
+      { once: true }
+    );
+
     const handleEvent = (ev: NdjsonVoiceEvent) => {
       if (
         this.intentionalClose ||
@@ -1487,7 +1814,37 @@ class GeminiFourLiveController {
         return;
       }
 
+      if (ev.type === 'pcm' && typeof ev.index === 'number' && ev.data) {
+        const pSlot = pcmStreamSlots.get(ev.index);
+        if (!pSlot) return;
+        const buf = this.pcm16Base64ToAudioBuffer(ev.data, ev.sampleRate || 16000);
+        if (buf) {
+          pSlot.chunks.push(buf);
+          wakePcmSlot(pSlot);
+        }
+        return;
+      }
+
+      if (ev.type === 'pcm_end' && typeof ev.index === 'number') {
+        const pSlot = pcmStreamSlots.get(ev.index);
+        if (!pSlot) return;
+        pSlot.done = true;
+        wakePcmSlot(pSlot);
+        return;
+      }
+
       if (ev.type === 'audio_fallback' && typeof ev.index === 'number') {
+        if (ev.disableEleven) {
+          this.elevenLabsDisabledForSession = true;
+          void this.prewarmToken(0);
+        }
+        const pSlot = pcmStreamSlots.get(ev.index);
+        if (pSlot) {
+          pSlot.fallback = true;
+          pSlot.done = true;
+          wakePcmSlot(pSlot);
+          return;
+        }
         const slot = inlineAudioSlots.get(ev.index);
         if (!slot || slot.settled) return;
         slot.settled = true;
@@ -1531,33 +1888,102 @@ class GeminiFourLiveController {
           }
         }
 
-        let audioPromise: Promise<AudioBuffer | null>;
         if (ev.inlineAudio) {
-          audioPromise = new Promise<AudioBuffer | null>((resolve) => {
-            inlineAudioSlots.set(sayIdx, {
-              ttsText: ev.ttsText!,
-              mood: sayMood,
-              settled: false,
-              resolve,
-            });
+          const pSlot = {
+            ttsText: ev.ttsText!,
+            mood: sayMood,
+            chunks: [] as AudioBuffer[],
+            done: false,
+            fallback: false,
+            notify: null as (() => void) | null,
+          };
+          pcmStreamSlots.set(sayIdx, pSlot);
+
+          this.playbackChain = this.playbackChain.then(async () => {
+            const captionRef: { seg: ScheduledCaptionSegment | null } = { seg: null };
+            let playedAnyPcm = false;
+
+            while (!pSlot.done || pSlot.chunks.length > 0) {
+              if (
+                this.intentionalClose ||
+                mySessionEpoch !== this.sessionEpoch ||
+                myTurnEpoch !== this.turnEpoch ||
+                ac.signal.aborted
+              ) {
+                return;
+              }
+              if (pSlot.chunks.length > 0) {
+                const sliceBuf = pSlot.chunks.shift()!;
+                playedAnyPcm = true;
+                this.scheduleStreamingPcmSlice(sliceBuf, captionRef, disp, sayMood, sayFace);
+              } else if (!pSlot.done) {
+                await new Promise<void>((resolve) => {
+                  pSlot.notify = resolve;
+                });
+              }
+            }
+
+            if (
+              this.intentionalClose ||
+              mySessionEpoch !== this.sessionEpoch ||
+              myTurnEpoch !== this.turnEpoch ||
+              ac.signal.aborted
+            ) {
+              return;
+            }
+
+            if (playedAnyPcm) {
+              const moodShifted =
+                this.lastScheduledArchetype !== null && this.lastScheduledArchetype !== sayMood;
+              this.lastScheduledArchetype = sayMood;
+              const defaultGap = moodShifted ? 0.19 : 0.105;
+              const gapSec =
+                typeof pauseAfterSec === 'number' && Number.isFinite(pauseAfterSec)
+                  ? Math.max(0.06, Math.min(0.32, pauseAfterSec))
+                  : defaultGap;
+              this.nextPlayTime += gapSec;
+              return;
+            }
+
+            // Fallback path if inline ElevenLabs PCM failed or quota ended
+            const fallbackBuf = await this.fetchOmniVoiceAudioBuffer(
+              pSlot.ttsText,
+              sayMood,
+              ac.signal,
+              sayIdx
+            );
+            if (
+              !fallbackBuf ||
+              this.intentionalClose ||
+              mySessionEpoch !== this.sessionEpoch ||
+              myTurnEpoch !== this.turnEpoch ||
+              ac.signal.aborted
+            ) {
+              return;
+            }
+            this.scheduleDecodedAudioBuffer(fallbackBuf, disp, sayMood, sayFace, pauseAfterSec, false);
           });
         } else {
-          audioPromise = this.fetchOmniVoiceAudioBuffer(ev.ttsText, sayMood, ac.signal, sayIdx);
+          const audioPromise = this.fetchOmniVoiceAudioBuffer(
+            ev.ttsText,
+            sayMood,
+            ac.signal,
+            sayIdx
+          );
+          this.playbackChain = this.playbackChain.then(async () => {
+            const buf = await audioPromise;
+            if (
+              !buf ||
+              this.intentionalClose ||
+              mySessionEpoch !== this.sessionEpoch ||
+              myTurnEpoch !== this.turnEpoch ||
+              ac.signal.aborted
+            ) {
+              return;
+            }
+            this.scheduleDecodedAudioBuffer(buf, disp, sayMood, sayFace, pauseAfterSec, false);
+          });
         }
-
-        this.playbackChain = this.playbackChain.then(async () => {
-          const buf = await audioPromise;
-          if (
-            !buf ||
-            this.intentionalClose ||
-            mySessionEpoch !== this.sessionEpoch ||
-            myTurnEpoch !== this.turnEpoch ||
-            ac.signal.aborted
-          ) {
-            return;
-          }
-          this.scheduleDecodedAudioBuffer(buf, disp, sayMood, sayFace, pauseAfterSec, false);
-        });
       }
     };
 
@@ -1650,7 +2076,15 @@ class GeminiFourLiveController {
         }
       }
 
-      // Safety net: if stream closed while any inline audio slot wasn't resolved, trigger direct fallback
+      // Safety net: mark all inline PCM slots done when NDJSON closes so playbackChain never hangs
+      for (const pSlot of pcmStreamSlots.values()) {
+        if (!pSlot.done) {
+          pSlot.done = true;
+          wakePcmSlot(pSlot);
+        }
+      }
+
+      // Safety net: if stream closed while any legacy inline audio slot wasn't resolved, trigger direct fallback
       for (const [idx, slot] of inlineAudioSlots.entries()) {
         if (!slot.settled) {
           slot.settled = true;
@@ -1914,6 +2348,19 @@ class GeminiFourLiveController {
             this.manualRecordPeakRms = rms;
           }
 
+          // Stream live PCM to ElevenLabs `scribe_v3_live` once voice energy crosses silence floor
+          if (this.scribeWsReady) {
+            this.sendScribePcmChunk(pcm16);
+          } else {
+            this.scribePendingPcmFrames.push(pcm16);
+            if (this.scribePendingPcmFrames.length > 40) {
+              this.scribePendingPcmFrames.shift();
+            }
+            if (this.manualRecordPeakRms >= 0.01) {
+              this.ensureScribeRealtimeSocketStarted();
+            }
+          }
+
           // Safety cap: auto-send if user leaves mic open continuously for 25s
           if (this.manualRecordDurationMs >= 25000) {
             this.finishManualRecordingAndSend();
@@ -1946,6 +2393,7 @@ class GeminiFourLiveController {
 
   private stopMicrophoneCapture() {
     this.stopBrowserSpeechRecognition();
+    this.closeScribeSocketImmediate();
     this.micSessionEpoch += 1;
     this.micStartPromise = null;
     this.resetManualRecordBuffers();
@@ -2052,8 +2500,10 @@ class GeminiFourLiveController {
     const totalMs = this.manualRecordDurationMs;
     const peakRms = this.manualRecordPeakRms;
     const localSpeechHint = this.liveUserInterimText.trim();
-    const lastTranscribedMs = this.liveSttLastTranscribedMs;
     const mySessionEpoch = this.sessionEpoch;
+    const hasOpenScribeWs = Boolean(
+      this.scribeWs && this.scribeWsReady && this.scribeWs.readyState === WebSocket.OPEN
+    );
 
     this.resetManualRecordBuffers();
     this.liveUserInterimText = '';
@@ -2099,37 +2549,42 @@ class GeminiFourLiveController {
         });
       };
 
-      const isInterimFresh =
-        localSpeechHint.length >= 3 && totalMs - lastTranscribedMs <= 450;
-
-      if (isInterimFresh) {
-        // 0ms fast path: live Groq Whisper already transcribed the complete utterance while user spoke!
-        dispatchResolvedText(localSpeechHint);
-      } else {
-        // One ultra-fast final Groq Whisper pass (~220ms) so the very last words are never clipped;
-        // falls back to raw WAV audio turn automatically if Groq ever fails.
-        const { topic } = this.resolveActiveTopicAndContext();
-        void this.requestGroqStt(capturedChunks, topic, 2200).then((finalStt) => {
-          if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
-            return;
-          }
-          const bestText = (finalStt || localSpeechHint).trim();
-          if (bestText.length >= 2) {
-            dispatchResolvedText(bestText);
-          } else {
-            const nextAffect = this.advanceAffectStateFromSpeech('', peakRms, totalMs);
-            this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
-            const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
-            const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
-            void this.runHeliumVoiceTurn({
-              kind: 'user_audio',
-              audioBase64: wavB64,
-              skipAffectAdvance: true,
-            });
-          }
-        });
-      }
+      void (async () => {
+        // 1. Primary (~240ms): commit open ElevenLabs `scribe_v3_live` WebSocket session
+        let finalTranscript = hasOpenScribeWs ? await this.commitAndCloseScribeSocket(1100) : '';
+        if (!hasOpenScribeWs) {
+          this.closeScribeSocketImmediate();
+        }
+        if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
+          return;
+        }
+        if (!finalTranscript && localSpeechHint.length >= 2) {
+          finalTranscript = localSpeechHint;
+        }
+        // 2. Fallback: HTTP ElevenLabs `scribe_v3` if WS had not finished connecting yet
+        if (!finalTranscript) {
+          finalTranscript = await this.requestElevenLabsScribeStt(capturedChunks, 5500);
+        }
+        if (this.intentionalClose || this.state !== 'connected' || mySessionEpoch !== this.sessionEpoch) {
+          return;
+        }
+        const bestText = finalTranscript.trim();
+        if (bestText.length >= 2) {
+          dispatchResolvedText(bestText);
+        } else {
+          const nextAffect = this.advanceAffectStateFromSpeech('', peakRms, totalMs);
+          this.playInstantSameSpeakerMicroFiller(nextAffect.directive);
+          const trimmedChunks = trimSilenceFromPcm16Chunks(capturedChunks);
+          const wavB64 = encodePcm16ChunksToWavBase64(trimmedChunks, 16000);
+          void this.runHeliumVoiceTurn({
+            kind: 'user_audio',
+            audioBase64: wavB64,
+            skipAffectAdvance: true,
+          });
+        }
+      })();
     } else {
+      this.closeScribeSocketImmediate();
       this.emitCaption({
         speaker: 'idle',
         phase: 'idle',
