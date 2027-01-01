@@ -427,6 +427,7 @@ class GeminiFourLiveController {
 
   private isSimPreparing = false;
   private isGuestTrialSession = false;
+  private guestTrialDidMoveSim = false;
   private guestDemoBeatCount = 0;
   private guestDemoTimerId: number | null = null;
   private silenceNudgeCount = 0;
@@ -1044,6 +1045,7 @@ class GeminiFourLiveController {
     const steps = manifest?.steps || [];
     if (steps.length < 2) return;
 
+    const delayMs = this.guestTrialDidMoveSim ? 4800 : 1200;
     const mySessionEpoch = this.sessionEpoch;
     this.guestDemoTimerId = window.setTimeout(() => {
       this.guestDemoTimerId = null;
@@ -1063,18 +1065,18 @@ class GeminiFourLiveController {
       if (!nextStep) return;
 
       this.guestDemoBeatCount += 1;
+      this.guestTrialDidMoveSim = true;
       this.currentStepId = nextStep.id;
       if (this.activeRuntimeRouter) {
-        void this.activeRuntimeRouter.executeToolCall('goto', {
+        this.activeRuntimeRouter.executeToolCall('visual_goto', {
           stepId: nextStep.id,
-          transition: 'animate',
         });
       }
       void this.runHeliumVoiceTurn({
         kind: 'nudge',
-        userText: `[Jonli 1-daqiqalik sinov: hozirgina «${nextStep.titleUz || nextStep.id}» bosqichiga o‘tkazding — ekrandagi o‘zgarishni qisqa va hayratlanarli qilib tushuntir va foydalanuvchiga bitta qisqa savol tashla]`,
+        userText: `[Jonli 1-daqiqalik sinov: hozirgina simulyatsiyani «${nextStep.titleUz || nextStep.id}» bosqichiga o‘tkazib ko‘rsatding — ekrandagi o‘zgarishni qisqa va hayratlanarli qilib tushuntir, keyin foydalanuvchiga o‘zi ham sinab ko‘rishini ayt]`,
       });
-    }, 4200);
+    }, delayMs);
   }
 
   private onAllPlaybackDrained() {
@@ -1346,6 +1348,13 @@ class GeminiFourLiveController {
     if (toolName === 'visual_goto' && typeof args.stepId === 'string' && args.stepId.trim()) {
       this.currentStepId = args.stepId.trim();
     }
+    if (
+      toolName === 'visual_goto' ||
+      toolName === 'visual_set_params' ||
+      toolName === 'visual_highlight'
+    ) {
+      this.guestTrialDidMoveSim = true;
+    }
     this.activeRuntimeRouter.executeToolCall(toolName, args);
     return { triggeredRegen: false };
   }
@@ -1411,7 +1420,7 @@ class GeminiFourLiveController {
 
     const { topic, userContext: baseUserContext } = this.resolveActiveTopicAndContext();
     const userContext = this.isGuestTrialSession
-      ? `${baseUserContext ? `${baseUserContext}. ` : ''}[1 DAQIQALIK ILK JONLI SINOV: darhol eng hayratlanarli tajribani ko‘rsat, simulyatsiyani visual tool (goto/setParams/highlight) bilan harakatlantirib tushuntir, qisqa va jonli gapir]`
+      ? `${baseUserContext ? `${baseUserContext}. ` : ''}[1 DAQIQALIK ILK JONLI SINOV: darhol eng hayratlanarli tajribani ko‘rsat, simulyatsiyani visual_goto yoki visual_set_params bilan harakatlantirib tushuntir, qisqa va jonli gapir]`
       : baseUserContext;
     const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
     const activeManifest =
@@ -2300,6 +2309,7 @@ class GeminiFourLiveController {
     this.activeVisualSession = null;
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
     this.isGuestTrialSession = Boolean(bridgeSession.isGuestTrial);
+    this.guestTrialDidMoveSim = false;
     this.guestDemoBeatCount = 0;
     this.simulationReadyManifest = bridgeSession.preloadedManifest || null;
     this.currentStepId = bridgeSession.preloadedManifest?.steps?.[0]?.id || null;
@@ -2472,6 +2482,7 @@ class GeminiFourLiveController {
   disconnect(errorUz?: string) {
     this.intentionalClose = true;
     this.isGuestTrialSession = false;
+    this.guestTrialDidMoveSim = false;
     this.guestDemoBeatCount = 0;
     this.clearGuestDemoTimer();
     this.sessionEpoch += 1;

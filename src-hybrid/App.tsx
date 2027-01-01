@@ -70,6 +70,7 @@ const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
 const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
 const GUEST_TRIAL_DURATION_SEC = 60;
+const GUEST_TRIAL_COOLDOWN_MS = 5 * 60 * 60 * 1000;
 const GUEST_TRIAL_STORAGE_KEY = 'mirvo_guest_trial_v1';
 const GUEST_TRIAL_COOKIE_KEY = 'mirvo_gt_v1';
 
@@ -78,6 +79,49 @@ interface GuestTrialRecord {
   title: string;
   remainingSec: number;
   exhausted: boolean;
+  resetAtMs?: number;
+}
+
+function formatCooldownHms(msLeft: number): string {
+  const totalSec = Math.max(0, Math.ceil(msLeft / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function clearGuestTrialRecord(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage?.removeItem(GUEST_TRIAL_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    document.cookie = `${GUEST_TRIAL_COOKIE_KEY}=; path=/; max-age=0; SameSite=Lax`;
+  } catch {
+    // ignore
+  }
+}
+
+function parseGuestTrialObject(parsed: Partial<GuestTrialRecord>): GuestTrialRecord | null {
+  if (!parsed || typeof parsed.slug !== 'string') return null;
+  const remainingSec = Math.max(
+    0,
+    Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
+  );
+  const exhausted = Boolean(parsed.exhausted) || remainingSec <= 0;
+  const resetAtMs =
+    typeof parsed.resetAtMs === 'number' && Number.isFinite(parsed.resetAtMs)
+      ? parsed.resetAtMs
+      : undefined;
+  return {
+    slug: parsed.slug,
+    title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
+    remainingSec,
+    exhausted,
+    resetAtMs,
+  };
 }
 
 function readGuestTrialRecord(): GuestTrialRecord | null {
@@ -88,18 +132,7 @@ function readGuestTrialRecord(): GuestTrialRecord | null {
   try {
     const raw = window.localStorage?.getItem(GUEST_TRIAL_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<GuestTrialRecord>;
-      if (parsed && typeof parsed.slug === 'string') {
-        fromLs = {
-          slug: parsed.slug,
-          title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
-          remainingSec: Math.max(
-            0,
-            Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
-          ),
-          exhausted: Boolean(parsed.exhausted) || Number(parsed.remainingSec ?? 0) <= 0,
-        };
-      }
+      fromLs = parseGuestTrialObject(JSON.parse(raw) as Partial<GuestTrialRecord>);
     }
   } catch {
     // ignore storage restrictions
@@ -108,42 +141,66 @@ function readGuestTrialRecord(): GuestTrialRecord | null {
   try {
     const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${GUEST_TRIAL_COOKIE_KEY}=([^;]+)`));
     if (m && m[1]) {
-      const parsed = JSON.parse(decodeURIComponent(m[1])) as Partial<GuestTrialRecord>;
-      if (parsed && typeof parsed.slug === 'string') {
-        fromCookie = {
-          slug: parsed.slug,
-          title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
-          remainingSec: Math.max(
-            0,
-            Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
-          ),
-          exhausted: Boolean(parsed.exhausted) || Number(parsed.remainingSec ?? 0) <= 0,
-        };
-      }
+      fromCookie = parseGuestTrialObject(
+        JSON.parse(decodeURIComponent(m[1])) as Partial<GuestTrialRecord>
+      );
     }
   } catch {
     // ignore cookie errors
   }
 
+  let resolved: GuestTrialRecord | null = null;
   if (fromLs && fromCookie) {
     const minRem = Math.min(fromLs.remainingSec, fromCookie.remainingSec);
-    return {
+    const maxReset = Math.max(fromLs.resetAtMs || 0, fromCookie.resetAtMs || 0) || undefined;
+    resolved = {
       slug: fromLs.slug || fromCookie.slug,
       title: fromLs.title || fromCookie.title,
       remainingSec: minRem,
       exhausted: fromLs.exhausted || fromCookie.exhausted || minRem <= 0,
+      resetAtMs: maxReset,
     };
+  } else {
+    resolved = fromLs || fromCookie;
   }
-  return fromLs || fromCookie;
+
+  if (!resolved) return null;
+
+  // Genuine 5-hour cooldown reset: once 5 hours have elapsed, grant a fresh 1-minute trial!
+  if (resolved.exhausted && resolved.resetAtMs && Date.now() >= resolved.resetAtMs) {
+    clearGuestTrialRecord();
+    return null;
+  }
+
+  if (resolved.exhausted && !resolved.resetAtMs) {
+    const stamped: GuestTrialRecord = {
+      ...resolved,
+      resetAtMs: Date.now() + GUEST_TRIAL_COOLDOWN_MS,
+    };
+    writeGuestTrialRecord(stamped);
+    return stamped;
+  }
+
+  return resolved;
 }
 
 function writeGuestTrialRecord(rec: GuestTrialRecord): void {
   if (typeof window === 'undefined') return;
+  const remainingSec = Math.max(0, Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(rec.remainingSec)));
+  const exhausted = Boolean(rec.exhausted) || remainingSec <= 0;
   const clean: GuestTrialRecord = {
     slug: rec.slug,
     title: rec.title,
-    remainingSec: Math.max(0, Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(rec.remainingSec))),
-    exhausted: Boolean(rec.exhausted) || rec.remainingSec <= 0,
+    remainingSec,
+    exhausted,
+    ...(exhausted
+      ? {
+          resetAtMs:
+            typeof rec.resetAtMs === 'number' && Number.isFinite(rec.resetAtMs)
+              ? rec.resetAtMs
+              : Date.now() + GUEST_TRIAL_COOLDOWN_MS,
+        }
+      : {}),
   };
   const json = JSON.stringify(clean);
   try {
@@ -510,6 +567,7 @@ export const App: React.FC = () => {
   const [guestTrialRecord, setGuestTrialRecord] = useState<GuestTrialRecord | null>(() =>
     readGuestTrialRecord()
   );
+  const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
   const [authInitialView, setAuthInitialView] = useState<'landing' | 'auth'>('landing');
   const [authInitialNotice, setAuthInitialNotice] = useState<string>('');
   const [authCarriedTopic, setAuthCarriedTopic] = useState<string>('');
@@ -681,6 +739,21 @@ export const App: React.FC = () => {
     return () => unsubAuth();
   }, []);
 
+  // Live 1s ticker while 5-hour guest trial cooldown is active; auto-unlocks once 5 hours pass
+  useEffect(() => {
+    if (!guestTrialRecord?.exhausted || !guestTrialRecord.resetAtMs) return;
+    const resetTarget = guestTrialRecord.resetAtMs;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownNowMs(now);
+      if (now >= resetTarget) {
+        clearGuestTrialRecord();
+        setGuestTrialRecord(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [guestTrialRecord?.exhausted, guestTrialRecord?.resetAtMs]);
+
   // Preload 1st-frame visual previews for the 4 flagship starter simulations
   useEffect(() => {
     let alive = true;
@@ -740,13 +813,25 @@ export const App: React.FC = () => {
       if (isGuestTrial) {
         const currentRec = readGuestTrialRecord();
         if (currentRec) {
+          const isNowExhausted = rem <= 0;
           const updated: GuestTrialRecord = {
             ...currentRec,
             remainingSec: rem,
-            exhausted: rem <= 0,
+            exhausted: isNowExhausted,
+            ...(isNowExhausted
+              ? {
+                  resetAtMs:
+                    currentRec.resetAtMs && currentRec.resetAtMs > Date.now()
+                      ? currentRec.resetAtMs
+                      : Date.now() + GUEST_TRIAL_COOLDOWN_MS,
+                }
+              : {}),
           };
           writeGuestTrialRecord(updated);
           setGuestTrialRecord(updated);
+          if (isNowExhausted) {
+            setCooldownNowMs(Date.now());
+          }
         }
       }
 
@@ -1613,9 +1698,13 @@ export const App: React.FC = () => {
       if (existing) {
         if (existing.exhausted || existing.remainingSec <= 0) {
           setGuestTrialRecord(existing);
+          setCooldownNowMs(Date.now());
+          const leftHms = existing.resetAtMs
+            ? formatCooldownHms(existing.resetAtMs - Date.now())
+            : '05:00:00';
           setAuthCarriedTopic(demo.topic);
           setAuthInitialNotice(
-            '1 daqiqalik bepul jonli sinov tugagan — barcha darslarni ochish uchun hisobga kir.'
+            `Keyingi bepul sinov ${leftHms} dan keyin yangilanadi — kutmasdan davom etish uchun hisobga kir.`
           );
           setAuthInitialView('auth');
           return;
@@ -1671,9 +1760,17 @@ export const App: React.FC = () => {
 
   const handleOpenAuthFromExpiredTrial = useCallback(() => {
     const topicToCarry = activeTopic || guestTrialRecord?.title || '';
+    const latestRec = readGuestTrialRecord();
+    const leftHms = latestRec?.resetAtMs
+      ? formatCooldownHms(latestRec.resetAtMs - Date.now())
+      : '05:00:00';
     teardownActiveSession();
     setAuthCarriedTopic(topicToCarry);
-    setAuthInitialNotice('1 daqiqalik jonli sinov tugadi — davom etish uchun bepul hisobga kir.');
+    setAuthInitialNotice(
+      latestRec?.exhausted
+        ? `Keyingi bepul sinov ${leftHms} dan keyin yangilanadi — kutmasdan davom etish uchun hisobga kir.`
+        : '1 daqiqalik jonli sinov tugadi — davom etish uchun bepul hisobga kir.'
+    );
     setAuthInitialView('auth');
     setAuthGateOpen(true);
   }, [activeTopic, guestTrialRecord?.title, teardownActiveSession]);
@@ -2405,7 +2502,7 @@ export const App: React.FC = () => {
             </div>
           )}
         </header>
-        {/* 1-Minute Guest Trial Conversion Modal (Locks immediately at 00:00 -> Boshlash -> Auth) */}
+        {/* 1-Minute Guest Trial Conversion Modal (Locks immediately at 00:00 + live 5-hour reset countdown) */}
         {isGuestTrial && lessonExpired && (
           <div
             role="dialog"
@@ -2413,22 +2510,40 @@ export const App: React.FC = () => {
             aria-label="1 daqiqalik jonli sinov yakunlandi"
             className="absolute inset-0 z-50 bg-[#FAF8F5]/82 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
           >
-            <div className="w-full max-w-[404px] rounded-[24px] bg-white border border-[#E7E3DB] shadow-[0_24px_60px_-18px_rgba(24,24,27,0.22)] p-6 sm:p-7 text-center">
+            <div className="w-full max-w-[408px] rounded-[24px] bg-white border border-[#E7E3DB] shadow-[0_24px_60px_-18px_rgba(24,24,27,0.22)] p-6 sm:p-7 text-center">
+              {/* Top 5-Hour Live Reset Countdown Pill */}
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-4">
+                <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+                <span className="text-[12px] font-bold text-[#1E3A8A]">
+                  Keyingi bepul sinov:{' '}
+                  <span
+                    className="tabular-nums font-extrabold text-[#2563EB]"
+                    style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                  >
+                    {formatCooldownHms(
+                      (guestTrialRecord?.resetAtMs ?? cooldownNowMs + GUEST_TRIAL_COOLDOWN_MS) -
+                        cooldownNowMs
+                    )}
+                  </span>{' '}
+                  dan keyin
+                </span>
+              </div>
+
               <div className="flex justify-center mb-3">
                 <MirvikMascot
                   mood="teasing"
                   reactionNonce={reactionNonce}
                   isSpeaking={false}
                   mouthLevel={0}
-                  size={86}
+                  size={84}
                 />
               </div>
               <h2 className="text-[21px] sm:text-[23px] font-extrabold text-[#18181B] tracking-[-0.025em] leading-tight">
                 1 daqiqalik jonli sinov tugadi!
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#52525B] font-medium">
-                Mirvik bilan darsni davom ettirish va istalgan mavzuda cheklovsiz simulyatsiya
-                yaratish uchun bepul hisobga kir.
+                5 soat kutmasdan hoziroq davom etish va istalgan mavzuda Mirvik bilan cheklovsiz
+                ishlash uchun bepul hisobga kir.
               </p>
 
               <button
