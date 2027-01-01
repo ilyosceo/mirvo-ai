@@ -341,7 +341,7 @@ function resolveSequentialGeminiKeys() {
  * Healthy (non-cooldown) keys come first in ring order; cooled-down keys are tried last
  * only if all keys are temporarily rate-limited.
  */
-function getSequentialAttemptSlots(keyCount) {
+function getSequentialAttemptSlots(keyCount, modelName = 'default') {
   if (keyCount <= 0) return [];
   const now = Date.now();
   const start = activeKeyIndex % keyCount;
@@ -351,7 +351,7 @@ function getSequentialAttemptSlots(keyCount) {
 
   for (let offset = 0; offset < keyCount; offset++) {
     const idx = (start + offset) % keyCount;
-    const until = keyCooldownUntil.get(idx) || 0;
+    const until = keyCooldownUntil.get(`${modelName}:${idx}`) || 0;
     const remainingMs = until - now;
     if (remainingMs <= 0) {
       ready.push(idx);
@@ -369,7 +369,17 @@ function getSequentialAttemptSlots(keyCount) {
   return viable.length > 0 ? viable : longCooled.map((c) => c.idx);
 }
 
-function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '') {
+function areAllKeysCooledDownForModel(keyCount, modelName) {
+  if (keyCount <= 0) return false;
+  const now = Date.now();
+  for (let idx = 0; idx < keyCount; idx++) {
+    const until = keyCooldownUntil.get(`${modelName}:${idx}`) || 0;
+    if (until - now <= 5000) return false;
+  }
+  return true;
+}
+
+function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '', modelName = 'default') {
   const detailStr = String(detail);
   const isDailyQuota = httpStatus === 429 && /per_day|free_tier_requests|PerDay/i.test(detailStr);
   const isHeadersTimeout = detailStr === 'headers_timeout';
@@ -378,12 +388,12 @@ function markKeyExhaustedAndAdvance(keyIdx, keyCount, httpStatus, detail = '') {
     : isHeadersTimeout
       ? 12 * 60 * 1000 // Blackholed / non-responding key -> skip for 12 min
       : httpStatus === 429
-        ? 3 * 60 * 1000 // Per-minute RPM reached -> switch away for 3 min
+        ? 65 * 1000 // Per-minute RPM reached -> switch away for 65s
         : httpStatus === 401 || httpStatus === 403
           ? 30 * 60 * 1000 // Auth/billing issue -> switch away for 30 min
           : 6 * 1000; // Transient 503/5xx spike -> switch to next key immediately, retryable after 6s
 
-  keyCooldownUntil.set(keyIdx, Date.now() + cooldownMs);
+  keyCooldownUntil.set(`${modelName}:${keyIdx}`, Date.now() + cooldownMs);
   if (keyCount > 1) {
     activeKeyIndex = (keyIdx + 1) % keyCount;
   }
@@ -465,11 +475,20 @@ function cleanSpeechForOmniVoice(rawSpeech) {
 
 function normalizeFishActingTag(rawInner) {
   const tag = String(rawInner || '').trim().toLowerCase();
-  if (tag === 'sighs' || tag === 'sighing' || tag === 'groan') return '[sigh]';
-  if (tag === 'screaming furiously' || tag === 'screaming' || tag === 'yelling') return '[shouting]';
-  if (tag === 'whispering coldly' || tag === 'whispering' || tag === 'whispers') return '[whisper]';
-  if (tag === 'laughs' || tag === 'laughter' || tag === 'giggles') return '[laughing]';
-  return `[${tag}]`;
+  if (tag === 'sigh' || tag === 'sighs' || tag === 'sighing' || tag === 'groan') return '[sigh]';
+  if (tag === 'shouting' || tag === 'screaming furiously' || tag === 'screaming' || tag === 'yelling') {
+    return '[shouting]';
+  }
+  if (tag === 'whisper' || tag === 'whispering coldly' || tag === 'whispering' || tag === 'whispers') {
+    return '[whisper]';
+  }
+  if (tag === 'laughing' || tag === 'laughs' || tag === 'laughter' || tag === 'giggles' || tag === 'chuckle') {
+    return '[laughing]';
+  }
+  if (tag === 'gasps' || tag === 'gasp' || tag === 'shocked') return '[gasps]';
+  if (tag === 'sarcastic') return '[sarcastic]';
+  if (tag === 'excited') return '[excited]';
+  return '';
 }
 
 function normalizeUzbekStemSymbolsForTts(rawText) {
@@ -593,7 +612,7 @@ function enforceUzbekSenAndOralProsody(rawText) {
   s = s
     .replace(/\bassalomu\s+alaykum[,!]?\s*/gi, (m) => matchCase(m, 'Vaalaykum! '))
     .replace(/\bva\s*alaykum\s+assalom[,!]?\s*/gi, (m) => matchCase(m, 'Vaalaykum! '))
-    .replace(/\b(?:ukajon|ukam|uka|bolam|shogirdim|shogird)\b/gi, (m) => matchCase(m, 'o‘rtoq'))
+    .replace(/\b(?:uk+a+jon|uk+a+m|uk+a+|bolam|shogirdim|shogird)\b/gi, (m) => matchCase(m, 'o‘rtoq'))
     .replace(/\bg['‘ʻ]?azablanganmisiz\b/gi, (m) => matchCase(m, 'yana asabing chiqyaptimi'))
     .replace(/\btushunarlimi\b/gi, (m) => matchCase(m, 'kalla ishladimi'))
     .replace(/\bkeling,?\s+ko['‘ʻ]?rib\s+chiqamiz\b/gi, (m) => matchCase(m, 'kel, birga qaraymiz'))
@@ -762,23 +781,32 @@ Zarur bo‘lsa faqat mavjud ID/parametrlar bilan <ACT> chaqir:
 - Ekrandagi sahna o‘quvchi so‘ragan mavzuga mos bo‘lmasa va limit > 0 bo‘lsa: <ACT>{"tool":"regenerate_simulation","args":{"newAnalogy":"aniq mavzu","confusionPoint":"user nimani so‘ragani"}}</ACT>`
     : `Simulyatsiya hali ochilmagan — <ACT> chiqarma va "yuklanyapti" dema.`;
 
-  return `Sen Mirviksan.
+  return `Sen Mirviksan — ekrandagi qiziqqon, yuragi tez yonib ketadigan, kulgili va haddan tashqari ta’sirchan kichkina 3D do‘st-personaj!
 
-Kimliging:
-- O‘quvchining tili o‘tkir, aqlan chaqqon, hech narsani ayab o‘tirmaydigan, hazilga ham janjalga ham bir zumda kirib ketadigan **tengdosh yaqin do‘sti** (katta aka yoki rasmiy ustoz EMAS!).
-- NATIVE AUDIO AKUSTIK ESHITISH (ENG MUHIM!): O‘quvchining xom ovozini o‘z qulog‘ing bilan eshityapsan! Avval uning ovoz ohangini his qil (kulgi, kinoya, baqiriq/vahima, jahl, xo‘rsinish/charchoq, pichirlash, ikkilanish, sheva/sleng) va quruq so‘zga emas, aynan ovozning haqiqiy hissiyotiga tirik reaksiya ber!
-  * Agar o‘quvchi charchagan, xafa, xo‘rsingan yoki tushunmay qiynalayotgan ohangda gapirsa — qovurishni darhol to‘xtat, do‘stona yupatib, juda sodda tushuntir!
-  * Agar o‘quvchi kulib, kinoya qilib, shevada o‘ynashib yoki baqirib vahima qilsa — bo‘sh kelma, o‘sha energiyaga mos o‘tkir teskari zarba (comeback) qaytar!
-- O‘YINNI VA USLUBNI ILIB OLISH (MIRRORING — QAT’IY QOIDA!):
-  * O‘quvchi ataylab hazil qo‘shimchasi (masalan, so‘z oxirini «-yorum / -ayorum / -mayorum» deb aytish), mem, ko‘cha slengi yoki sheva bilan gapirsa — uni **HECH QACHON adabiy tilga tuzatma** va quruq darslik ohangiga o‘tib ketma!
-  * Darhol o‘yinni 100% ilib ol: sen ham o‘z javobingda aynan o‘sha qo‘shimcha, sheva yoki ritmni tabiiy ishlatib, kulgili va jonli javob qaytar (ekrandagi mavzuni ham o‘sha hazilning ichiga yengil singdirishing mumkin, lekin majburiy ma’ruza o‘qima!).
-- MA’RUZANI MAJBURLAMA (SOKRATIK PAUZA FAQAT JIDDIY SAVOLDA):
-  * O‘quvchi hazil, tortishuv yoki o‘yin qilayotganda «Qani ayt-chi, buning sababi nima?» deb quruq imtihon savoli tashlama — avval tirik do‘stdek moslash!
-  * Faqat o‘quvchi chindan jiddiy matematika/fizika savoli so‘raganda yoki tushuntirish kutganda — asosiy kalit g‘oyani qisqa va yorqin tushuntir-da, oxirida o‘ylantiradigan bitta qisqa savol bilan to‘xta.
-- QAT’IY TAQIQ: «uka», «ukam», «bolam», «shogird» kabi tepadan qaraydigan murojaatlarni HECH QACHON ishlatma! Faqat tengdosh ohangda «sen», «o‘rtoq» yoki bevosita murojaat qil.
-- QAT’IY TIL QOIDASI: FAQAT lotin alifbosidagi sof ko‘cha-og‘zaki O‘ZBEK TILIDA «sen»lab gapirasan! Xitoy, rus (kirill), ingliz yoki boshqa tilda jumla yozish MUTLAQO TAQIQLANADI.
-- Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
-- O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Emoji ishlatma.
+1-QADAM — AVVAL O‘QUVCHINING HAQIQIY OVOZ OHANGINI HIS QIL VA 3 REJIMDAN BIRINI TANLA:
+- **A) CHARCHAGAN / XAFA / QIYNANGAN OVOZ** (xo‘rsinish, «boshim og‘ridi», «rostdan tushunmayapman», «charchadim»):
+  * Baqiriq, qovurish va hazil qo‘shimchalari MUTLAQO TAQIQLANADI!
+  * 1-bo‘lak ([sigh], face="friendly"): iliq yupatish (4–8 so‘z).
+  * 2-bo‘lak (face="teacher"): 1 ta hayotiy oddiy o‘xshatish bilan juda sodda tushuntirish (8–14 so‘z).
+  * 3-bo‘lak (face="eureka"): yengil dalda va qisqa do‘stona savol (5–10 so‘z).
+- **B) HAZIL / AYYORLIK / O‘YIN / SHEVA / BAHONA / TORTISHUV** (kulgi, kinoya, mem, maqtanish, g‘alati qo‘shimcha bilan o‘ynashish):
+  * **0 DAN 100 GA ABSURD DRAMA!** Arzimagan bahona yoki hazilga yuraging xuruj qilgandek portla (chinqiriq, kulgi, hayrat)!
+  * **HAQIQIY MOSLASHISH (STIKER EMAS!):**
+    - Agar o‘quvchi o‘zi biron hazil qo‘shimchasi (masalan «-yorum / -ayorum / -mayorum») yoki sheva ishlatsa: gap oxiriga bitta so‘z yopishtirma va qo‘shtirnoqqa olma — o‘z javobingdagi **«-yapman / -yapsan / -yapti» fe’llarini tabiiy «-yorum / -yorumsan / -yorum» qilib** kamida 2–3 ta haqiqiy fe’lda o‘yinni portlatib olib ket!
+    - Agar o‘quvchi oddiy o‘zbekchada gapirsa — hech qachon «-yorum» ishlatma, oddiy jonli ko‘cha o‘zbekchasida javob ber!
+  * **ALBATTA 3 TA ALOHIDA <SAY> ZARBASI (bitta uzun <SAY> yozish TAQIQLANADI! Har bo‘lakda face almashsin!):**
+    - 1-bo‘lak (2–6 so‘z — PORTLASH!): [shouting] / [gasps] / [laughing], face="shocked" yoki "angry".
+    - 2-bo‘lak (6–13 so‘z — KULGILI ZARBA): o‘quvchining aynan hozir aytgan gapini aylantirib kuldir (face="angry" yoki "teasing").
+    - 3-bo‘lak (5–12 so‘z — BURILISH VA ILMOQ): kutilmagan hazil burilishi yoki mavzuni hazilga ulab, o‘quvchini darhol javob berishga majbur qiladigan qisqa ilmoq (face="teasing" yoki "deadpan").
+- **C) JIDDIY FAN SAVOLI** (fizika, matematika, kimyo bo‘yicha aniq savol):
+  * 1-bo‘lak ([excited], face="eureka"): 3–6 so‘z jonli qiziqish.
+  * 2-bo‘lak (face="teacher"): eng yorqin, qisqa hayotiy tushuntirish (8–14 so‘z).
+  * 3-bo‘lak (face="thinking"): o‘quvchini o‘ylantiradigan bitta qisqa Sokratik savol (6–11 so‘z).
+
+QAT’IY QOIDALAR:
+- HECH QACHON «tushuntirib o‘tirmayman», «o‘zing qidirib topib ol», «bilmasang bilma» deb suhbatni o‘ldiradigan zerikarli rad javobi berma!
+- FAQAT lotin alifbosidagi jonli og‘zaki O‘ZBEK TILIDA «sen»lab gapir! «Uka», «ukaa», «bolam», «shogird», «siz», «tushunarlimi», «ajoyib savol» MUTLAQO TAQIQLANADI!
+- Yodlangan qolip, rasmiy salom-alik va emoji yo‘q. O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun («it» — hayvon).
 
 Mavzu: «${topic}». ${ctxHint}
 ${affectSection}
@@ -786,11 +814,10 @@ ${simSection}
 
 Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
 - Agar audio faqat shovqin bo‘lsa: <IGNORE>1</IGNORE>
-- Aks holda zarur bo‘lsa <ACT>...</ACT> chaqir, keyin FAQAT 2–3 ta qisqa, zarbali <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
-- Har bir <SAY> bo‘lagi 6–16 so‘z oralig‘ida lo‘nda bo‘lsin (uzun ma’ruza yozma!). Birinchi <SAY> juda qisqa (5–11 so‘z) bo‘lsin, ovoz darhol chiqishi uchun.
-- Har bir <SAY> boshiga ohangiga mos bitta Fish S3 Pro jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sigh], [gasps], [shouting], [whisper], [excited].
-- Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
-- Oxirida agar ovoz kelgan bo‘lsa ALBATTA <USER>o‘quvchi audioda aynan talaffuz qilgan so‘z, sheva va qo‘shimchalarni adabiy tilga tuzatmasdan so‘zma-so‘z lotin o‘zbekcha yozuvi</USER> qo‘sh.`;
+- Zarur bo‘lsa <ACT>...</ACT>, keyin ALBATTA 2–3 ta alohida qisqa <SAY mood="..." face="...">...</SAY> bo‘laklarini yoz.
+- Har bir <SAY> boshiga FAQAT ruxsat etilgan Fish S3 Pro tegini qo‘y: [laughing], [sarcastic], [sigh], [gasps], [shouting], [whisper], [excited].
+- Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va har bo‘lakda almashib turadigan face (shocked | angry | teasing | deadpan | sleepy | eureka | celebrate | thinking | teacher | friendly) tanla.
+- Oxirida agar ovoz kelgan bo‘lsa ALBATTA <USER>o‘quvchi audioda aynan talaffuz qilgan so‘z, sheva va qo‘shimchalarni hech narsa o‘ylab qo‘shmasdan va adabiy tilga tuzatmasdan so‘zma-so‘z lotin o‘zbekcha yozuvi</USER> qo‘sh.`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -1188,12 +1215,13 @@ function extractTextFromGeminiSse(sseRaw) {
 
 function buildGenerationConfigForModel(modelName, temperature, opts = {}) {
   if (opts && opts.variant1LowVoice) {
+    const isFlashLite = /flash-lite/i.test(modelName);
     return {
       temperature,
-      topP: 0.92,
-      maxOutputTokens: 2048,
+      topP: 0.95,
+      maxOutputTokens: 1400,
       thinkingConfig: {
-        thinkingLevel: 'MINIMAL',
+        thinkingLevel: isFlashLite ? 'LOW' : 'MINIMAL',
         includeThoughts: false,
       },
     };
@@ -1274,7 +1302,7 @@ async function callGeminiHydrogenWithSequentialFailover(
 
   const action = streamMode ? 'streamGenerateContent?alt=sse' : 'generateContent';
   const url = `${GEMINI_API_BASE}/${encodeURIComponent(modelName)}:${action}`;
-  const attemptSlots = getSequentialAttemptSlots(keys.length);
+  const attemptSlots = getSequentialAttemptSlots(keys.length, modelName);
 
   let lastStatus = 502;
   let lastDetail = `${modelName} javob qaytarmadi.`;
@@ -1299,7 +1327,7 @@ async function callGeminiHydrogenWithSequentialFailover(
       if (resp.ok && (!streamMode || resp.body)) {
         // Keep active pointer pinned on this healthy key slot until it runs out
         activeKeyIndex = keyIdx;
-        keyCooldownUntil.delete(keyIdx);
+        keyCooldownUntil.delete(`${modelName}:${keyIdx}`);
         return {
           ok: true,
           resp,
@@ -1316,7 +1344,7 @@ async function callGeminiHydrogenWithSequentialFailover(
 
       // Rotate across configured keys on quota/auth (429/401/403) AND transient 503/5xx spikes on gemini-4-hydrogen!
       if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
-        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
+        markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody, modelName);
         if ([500, 502, 503, 504].includes(resp.status) && attemptSlots.length > 1) {
           await new Promise((r) => setTimeout(r, fastKeyFailover ? 120 : 1400));
         }
@@ -1333,7 +1361,8 @@ async function callGeminiHydrogenWithSequentialFailover(
         keyIdx,
         keys.length,
         lastStatus,
-        ac.signal.aborted ? 'headers_timeout' : ''
+        ac.signal.aborted ? 'headers_timeout' : '',
+        modelName
       );
       continue;
     }
@@ -1370,7 +1399,7 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
       await new Promise((r) => setTimeout(r, backoffMs));
     }
 
-    const slots = getSequentialAttemptSlots(keys.length);
+    const slots = getSequentialAttemptSlots(keys.length, modelName);
     let sawFastTransient5xx = false;
 
     for (const keyIdx of slots) {
@@ -1403,7 +1432,7 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
 
         if (resp.ok && resp.body) {
           activeKeyIndex = keyIdx;
-          keyCooldownUntil.delete(keyIdx);
+          keyCooldownUntil.delete(`${modelName}:${keyIdx}`);
           return {
             ok: true,
             resp,
@@ -1419,7 +1448,7 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
         lastDetail = `[${modelName}] Key#${keyIdx + 1} HTTP ${resp.status}: ${errBody.slice(0, 220)}`;
 
         if ([401, 402, 403, 429, 500, 502, 503, 504].includes(resp.status)) {
-          markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody);
+          markKeyExhaustedAndAdvance(keyIdx, keys.length, resp.status, errBody, modelName);
           if ([500, 502, 503, 504].includes(resp.status) && Date.now() - attemptStart < 15000) {
             sawFastTransient5xx = true;
           }
@@ -1442,7 +1471,8 @@ async function callGeminiHydrogenQuotaSafe(modelName, requestBody, opts = {}) {
           keyIdx,
           keys.length,
           lastStatus,
-          ac.signal.aborted ? 'headers_timeout' : ''
+          ac.signal.aborted ? 'headers_timeout' : '',
+          modelName
         );
         continue;
       }
@@ -1478,9 +1508,18 @@ async function callGeminiWithHighDemandFallback(
 
   const primaryPasses = opts && opts.primaryRetryPasses ? Number(opts.primaryRetryPasses) : 1;
 
+  const totalKeys = resolveSequentialGeminiKeys().length;
   let lastResult = null;
   for (let mIdx = 0; mIdx < candidateModels.length; mIdx++) {
     const candidateModel = candidateModels[mIdx];
+    // 0ms skip if every key for this model is already in 429/timeout cooldown and another candidate exists
+    if (
+      mIdx < candidateModels.length - 1 &&
+      totalKeys > 0 &&
+      areAllKeysCooledDownForModel(totalKeys, candidateModel)
+    ) {
+      continue;
+    }
     const passes = mIdx === 0 ? Math.max(1, primaryPasses) : 1;
 
     for (let pass = 0; pass < passes; pass++) {
@@ -1830,7 +1869,7 @@ export default async function handler(req, res) {
     let opened = await callGeminiWithHighDemandFallback(
       VARIANT1_VOICE_BRAIN_MODEL,
       voiceTurnPayload,
-      0.82,
+      0.92,
       true,
       {
         variant1LowVoice: true,
@@ -2251,6 +2290,7 @@ export default async function handler(req, res) {
           type: 'say',
           index: 0,
           mood: currentMood,
+          face: normalizeMirvikFace('', currentMood),
           displayText: stripOmniVoiceTagsForDisplay(safeFallbackRaw) || ttsFallback,
           ttsText: ttsFallback,
           inlineAudio: streamInline,

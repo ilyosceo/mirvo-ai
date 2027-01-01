@@ -2088,12 +2088,10 @@ class GeminiFourLiveController {
 
     if (this.scheduledSources.size > 0 || this.isGeneratingTurn) {
       if (this.microFillerTimerId !== null) {
-      window.clearTimeout(this.microFillerTimerId);
-      this.microFillerTimerId = null;
-    }
-    this.affectState = createInitialAffectState();
-    this.lastUserNormalizedText = '';
-    this.interruptPlayback();
+        window.clearTimeout(this.microFillerTimerId);
+        this.microFillerTimerId = null;
+      }
+      this.interruptPlayback();
       this.abortActiveTurn();
     }
 
@@ -2344,8 +2342,6 @@ class GeminiFourLiveController {
       window.clearTimeout(this.microFillerTimerId);
       this.microFillerTimerId = null;
     }
-    this.affectState = createInitialAffectState();
-    this.lastUserNormalizedText = '';
     this.interruptPlayback();
     this.abortActiveTurn();
     const clean = text.trim();
@@ -2385,8 +2381,6 @@ class GeminiFourLiveController {
       window.clearTimeout(this.microFillerTimerId);
       this.microFillerTimerId = null;
     }
-    this.affectState = createInitialAffectState();
-    this.lastUserNormalizedText = '';
     this.interruptPlayback();
     this.abortActiveTurn();
     void this.runHeliumVoiceTurn({
