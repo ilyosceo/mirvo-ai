@@ -14,23 +14,87 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=4" />
     <meta
       name="description"
-      content="Mirvo — interaktiv fizika, matematika va fan simulyatsiyalari hamda jonli o‘zbekcha AI ustoz Mirvik."
+      content="Mirvo (mirvo.uz) — Mirvik AI ustoz bilan fizika, matematika va fanlardan interaktiv simulyatsiyalar hamda jonli o‘zbekcha darslar."
     />
-    <meta property="og:title" content="Mirvo — Jonli Interaktiv AI Dars" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://mirvo.uz/" />
+    <link rel="alternate" hreflang="uz" href="https://mirvo.uz/" />
+    <link rel="alternate" hreflang="x-default" href="https://mirvo.uz/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Mirvo" />
+    <meta property="og:locale" content="uz_UZ" />
+    <meta property="og:url" content="https://mirvo.uz/" />
+    <meta property="og:title" content="Mirvo — Mirvik AI bilan jonli darslar" />
     <meta
       property="og:description"
-      content="Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya qurib jonli ovozda tushuntiradi."
+      content="Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya qurib jonli o‘zbekcha ovozda tushuntiradi."
     />
+    <meta property="og:image" content="https://mirvo.uz/pwa-512x512.png?v=4" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Mirvo — Mirvik AI bilan jonli darslar" />
+    <meta
+      name="twitter:description"
+      content="Mirvo (mirvo.uz) — Mirvik AI ustoz bilan jonli interaktiv fizika va matematika darslari."
+    />
+    <meta name="twitter:image" content="https://mirvo.uz/pwa-512x512.png?v=4" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "EducationalOrganization",
+            "@id": "https://mirvo.uz/#organization",
+            "name": "Mirvo",
+            "alternateName": ["Mirvik", "Mirvo.uz", "Mirvik AI"],
+            "url": "https://mirvo.uz/",
+            "logo": "https://mirvo.uz/pwa-512x512.png?v=4",
+            "description": "Mirvo — Mirvik AI ustoz yordamida o‘zbek tilida interaktiv fizika va matematika darslari platformasi."
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://mirvo.uz/#website",
+            "url": "https://mirvo.uz/",
+            "name": "Mirvo",
+            "alternateName": "Mirvik",
+            "inLanguage": "uz",
+            "publisher": { "@id": "https://mirvo.uz/#organization" }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Mirvo — Mirvik AI",
+            "url": "https://mirvo.uz/",
+            "applicationCategory": "EducationalApplication",
+            "operatingSystem": "Web",
+            "inLanguage": "uz",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "UZS"
+            }
+          }
+        ]
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap"
       rel="stylesheet"
     />
-    <title>Mirvo — Jonli dars</title>
+    <title>Mirvo — Mirvik AI bilan jonli darslar</title>
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main>
+        <h1>Mirvo — Mirvik AI bilan jonli darslar</h1>
+        <p>
+          Mirvo (mirvo.uz) — Mirvik AI ustoz bilan o‘zbek tilida interaktiv fizika,
+          matematika va fan simulyatsiyalari platformasi. Davom etish uchun brauzerda
+          JavaScript-ni yoqing.
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/main.tsx"></script>
   </body>
 </html>
