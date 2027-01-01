@@ -31,6 +31,7 @@ import { VisualHostController } from './mirvo-runtime/VisualHostController';
 import {
   fetchRecentMirvoLessons,
   formatFirebaseAuthErrorUz,
+  isMirvoEmailVerified,
   mirvoAuth,
   saveMirvoLessonToFirestore,
   signInWithGoogleMirvo,
@@ -525,19 +526,23 @@ export const App: React.FC = () => {
   // Subscribe to Firebase Auth & hydrate personalized Firestore profile + saved lessons
   useEffect(() => {
     const unsubAuth = subscribeMirvoAuth((nextUser) => {
+      const isVerifiedSession = Boolean(
+        nextUser && (nextUser.isAnonymous || isMirvoEmailVerified(nextUser))
+      );
+
       if (!authInitializedRef.current) {
         authInitializedRef.current = true;
         setAuthUser(nextUser);
-        setAuthGateOpen(!nextUser);
+        setAuthGateOpen(!isVerifiedSession);
         setAuthReady(true);
       } else {
         setAuthUser(nextUser);
-        if (!nextUser) {
+        if (!isVerifiedSession) {
           setAuthGateOpen(true);
         }
       }
 
-      if (nextUser) {
+      if (nextUser && isVerifiedSession) {
         void syncMirvoUserProfile(nextUser).then((prof) => {
           if (prof) setUserProfile(prof);
         });
@@ -1406,12 +1411,25 @@ export const App: React.FC = () => {
       );
     }
 
-    if (!authUser || authGateOpen) {
+    const needsEmailVerification = Boolean(
+      authUser && !authUser.isAnonymous && !isMirvoEmailVerified(authUser)
+    );
+
+    if (!authUser || authGateOpen || needsEmailVerification) {
       return (
         <MirvikGlassAuth
+          pendingVerificationUser={needsEmailVerification ? authUser : null}
           onAuthenticated={(loggedInUser) => {
             setAuthUser(loggedInUser);
             setAuthGateOpen(false);
+            if (loggedInUser.isAnonymous || isMirvoEmailVerified(loggedInUser)) {
+              void syncMirvoUserProfile(loggedInUser).then((prof) => {
+                if (prof) setUserProfile(prof);
+              });
+              void fetchRecentMirvoLessons(loggedInUser, 12).then((items) => {
+                setRecentLessons(dedupeRecentLessonsByTopic(items));
+              });
+            }
           }}
         />
       );

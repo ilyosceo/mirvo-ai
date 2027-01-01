@@ -1,24 +1,29 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, Check, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Mail } from 'lucide-react';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
+  isMirvoEmailVerified,
   linkPasswordToGoogleAccountMirvo,
+  refreshMirvoEmailVerification,
+  sendEmailVerificationMirvo,
   sendPasswordResetMirvo,
   signInWithEmailMirvo,
   signInWithGoogleMirvo,
+  signOutMirvo,
 } from '../services/firebaseClient';
 import { HeroGravityLab } from './HeroGravityLab';
 import { MirvikMascot } from './MirvikMascot';
 
 interface MirvikGlassAuthProps {
   onAuthenticated: (user: User) => void;
+  pendingVerificationUser?: User | null;
 }
 
-type LandingViewMode = 'landing' | 'auth';
+type LandingViewMode = 'landing' | 'auth' | 'verify';
 type AuthVisualStatus = 'idle' | 'loading' | 'success';
-type ActiveActionSource = 'google' | 'email' | 'link' | null;
+type ActiveActionSource = 'google' | 'email' | 'link' | 'verify' | null;
 
 const LINKABLE_AUTH_ERROR_CODES = new Set([
   'auth/invalid-credential',
@@ -37,11 +42,14 @@ function computePasswordStrength(pw: string): number {
   return Math.min(4, Math.max(1, score));
 }
 
-export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticated }) => {
-  const [view, setView] = useState<LandingViewMode>('landing');
+export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
+  onAuthenticated,
+  pendingVerificationUser = null,
+}) => {
+  const [view, setView] = useState<LandingViewMode>(pendingVerificationUser ? 'verify' : 'landing');
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [displayName, setDisplayName] = useState<string>('');
-  const [email, setEmail] = useState<string>('');
+  const [email, setEmail] = useState<string>(pendingVerificationUser?.email || '');
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [focusedField, setFocusedField] = useState<'name' | 'email' | 'password' | null>(null);
@@ -51,13 +59,72 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
   const [resetNoticeUz, setResetNoticeUz] = useState<string>('');
   const [resetSending, setResetSending] = useState<boolean>(false);
   const [canOfferGoogleLink, setCanOfferGoogleLink] = useState<boolean>(false);
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string>(
+    pendingVerificationUser?.email || ''
+  );
+  const [verifyNoticeUz, setVerifyNoticeUz] = useState<string>('');
+  const [resendSending, setResendSending] = useState<boolean>(false);
+  const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
   const [reactionNonce, setReactionNonce] = useState<number>(1);
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
 
+  useEffect(() => {
+    if (status === 'idle' && pendingVerificationUser && !isMirvoEmailVerified(pendingVerificationUser)) {
+      setPendingVerifyEmail(pendingVerificationUser.email || '');
+      setView('verify');
+    }
+  }, [pendingVerificationUser, status]);
+
+  useEffect(() => {
+    if (resendCooldownSec <= 0) return;
+    const id = window.setInterval(() => {
+      setResendCooldownSec((sec) => (sec <= 1 ? 0 : sec - 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldownSec]);
+
+  useEffect(() => {
+    if (view !== 'verify' || status !== 'idle') return;
+    let active = true;
+    const trySilentVerify = async () => {
+      try {
+        const refreshed = await refreshMirvoEmailVerification();
+        if (active && refreshed && isMirvoEmailVerified(refreshed)) {
+          setActionSource('verify');
+          setErrorUz('');
+          setVerifyNoticeUz('');
+          setStatus('success');
+          setReactionNonce((n) => n + 1);
+          window.setTimeout(() => {
+            onAuthenticated(refreshed);
+          }, 520);
+        }
+      } catch {
+        // Ignore silent background checks when offline or unverified
+      }
+    };
+    const onFocus = () => {
+      void trySilentVerify();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void trySilentVerify();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [onAuthenticated, status, view]);
+
   const openAuthView = (targetMode: 'signin' | 'signup') => {
     setErrorUz('');
     setResetNoticeUz('');
+    setVerifyNoticeUz('');
     setCanOfferGoogleLink(false);
     setMode(targetMode);
     setView('auth');
@@ -169,6 +236,19 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
     setReactionNonce((n) => n + 1);
     try {
       const user = await signInWithEmailMirvo(mode, cleanEmail, password, displayName);
+      if (!isMirvoEmailVerified(user)) {
+        setStatus('idle');
+        setActionSource(null);
+        setErrorUz('');
+        setResetNoticeUz('');
+        setVerifyNoticeUz('');
+        setCanOfferGoogleLink(false);
+        setPendingVerifyEmail(user.email || cleanEmail);
+        setResendCooldownSec(mode === 'signup' ? 60 : 0);
+        setView('verify');
+        setReactionNonce((n) => n + 1);
+        return;
+      }
       completeWithMorph(user);
     } catch (err) {
       const code =
@@ -243,10 +323,68 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
     }
   };
 
+  const handleCheckEmailVerified = async () => {
+    if (status !== 'idle') return;
+    setErrorUz('');
+    setVerifyNoticeUz('');
+    setActionSource('verify');
+    setStatus('loading');
+    setReactionNonce((n) => n + 1);
+    try {
+      const refreshed = await refreshMirvoEmailVerification();
+      if (refreshed && isMirvoEmailVerified(refreshed)) {
+        completeWithMorph(refreshed);
+        return;
+      }
+      setStatus('idle');
+      setActionSource(null);
+      setErrorUz('Hali tasdiqlanmagan. Pochtandagi havolani bosib, yana urinib ko‘r.');
+      setReactionNonce((n) => n + 1);
+    } catch (err) {
+      setStatus('idle');
+      setActionSource(null);
+      setErrorUz(formatFirebaseAuthErrorUz(err));
+      setReactionNonce((n) => n + 1);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (status !== 'idle' || resendSending || resendCooldownSec > 0) return;
+    setErrorUz('');
+    setVerifyNoticeUz('');
+    setResendSending(true);
+    try {
+      await sendEmailVerificationMirvo(pendingVerificationUser);
+      setVerifyNoticeUz('Yangi tasdiqlash havolasi yuborildi (Spam papkasini ham tekshir).');
+      setResendCooldownSec(60);
+      setReactionNonce((n) => n + 1);
+    } catch (err) {
+      setErrorUz(formatFirebaseAuthErrorUz(err));
+      setReactionNonce((n) => n + 1);
+    } finally {
+      setResendSending(false);
+    }
+  };
+
+  const handleSwitchAccountFromVerify = async () => {
+    if (status !== 'idle') return;
+    setErrorUz('');
+    setVerifyNoticeUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
+    await signOutMirvo().catch(() => {});
+    setPendingVerifyEmail('');
+    setPassword('');
+    setMode('signin');
+    setView('auth');
+    setReactionNonce((n) => n + 1);
+  };
+
   const toggleMode = () => {
     if (status !== 'idle') return;
     setErrorUz('');
     setResetNoticeUz('');
+    setVerifyNoticeUz('');
     setCanOfferGoogleLink(false);
     setMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
     setReactionNonce((n) => n + 1);
@@ -264,6 +402,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
   const isEmailMorphing = actionSource === 'email' && status !== 'idle';
   const isGoogleMorphing = actionSource === 'google' && status !== 'idle';
   const isLinkMorphing = actionSource === 'link' && status !== 'idle';
+  const isVerifyMorphing = actionSource === 'verify' && status !== 'idle';
 
   // =========================================================================
   // VIEW 1: DEDICATED PUBLIC LANDING PAGE (ZERO LOGIN / GOOGLE FORM ON SCREEN)
@@ -399,7 +538,134 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
   }
 
   // =========================================================================
-  // VIEW 2: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
+  // VIEW 2: EMAIL VERIFICATION GATE (EMAIL + PASSWORD SIGN-UPS ONLY)
+  // =========================================================================
+  if (view === 'verify') {
+    const verifyMood: MirvikMood =
+      status === 'success' ? 'celebrate' : status === 'loading' || errorUz ? 'thinking' : 'friendly';
+    const targetEmailLabel = pendingVerifyEmail || email.trim() || 'emailing';
+
+    return (
+      <div
+        className="w-full min-h-[100dvh] flex flex-col bg-[#F8FAFC] text-[#0F172A] overflow-x-hidden"
+        style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom))' }}
+      >
+        <header
+          className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between"
+          style={{ paddingTop: 'max(10px, env(safe-area-inset-top))' }}
+        >
+          <button
+            type="button"
+            onClick={() => void handleSwitchAccountFromVerify()}
+            className="min-h-[44px] px-3 -ml-3 rounded-full inline-flex items-center gap-2 text-[14px] font-bold text-[#475569] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
+            <span>Orqaga</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <img src="/icon.svg?v=5" alt="Mirvo" className="w-7 h-7 shrink-0" />
+            <span className="text-[18px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
+              Mirvo
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-6">
+          <div
+            className={`w-full max-w-[408px] rounded-[16px] px-6 py-7 sm:px-8 sm:py-8 bg-white border border-[#E2E8F0] transition-transform duration-300 ${
+              status === 'success' ? 'scale-[0.985]' : 'scale-100'
+            }`}
+          >
+            <div className="flex flex-col items-center text-center mb-6">
+              <div className="mb-2">
+                <MirvikMascot
+                  mood={verifyMood}
+                  reactionNonce={reactionNonce}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={84}
+                />
+              </div>
+
+              <h1 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#0F172A] leading-tight">
+                Emailingni tasdiqla
+              </h1>
+
+              <p className="mt-2 text-[14px] leading-relaxed text-[#475569] font-medium">
+                Tasdiqlash havolasi{' '}
+                <span className="font-bold text-[#0F172A] break-all">{targetEmailLabel}</span>{' '}
+                manziliga yuborildi. Pochtani (va Spam papkasini) ochib havolani bos.
+              </p>
+
+              {errorUz && (
+                <p className="mt-3 text-[13.5px] leading-snug text-[#DC2626] font-semibold">
+                  {errorUz}
+                </p>
+              )}
+
+              {!errorUz && verifyNoticeUz && (
+                <p className="mt-3 text-[13.5px] leading-snug text-[#059669] font-semibold">
+                  {verifyNoticeUz}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  disabled={status !== 'idle'}
+                  onClick={() => void handleCheckEmailVerified()}
+                  className={`min-h-[48px] flex items-center justify-center font-bold text-[15px] text-white bg-[#2563EB] hover:bg-[#1D4ED8] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                    !isVerifyMorphing ? 'w-full rounded-[12px]' : 'w-12 rounded-full'
+                  }`}
+                >
+                  {!isVerifyMorphing && 'Tasdiqladim, kirish'}
+                  {isVerifyMorphing && status === 'loading' && (
+                    <span className="w-5 h-5 rounded-full border-2 border-white/35 border-t-white animate-spin" />
+                  )}
+                  {isVerifyMorphing && status === 'success' && (
+                    <Check className="w-5 h-5 stroke-[3] text-white" />
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={status !== 'idle' || resendSending || resendCooldownSec > 0}
+                onClick={() => void handleResendVerification()}
+                className="min-h-[46px] w-full rounded-[12px] bg-white hover:bg-[#F8FAFC] text-[#0F172A] border border-[#CBD5E1] hover:border-[#94A3B8] text-[14px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              >
+                <Mail className="w-4 h-4 text-[#475569]" aria-hidden="true" />
+                <span>
+                  {resendSending
+                    ? 'Yuborilmoqda...'
+                    : resendCooldownSec > 0
+                      ? `Qayta yuborish (${resendCooldownSec}s)`
+                      : 'Xatni qayta yuborish'}
+                </span>
+              </button>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-[#F1F5F9] flex items-center justify-center">
+              <button
+                type="button"
+                disabled={status !== 'idle'}
+                onClick={() => void handleSwitchAccountFromVerify()}
+                className="min-h-[44px] px-2 inline-flex items-center text-[13.5px] font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer disabled:opacity-50"
+              >
+                Boshqa email bilan kirish
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 3: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
   // =========================================================================
   return (
     <div

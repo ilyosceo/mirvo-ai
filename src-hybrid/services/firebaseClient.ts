@@ -8,6 +8,8 @@ import {
   linkWithCredential,
   linkWithPopup,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInAnonymously,
   signInWithCredential,
@@ -302,6 +304,12 @@ export async function signInWithGoogleMirvo(): Promise<User> {
   }
 }
 
+export function isMirvoEmailVerified(user: User | null | undefined): boolean {
+  if (!user) return false;
+  if (user.emailVerified) return true;
+  return user.providerData.some((p) => p.providerId === 'google.com');
+}
+
 export async function signInWithEmailMirvo(
   mode: 'signin' | 'signup',
   email: string,
@@ -315,13 +323,37 @@ export async function signInWithEmailMirvo(
     if (cleanName) {
       await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
     }
-    await syncMirvoUserProfile(cred.user, { displayNameOverride: cleanName });
+    await sendEmailVerification(cred.user, { url: 'https://mirvo.uz' }).catch(() => {});
     return cred.user;
   }
 
   const cred = await signInWithEmailAndPassword(mirvoAuth, cleanEmail, password);
-  await syncMirvoUserProfile(cred.user);
-  return cred.user;
+  await reload(cred.user).catch(() => {});
+  const refreshed = mirvoAuth.currentUser ?? cred.user;
+  if (isMirvoEmailVerified(refreshed)) {
+    await syncMirvoUserProfile(refreshed);
+  }
+  return refreshed;
+}
+
+export async function sendEmailVerificationMirvo(user?: User | null): Promise<void> {
+  const target = user ?? mirvoAuth.currentUser;
+  if (!target) {
+    throw Object.assign(new Error('No active user'), { code: 'auth/user-not-found' });
+  }
+  await sendEmailVerification(target, { url: 'https://mirvo.uz' });
+}
+
+export async function refreshMirvoEmailVerification(): Promise<User | null> {
+  const current = mirvoAuth.currentUser;
+  if (!current) return null;
+  await reload(current);
+  const updated = mirvoAuth.currentUser ?? current;
+  if (isMirvoEmailVerified(updated)) {
+    await updated.getIdToken(true).catch(() => {});
+    await syncMirvoUserProfile(updated);
+  }
+  return updated;
 }
 
 export async function sendPasswordResetMirvo(email: string): Promise<void> {
