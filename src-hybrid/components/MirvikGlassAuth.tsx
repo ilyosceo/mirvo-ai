@@ -1,6 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Mail } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Calculator,
+  Check,
+  Cpu,
+  Droplets,
+  Eye,
+  EyeOff,
+  Mail,
+  Zap,
+} from 'lucide-react';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
@@ -31,6 +42,64 @@ const LINKABLE_AUTH_ERROR_CODES = new Set([
   'auth/user-not-found',
   'auth/email-already-in-use',
 ]);
+
+interface LandingTopicSample {
+  id: 'ohm' | 'quad' | 'silicon' | 'archimedes';
+  title: string;
+  formula: string;
+  metricLabel: string;
+  metricValue: string;
+  studentAsk: string;
+  mirvikReply: string;
+  mood: MirvikMood;
+}
+
+const LANDING_TOPIC_SAMPLES: LandingTopicSample[] = [
+  {
+    id: 'ohm',
+    title: 'Om qonuni',
+    formula: 'I = U / R',
+    metricLabel: '12 V · 6 Ω',
+    metricValue: '2.0 A · 24 W',
+    studentAsk: 'Kuchlanishni ikki baravar oshirsam chiroqqa nima bo‘ladi?',
+    mirvikReply:
+      'Elektronlar ikki baravar tez yuguradi — tok kuchi 4.0 A ga chiqib, chiroq yorqinroq yonadi!',
+    mood: 'eureka',
+  },
+  {
+    id: 'quad',
+    title: 'Kvadrat tenglama',
+    formula: 'D = b² − 4ac',
+    metricLabel: 'D < 0 holati',
+    metricValue: 'Haqiqiy ildiz yo‘q',
+    studentAsk: 'Nega diskriminant manfiy bo‘lsa ildiz chiqmaydi?',
+    mirvikReply:
+      'Qaysi sonni o‘ziga ko‘paytirsang manfiy chiqadi? Hech qaysisi! Parabola o‘qqa tegmay o‘tib ketadi.',
+    mood: 'thinking',
+  },
+  {
+    id: 'silicon',
+    title: 'Yarimo‘tkazgichlar',
+    formula: 'T = 146 °C',
+    metricLabel: 'Kremniy qizishi',
+    metricValue: 'Elektronlar sakradi',
+    studentAsk: 'Protsessor 146 gradusgacha qizib ketsa nima bo‘ladi?',
+    mirvikReply:
+      'Voydod! Kremniyni qovurib osh qilmoqchimisan?! Issiqlikdan elektronlar erkinlashib zanjir ishdan chiqadi!',
+    mood: 'shocked',
+  },
+  {
+    id: 'archimedes',
+    title: 'Arximed kuchi',
+    formula: 'F = ρ · g · V',
+    metricLabel: 'Temir kema vs mix',
+    metricValue: 'Siqilgan suv hajmi',
+    studentAsk: 'Nega kichkina mix cho‘kadi-yu, bahaybat temir kema suzadi?',
+    mirvikReply:
+      'Kema ichi havo bilan to‘la — u juda ko‘p suvni siqib chiqaradi, suv esa uni pastdan ko‘tarib turadi!',
+    mood: 'celebrate',
+  },
+];
 
 function computePasswordStrength(pw: string): number {
   if (!pw) return 0;
@@ -65,6 +134,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const [verifyNoticeUz, setVerifyNoticeUz] = useState<string>('');
   const [resendSending, setResendSending] = useState<boolean>(false);
   const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
+  const [selectedSampleId, setSelectedSampleId] = useState<LandingTopicSample['id']>('ohm');
   const [reactionNonce, setReactionNonce] = useState<number>(1);
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
@@ -408,39 +478,54 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   // VIEW 1: DEDICATED PUBLIC LANDING PAGE (ZERO LOGIN / GOOGLE FORM ON SCREEN)
   // =========================================================================
   if (view === 'landing') {
+    const activeSample =
+      LANDING_TOPIC_SAMPLES.find((s) => s.id === selectedSampleId) || LANDING_TOPIC_SAMPLES[0];
+
+    const renderSampleIcon = (id: LandingTopicSample['id'], active: boolean) => {
+      const cls = `w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-[#2563EB]'}`;
+      if (id === 'ohm') return <Zap className={cls} aria-hidden="true" />;
+      if (id === 'quad') return <Calculator className={cls} aria-hidden="true" />;
+      if (id === 'silicon') return <Cpu className={cls} aria-hidden="true" />;
+      return <Droplets className={cls} aria-hidden="true" />;
+    };
+
     return (
       <div
         className="w-full min-h-[100dvh] flex flex-col bg-[#F8FAFC] text-[#0F172A] overflow-x-hidden"
-        style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
+        style={{
+          paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+          backgroundImage:
+            'radial-gradient(85% 42% at 50% 0%, rgba(37, 99, 235, 0.085) 0%, rgba(248, 250, 252, 0) 70%)',
+        }}
       >
-        {/* Ultra-Clean Minimal Navbar */}
+        {/* Ultra-Clean Mobile-First Sticky Navbar */}
         <header
-          className="w-full border-b border-[#E2E8F0]/80 bg-[#F8FAFC]/90 backdrop-blur-md sticky top-0 z-30"
-          style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}
+          className="w-full border-b border-[#E2E8F0]/80 bg-[#F8FAFC]/88 backdrop-blur-md sticky top-0 z-30"
+          style={{ paddingTop: 'max(6px, env(safe-area-inset-top))' }}
         >
-          <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
             <a
               href="https://mirvo.uz/"
               className="flex items-center gap-2 shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2563EB] rounded-lg"
             >
-              <img src="/icon.svg?v=5" alt="Mirvo" className="w-8 h-8 shrink-0" />
-              <span className="text-[20px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
+              <img src="/icon.svg?v=5" alt="Mirvo" className="w-7 h-7 sm:w-8 sm:h-8 shrink-0" />
+              <span className="text-[19px] sm:text-[20px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
                 Mirvo
               </span>
             </a>
 
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-1.5 sm:gap-3">
               <button
                 type="button"
                 onClick={() => openAuthView('signin')}
-                className="min-h-[44px] px-3.5 sm:px-4 rounded-full text-[14px] font-bold text-[#334155] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                className="min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 rounded-full text-[14px] font-bold text-[#334155] hover:text-[#0F172A] hover:bg-[#E2E8F0]/60 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
               >
                 Kirish
               </button>
               <button
                 type="button"
                 onClick={() => openAuthView('signup')}
-                className="min-h-[44px] px-4 sm:px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                className="min-h-[42px] sm:min-h-[44px] px-4 sm:px-5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
               >
                 Boshlash
               </button>
@@ -448,73 +533,177 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           </div>
         </header>
 
-        {/* Asymmetric Split Hero: Typography & Single CTA Left | Real Playable Simulation Right */}
-        <main className="flex-1 w-full max-w-[1140px] mx-auto px-4 sm:px-8 pt-10 sm:pt-14 lg:pt-20 pb-12 sm:pb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-[0.88fr_1.12fr] gap-10 lg:gap-14 items-center">
-            <section className="text-left">
+        {/* Mobile-First Hero:
+            - Phone (<1024px): Compact Headline -> Dark Galileo Chamber ABOVE THE FOLD -> Full-Width CTA
+            - Desktop (>=1024px): Asymmetric Split — Headline + CTA + Topic Pills Left | Glowing Chamber Right */}
+        <main className="flex-1 w-full max-w-[1140px] mx-auto px-4 sm:px-8 pt-5 sm:pt-10 lg:pt-16 pb-12 sm:pb-16">
+          <div className="grid grid-cols-1 lg:grid-cols-[0.86fr_1.14fr] gap-5 sm:gap-7 lg:gap-x-14 lg:gap-y-6 items-center">
+            {/* Block 1: Headline & Crisp Subtitle */}
+            <section className="order-1 lg:col-start-1 lg:row-start-1 lg:self-end text-center lg:text-left">
               <h1
                 className="font-extrabold text-[#0F172A] tracking-[-0.03em] leading-[1.06] text-balance"
-                style={{ fontSize: 'clamp(2.25rem, 4.3vw, 3.55rem)' }}
+                style={{ fontSize: 'clamp(1.85rem, 4.2vw, 3.55rem)' }}
               >
                 Har bir qonunni qo‘ling bilan ushlab ko‘r.
               </h1>
 
-              <p className="mt-5 text-[16.5px] sm:text-[18px] leading-[1.6] text-[#475569] font-medium max-w-[44ch]">
-                Istalgan fizika yoki matematika mavzusini yoz — Mirvo uni jonli simulyatsiyaga
-                aylantiradi, Mirvik esa ovoz bilan yoningda tushuntiradi.
+              <p className="mt-2.5 sm:mt-4 text-[14.5px] sm:text-[17.5px] leading-[1.55] text-[#475569] font-medium max-w-[44ch] mx-auto lg:mx-0">
+                Istalgan fizika yoki matematika mavzusini yoz — Mirvo jonli simulyatsiya yaratadi,
+                Mirvik ovoz bilan tushuntiradi.
               </p>
-
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => openAuthView('signup')}
-                  className="min-h-[50px] px-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[15.5px] font-bold inline-flex items-center gap-2 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                >
-                  <span>Bepul boshlash</span>
-                  <ArrowRight className="w-[18px] h-[18px] stroke-[2.4]" aria-hidden="true" />
-                </button>
-              </div>
             </section>
 
-            {/* Real Playable 60-120 FPS Galileo Gravity Lab (Interactive without login) */}
-            <section aria-label="Galiley erkin tushish tajribasi">
+            {/* Block 2: Dark Glowing Galileo Physics Chamber (Above the fold on Mobile & Right on Desktop) */}
+            <section
+              aria-label="Galiley erkin tushish tajribasi"
+              className="order-2 lg:col-start-2 lg:row-start-1 lg:row-span-2"
+            >
               <HeroGravityLab />
+            </section>
+
+            {/* Block 3: Thumb-Friendly Primary CTA & Quick Topic Preview Pills */}
+            <section className="order-3 lg:col-start-1 lg:row-start-2 lg:self-start flex flex-col items-stretch lg:items-start gap-4">
+              <button
+                type="button"
+                onClick={() => openAuthView('signup')}
+                className="min-h-[52px] w-full sm:w-auto px-7 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[15.5px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_14px_30px_-10px_rgba(37,99,235,0.58)] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              >
+                <span>Bepul boshlash</span>
+                <ArrowRight className="w-[18px] h-[18px] stroke-[2.4]" aria-hidden="true" />
+              </button>
+
+              <div className="hidden lg:flex flex-wrap items-center gap-2 pt-1">
+                {LANDING_TOPIC_SAMPLES.slice(0, 3).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSampleId(item.id);
+                      document
+                        .getElementById('mirvo-topic-showcase')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-full bg-white hover:bg-[#EFF6FF] border border-[#E2E8F0] hover:border-[#BFDBFE] text-[13px] font-semibold text-[#334155] hover:text-[#1D4ED8] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    {renderSampleIcon(item.id, false)}
+                    <span>{item.title}</span>
+                  </button>
+                ))}
+              </div>
             </section>
           </div>
 
-          {/* Clean Typographic Strip Separated by Hairlines (Zero Card Soup) */}
+          {/* Interactive Below-the-Fold Topic & Voice Showcase (Zero Static Text Wall) */}
           <section
-            aria-label="Mirvo imkoniyatlari"
-            className="mt-16 sm:mt-24 pt-10 border-t border-[#E2E8F0] grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-10"
+            id="mirvo-topic-showcase"
+            aria-label="Mavzular va Mirvik jonli suhbat namunasi"
+            className="mt-12 sm:mt-20 pt-8 sm:pt-12 border-t border-[#E2E8F0]"
           >
-            <div>
-              <h2 className="text-[16px] font-extrabold text-[#0F172A] tracking-[-0.015em]">
-                Istalgan mavzuda jonli sahna
-              </h2>
-              <p className="mt-2 text-[14.5px] leading-[1.6] text-[#475569]">
-                Fizika, matematika, kimyo yoki biologiya — mavzuni kiritishing bilan qo‘l bilan
-                boshqariladigan tajriba noldan yaratiladi.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <h2 className="text-[20px] sm:text-[26px] font-extrabold text-[#0F172A] tracking-[-0.025em] leading-tight">
+                  Istalgan mavzuni sinab ko‘r
+                </h2>
+                <p className="mt-1 text-[14px] sm:text-[15px] text-[#475569] font-medium">
+                  Mavzuni tanla — Mirvik o‘zbek tilida qanday jonli tushuntirishini ko‘r.
+                </p>
+              </div>
             </div>
 
-            <div>
-              <h2 className="text-[16px] font-extrabold text-[#0F172A] tracking-[-0.015em]">
-                Mirvik bilan jonli ovozli dars
-              </h2>
-              <p className="mt-2 text-[14.5px] leading-[1.6] text-[#475569]">
-                Savolingni o‘zbek tilida ovoz bilan ayt — Mirvik ekrandagi simulyatsiyani
-                o‘zgartirib, oddiy tilda tushuntirib beradi.
-              </p>
+            {/* Horizontally Scrollable Thumb-Friendly Topic Tabs on Mobile */}
+            <div
+              role="tablist"
+              aria-label="Fan mavzulari"
+              className="mt-5 -mx-4 px-4 sm:mx-0 sm:px-0 flex items-center gap-2 overflow-x-auto mirvo-no-scrollbar pb-1"
+            >
+              {LANDING_TOPIC_SAMPLES.map((item) => {
+                const isSelected = item.id === activeSample.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => setSelectedSampleId(item.id)}
+                    className={`min-h-[44px] px-4 rounded-full text-[13.5px] font-bold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                      isSelected
+                        ? 'bg-[#2563EB] text-white shadow-[0_8px_20px_-6px_rgba(37,99,235,0.55)]'
+                        : 'bg-white text-[#334155] border border-[#E2E8F0] hover:border-[#BFDBFE] hover:text-[#1D4ED8]'
+                    }`}
+                  >
+                    {renderSampleIcon(item.id, isSelected)}
+                    <span>{item.title}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            <div>
-              <h2 className="text-[16px] font-extrabold text-[#0F172A] tracking-[-0.015em]">
-                Barcha darslaring saqlanadi
-              </h2>
-              <p className="mt-2 text-[14.5px] leading-[1.6] text-[#475569]">
-                Yaratgan simulyatsiyalaring shaxsiy xonangda turadi — istalgan vaqtda qaytib
-                tajribani davom ettirasan.
-              </p>
+            {/* Live Interactive Preview Stage for Selected Topic */}
+            <div className="mt-4 rounded-[20px] bg-white border border-[#E2E8F0] p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-[0.95fr_1.05fr] gap-5 sm:gap-6 items-center">
+              {/* Left: Formula & Student Question */}
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-[#0B1224] text-white px-4 py-3.5">
+                  <div>
+                    <span className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#7DD3FC]">
+                      {activeSample.metricLabel}
+                    </span>
+                    <span
+                      className="mt-0.5 block text-[20px] sm:text-[22px] font-bold tracking-tight text-white"
+                      style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                    >
+                      {activeSample.formula}
+                    </span>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-[#2563EB]/25 border border-[#38BDF8]/35 text-[12px] font-bold text-[#BAE6FD]">
+                    {activeSample.metricValue}
+                  </span>
+                </div>
+
+                <div className="rounded-[14px] bg-[#F8FAFC] border border-[#E2E8F0] px-4 py-3">
+                  <span className="block text-[11px] font-bold uppercase tracking-[0.06em] text-[#64748B]">
+                    O‘quvchi ovoz bilan so‘raydi
+                  </span>
+                  <p className="mt-1 text-[14.5px] font-semibold text-[#0F172A] leading-snug">
+                    «{activeSample.studentAsk}»
+                  </p>
+                </div>
+              </div>
+
+              {/* Right: Original 3D Mirvik Reply + Direct Launch CTA */}
+              <div className="flex flex-col justify-between gap-4">
+                <div className="flex items-start gap-3.5">
+                  <div className="shrink-0">
+                    <MirvikMascot
+                      mood={activeSample.mood}
+                      reactionNonce={LANDING_TOPIC_SAMPLES.findIndex(
+                        (s) => s.id === activeSample.id
+                      ) + 1}
+                      isSpeaking={true}
+                      mouthLevel={0.3}
+                      size={66}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 rounded-[15px] bg-[#EFF6FF] border border-[#BFDBFE] px-4 py-3">
+                    <span className="block text-[11px] font-extrabold uppercase tracking-[0.07em] text-[#2563EB]">
+                      Mirvik javobi
+                    </span>
+                    <p className="mt-1 text-[14px] sm:text-[14.5px] font-semibold text-[#0F172A] leading-relaxed">
+                      {activeSample.mirvikReply}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => openAuthView('signup')}
+                    className="min-h-[46px] w-full sm:w-auto px-5 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-[14px] font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>«{activeSample.title}»ni sinab ko‘r</span>
+                    <ArrowRight className="w-4 h-4 stroke-[2.4]" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
         </main>
