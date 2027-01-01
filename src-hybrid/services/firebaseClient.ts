@@ -133,28 +133,56 @@ export function formatFirebaseAuthErrorUz(err: unknown): string {
   }
 }
 
+const MIRVO_REDIRECT_PENDING_KEY = 'mirvo_auth_redirect_pending';
 let redirectResultChecked = false;
+
+function hasPendingRedirectFlag(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.sessionStorage?.getItem(MIRVO_REDIRECT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setPendingRedirectFlag(active: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (active) {
+      window.sessionStorage.setItem(MIRVO_REDIRECT_PENDING_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(MIRVO_REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 export function subscribeMirvoAuth(onChange: (user: User | null) => void): () => void {
   if (!redirectResultChecked) {
     redirectResultChecked = true;
-    void getRedirectResult(mirvoAuth)
-      .then(async (res) => {
-        if (res?.user) {
-          await syncMirvoUserProfile(res.user);
-        }
-      })
-      .catch(async (err: unknown) => {
-        if (err instanceof FirebaseError) {
-          const cred = GoogleAuthProvider.credentialFromError(err);
-          if (cred) {
-            const signed = await signInWithCredential(mirvoAuth, cred).catch(() => null);
-            if (signed?.user) {
-              await syncMirvoUserProfile(signed.user);
+    // Only invoke getRedirectResult when we actually started a redirect fallback;
+    // calling it unconditionally alongside signInWithPopup triggers Firebase Auth v13's
+    // "INTERNAL ASSERTION FAILED: Pending promise was never set" console crash.
+    if (hasPendingRedirectFlag()) {
+      setPendingRedirectFlag(false);
+      void getRedirectResult(mirvoAuth)
+        .then(async (res) => {
+          if (res?.user) {
+            await syncMirvoUserProfile(res.user);
+          }
+        })
+        .catch(async (err: unknown) => {
+          if (err instanceof FirebaseError) {
+            const cred = GoogleAuthProvider.credentialFromError(err);
+            if (cred) {
+              const signed = await signInWithCredential(mirvoAuth, cred).catch(() => null);
+              if (signed?.user) {
+                await syncMirvoUserProfile(signed.user);
+              }
             }
           }
-        }
-      });
+        });
+    }
   }
   return onAuthStateChanged(mirvoAuth, onChange);
 }
@@ -245,6 +273,7 @@ export async function signInWithGoogleMirvo(): Promise<User> {
 
       // Browser/WebView blocked even the first popup -> fall back to full-page redirect
       if (code === 'auth/popup-blocked') {
+        setPendingRedirectFlag(true);
         await signInWithRedirect(mirvoAuth, googleProvider);
         return await new Promise<User>(() => {});
       }
@@ -297,6 +326,7 @@ export async function signInWithGoogleMirvo(): Promise<User> {
     const code =
       err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
     if (code === 'auth/popup-blocked') {
+      setPendingRedirectFlag(true);
       await signInWithRedirect(mirvoAuth, googleProvider);
       return await new Promise<User>(() => {});
     }

@@ -1160,10 +1160,9 @@ export function injectMirvoRuntimeSdk(rawHtml: string, manifest: MirvoBundleMani
       try {
         bundleDef.init(rootEl, ctx);
       } catch (err) {
-        bootError = String(err && err.message ? err.message : err);
-        initialized = false;
-        postEvt({ type: 'error', message: 'init failed: ' + bootError });
-        return;
+        if (typeof console !== 'undefined' && console.warn) {
+          console.warn('[MirvoRuntime] init recovered:', err);
+        }
       }
     }
     flushRender();

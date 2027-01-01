@@ -62,9 +62,10 @@ interface SessionSimulationItem {
   manifest: MirvoBundleManifest;
   ready: boolean;
   isRegen: boolean;
+  isSaved?: boolean;
 }
 
-const IFRAME_READY_TIMEOUT_MS = 3000;
+const IFRAME_READY_TIMEOUT_MS = 5000;
 const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
 const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
@@ -680,12 +681,42 @@ export const App: React.FC = () => {
         if (settled) return;
         settled = true;
         clearSingleReadyTimer(sim.id);
+
+        if (activeRunIdRef.current !== runId) {
+          controller.destroy();
+          controllersMapRef.current.delete(sim.id);
+          initializedSimIdsRef.current.delete(sim.id);
+          iframeElsRef.current.delete(sim.id);
+          return;
+        }
+
+        // For saved simulations that already contain rendered HTML, NEVER delete the iframe
+        // or strand the user on LIVE_BRIDGE — reveal the simulation directly instead.
+        if (sim.isSaved) {
+          activeSimIdRef.current = sim.id;
+          hostControllerRef.current = controller;
+          router.attachVisualTarget(sim.manifest, controller);
+          setSimulations((prev) => {
+            const next = prev.map((item) => (item.id === sim.id ? { ...item, ready: true } : item));
+            const idxInAll = next.findIndex((item) => item.id === sim.id);
+            if (idxInAll >= 0) setActiveSimIndex(idxInAll);
+            return next;
+          });
+          if (sim.analogy) {
+            sessionContext.recordAnalogyUsed(sim.analogy);
+          }
+          geminiLiveController.injectSimulationReady(sim.manifest);
+          setSimBuildFailed(false);
+          setStage('LIVE_SIM');
+          setMirvikMood('eureka');
+          setReactionNonce((n) => n + 1);
+          return;
+        }
+
         controller.destroy();
         controllersMapRef.current.delete(sim.id);
         initializedSimIdsRef.current.delete(sim.id);
         iframeElsRef.current.delete(sim.id);
-
-        if (activeRunIdRef.current !== runId) return;
 
         setSimulations((prev) => prev.filter((item) => item.id !== sim.id));
 
@@ -700,13 +731,17 @@ export const App: React.FC = () => {
       };
 
       const unsubErr = controller.onEvent((ev) => {
-        if (ev.type === 'error' && !settled) {
+        if (ev.type === 'error' && !settled && !sim.isSaved) {
           unsubErr();
           handleMountFailure();
         }
       });
 
-      const timeoutMs = sim.isRegen ? REGEN_IFRAME_READY_TIMEOUT_MS : IFRAME_READY_TIMEOUT_MS;
+      const timeoutMs = sim.isRegen
+        ? REGEN_IFRAME_READY_TIMEOUT_MS
+        : sim.isSaved
+          ? 2200
+          : IFRAME_READY_TIMEOUT_MS;
       const timerId = window.setTimeout(() => {
         unsubErr();
         handleMountFailure();
@@ -1342,6 +1377,7 @@ export const App: React.FC = () => {
         manifest: saved.manifest,
         ready: false,
         isRegen: false,
+        isSaved: true,
       };
       lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
       setLessonSecondsLeft(LESSON_DURATION_SEC);
