@@ -165,11 +165,11 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
           paddingBottom: '8px',
         }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <img
-            src="/icon.svg?v=4"
+            src="/icon.svg?v=5"
             alt="Mirvo"
-            className="w-9 h-9 rounded-[11px] shadow-[0_6px_16px_rgba(37,99,235,0.25)] shrink-0"
+            className="w-8 h-8 shrink-0"
           />
           <span className="text-[20px] font-extrabold tracking-tight text-[#0F172A]">Mirvo</span>
         </div>
@@ -210,7 +210,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             </div>
 
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EFF6FF] border border-[#DBEAFE] mb-2">
-              <img src="/icon.svg?v=4" alt="" className="w-3.5 h-3.5 rounded-[4px]" />
+              <img src="/icon.svg?v=5" alt="" className="w-3.5 h-3.5 shrink-0" />
               <span className="text-[11px] font-bold tracking-wide text-[#2563EB]">mirvo.uz</span>
             </div>
 

@@ -119,39 +119,121 @@ function renderTopicCategoryIcon(title: string): React.ReactNode {
   return <Compass className={cls} />;
 }
 
-const MirvoBrandMark: React.FC<{ size?: number }> = ({ size = 34 }) => (
+const MirvoBrandMark: React.FC<{ size?: number }> = ({ size = 32 }) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 64 64"
     fill="none"
     aria-hidden="true"
-    className="rounded-[10px] shadow-[0_6px_16px_rgba(37,99,235,0.26)] shrink-0 select-none"
+    className="shrink-0 select-none"
   >
     <defs>
-      <linearGradient id="mirvoHdrCobalt" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <linearGradient id="mirvoHdrCobalt" x1="4" y1="12" x2="60" y2="52" gradientUnits="userSpaceOnUse">
         <stop offset="0%" stopColor="#3B82F6" />
         <stop offset="50%" stopColor="#2563EB" />
         <stop offset="100%" stopColor="#1D4ED8" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="64" height="64" rx="16.5" fill="url(#mirvoHdrCobalt)" />
     <path
-      d="M24.2 18.2 H29.9 L17.0 45.8 H11.3 Z"
-      fill="#FFFFFF"
-      stroke="#FFFFFF"
-      strokeWidth="1.15"
+      d="M21.24 12.96 H29.10 L11.30 51.04 H3.43 Z"
+      fill="url(#mirvoHdrCobalt)"
+      stroke="url(#mirvoHdrCobalt)"
+      strokeWidth="1.5"
       strokeLinejoin="round"
     />
     <path
-      d="M25.8 33.2 L28.7 27.4 L31.9 33.0 L39.7 18.3 L52.7 45.8 H47.0 L39.7 31.3 L32.0 45.7 Z"
-      fill="#FFFFFF"
-      stroke="#FFFFFF"
-      strokeWidth="1.15"
+      d="M23.44 33.66 L27.45 25.65 L31.86 33.38 L42.63 13.09 L60.57 51.04 H52.70 L42.63 31.03 L32.00 50.91 Z"
+      fill="url(#mirvoHdrCobalt)"
+      stroke="url(#mirvoHdrCobalt)"
+      strokeWidth="1.5"
       strokeLinejoin="round"
     />
   </svg>
 );
+
+function buildStaticThumbSrcDoc(rawHtml: string, manifest: MirvoBundleManifest): string {
+  const withSdk = injectMirvoRuntimeSdk(rawHtml, manifest);
+  const freezeShim = `<script id="mirvo-thumb-freeze">(function(){var n=0,r=window.requestAnimationFrame;window.requestAnimationFrame=function(cb){if(++n<=4&&r){return r(cb);}return 0;};window.setInterval=function(){return 0;};})();</script><style id="mirvo-thumb-style">html,body{background:#F8FAFC!important;overflow:hidden!important;pointer-events:none!important;margin:0!important;padding:0!important;width:1200px!important;height:700px!important;}</style>`;
+  if (/<head[^>]*>/i.test(withSdk)) {
+    return withSdk.replace(/<head[^>]*>/i, (m) => `${m}\n${freezeShim}`);
+  }
+  return `${freezeShim}\n${withSdk}`;
+}
+
+const SavedSimulationThumbnail: React.FC<{
+  html: string;
+  manifest: MirvoBundleManifest;
+  title: string;
+}> = React.memo(({ html, manifest, title }) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState<number>(0.16);
+  const [loaded, setLoaded] = useState<boolean>(false);
+
+  const hasValidHtml = Boolean(html && html.trim().length >= 120);
+  const thumbSrcDoc = useMemo(() => {
+    if (!hasValidHtml) return '';
+    try {
+      return buildStaticThumbSrcDoc(html, manifest);
+    } catch {
+      return '';
+    }
+  }, [hasValidHtml, html, manifest]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const syncScale = () => {
+      const w = el.clientWidth;
+      if (w > 0) {
+        setScale(w / 1200);
+      }
+    };
+    syncScale();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncScale);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncScale);
+    return () => window.removeEventListener('resize', syncScale);
+  }, []);
+
+  return (
+    <div
+      ref={wrapRef}
+      aria-hidden="true"
+      className="relative w-full aspect-[12/7] rounded-[12px] bg-[#F8FAFC] border border-[#E2E8F0]/90 overflow-hidden mb-3 shrink-0"
+    >
+      {(!thumbSrcDoc || !loaded) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-br from-[#F8FAFC] to-[#EFF6FF]">
+          <div className="w-9 h-9 rounded-[11px] bg-white/90 border border-[#E2E8F0] flex items-center justify-center shadow-xs">
+            {renderTopicCategoryIcon(title)}
+          </div>
+        </div>
+      )}
+      {thumbSrcDoc && (
+        <iframe
+          title={`${title} preview`}
+          sandbox="allow-scripts"
+          loading="lazy"
+          tabIndex={-1}
+          srcDoc={thumbSrcDoc}
+          onLoad={() => setLoaded(true)}
+          className={`absolute top-0 left-0 border-0 pointer-events-none select-none transition-opacity duration-300 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            width: '1200px',
+            height: '700px',
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+          }}
+        />
+      )}
+    </div>
+  );
+});
 
 const EMPTY_CAPTION_STATE: LiveCaptionState = {
   speaker: 'idle',
@@ -1355,8 +1437,8 @@ export const App: React.FC = () => {
         >
           <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
             {/* Brand Lockup (Left) */}
-            <div className="flex items-center gap-2.5 shrink-0">
-              <MirvoBrandMark size={34} />
+            <div className="flex items-center gap-2 shrink-0">
+              <MirvoBrandMark size={30} />
               <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
                 Mirvo
               </span>
@@ -1537,31 +1619,33 @@ export const App: React.FC = () => {
             </div>
           </form>
 
-          {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) OR Starter Interactive Cards */}
-          <div className="w-full max-w-[780px]">
+          {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) with Live 1st-Frame Visual Previews */}
+          <div className="w-full max-w-[880px]">
             <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#2563EB]">
               <History className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span>{hasSavedLessons ? 'Saqlangan simulyatsiyalar' : 'Tez boshlash uchun mavzular'}</span>
             </div>
 
             {hasSavedLessons ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
                 {recentLessons.slice(0, 8).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleOpenSavedLesson(item)}
-                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/40 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.1)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
+                    className="group text-left p-2.5 sm:p-3 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/45 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_14px_30px_rgba(37,99,235,0.11)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
                   >
-                    <div>
-                      <div className="w-9 h-9 rounded-[11px] bg-[#EFF6FF] flex items-center justify-center mb-3 group-hover:bg-[#DBEAFE] transition-colors">
-                        {renderTopicCategoryIcon(item.title)}
-                      </div>
-                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2 break-words">
+                    <div className="w-full">
+                      <SavedSimulationThumbnail
+                        html={item.html}
+                        manifest={item.manifest}
+                        title={item.title}
+                      />
+                      <h2 className="px-0.5 text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2 break-words">
                         {item.title}
                       </h2>
                     </div>
-                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
+                    <div className="mt-2.5 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
                       <span>Davom etish</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </div>

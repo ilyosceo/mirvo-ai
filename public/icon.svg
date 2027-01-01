@@ -1,25 +1,23 @@
 <svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="mirvoCobaltBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+    <linearGradient id="mirvoMarkCobalt" x1="4" y1="12" x2="60" y2="52" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#3B82F6" />
       <stop offset="50%" stop-color="#2563EB" />
       <stop offset="100%" stop-color="#1D4ED8" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#mirvoCobaltBg)" />
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.75" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.3" />
   <path
-    d="M24.2 18.2 H29.9 L17.0 45.8 H11.3 Z"
-    fill="#FFFFFF"
-    stroke="#FFFFFF"
-    stroke-width="1.15"
+    d="M21.24 12.96 H29.10 L11.30 51.04 H3.43 Z"
+    fill="url(#mirvoMarkCobalt)"
+    stroke="url(#mirvoMarkCobalt)"
+    stroke-width="1.5"
     stroke-linejoin="round"
   />
   <path
-    d="M25.8 33.2 L28.7 27.4 L31.9 33.0 L39.7 18.3 L52.7 45.8 H47.0 L39.7 31.3 L32.0 45.7 Z"
-    fill="#FFFFFF"
-    stroke="#FFFFFF"
-    stroke-width="1.15"
+    d="M23.44 33.66 L27.45 25.65 L31.86 33.38 L42.63 13.09 L60.57 51.04 H52.70 L42.63 31.03 L32.00 50.91 Z"
+    fill="url(#mirvoMarkCobalt)"
+    stroke="url(#mirvoMarkCobalt)"
+    stroke-width="1.5"
     stroke-linejoin="round"
   />
 </svg>
