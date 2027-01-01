@@ -71,10 +71,30 @@ const MAX_REGENERATIONS_PER_SESSION = 2;
 const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
 
 const STARTER_TOPICS = [
-  { id: 'starter-ohm', title: 'Om qonuni', prompt: 'Om qonuni' },
-  { id: 'starter-quad', title: 'Kvadrat tenglama', prompt: 'Kvadrat tenglama va diskriminant' },
-  { id: 'starter-semi', title: 'Yarimo‘tkazgichlar', prompt: 'Yarimo‘tkazgichlar va kremniy' },
-  { id: 'starter-photo', title: 'O‘simlik va fotosintez', prompt: 'O‘simlik va fotosintez' },
+  {
+    id: 'starter-calc',
+    demoSlug: 'hosila-integral',
+    title: 'Hosila va integral',
+    prompt: 'Hosila va integral farqi',
+  },
+  {
+    id: 'starter-archimedes',
+    demoSlug: 'arximed-kuchi',
+    title: 'Arximed kuchi',
+    prompt: 'Arximed kuchi',
+  },
+  {
+    id: 'starter-galileo',
+    demoSlug: 'galiley-erkin-tushish',
+    title: 'Galiley: temir vs pat',
+    prompt: 'Galiley: 10 kg temir va qush pati',
+  },
+  {
+    id: 'starter-trig',
+    demoSlug: 'trigonometriya-sodda',
+    title: 'Trigonometriya',
+    prompt: 'Trigonometriya aslida juda sodda',
+  },
 ] as const;
 
 function formatCleanLearnerName(rawName: string, isAnonymous: boolean): string {
@@ -115,7 +135,7 @@ function renderTopicCategoryIcon(title: string): React.ReactNode {
   if (/(kvadrat|tenglama|diskriminant|hosila|integral|matematika|trigonometr|geometriya|uchburchak|logarifm|funksiya)/i.test(t)) {
     return <Calculator className={cls} />;
   }
-  if (/(atom|kimyo|molekula|kvant|fizika|nyuton|gravitatsiya|inersiya|termodinamika)/i.test(t)) {
+  if (/(atom|kimyo|molekula|kvant|fizika|nyuton|gravitatsiya|inersiya|termodinamika|galiley)/i.test(t)) {
     return <Atom className={cls} />;
   }
   return <Compass className={cls} />;
@@ -1410,6 +1430,38 @@ export const App: React.FC = () => {
     ]
   );
 
+  const handleOpenPrebuiltStarter = useCallback(
+    async (demoSlug: string, fallbackPrompt: string) => {
+      geminiLiveController.unlockPlaybackAudio();
+      void geminiLiveController.startMicrophoneInGesture();
+      try {
+        const resp = await fetch(`/demos/${demoSlug}.json`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const demo = (await resp.json()) as {
+          slug: string;
+          topic: string;
+          userContext: string;
+          title: string;
+          manifest: MirvoBundleManifest;
+          html: string;
+        };
+        if (!demo?.html || !demo?.manifest) throw new Error('Invalid demo bundle');
+        handleOpenSavedLesson({
+          id: `demo-${demo.slug}`,
+          topic: demo.topic,
+          userContext: demo.userContext || '',
+          title: demo.title || demo.topic,
+          html: demo.html,
+          manifest: demo.manifest,
+          createdAtMs: Date.now(),
+        });
+      } catch {
+        launchTopicPrompt(fallbackPrompt);
+      }
+    },
+    [handleOpenSavedLesson, launchTopicPrompt]
+  );
+
   const handleLinkGuestToGoogle = useCallback(async () => {
     if (googleLinking) return;
     setGoogleLinkNotice('');
@@ -1717,7 +1769,7 @@ export const App: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setInputValue(starter.prompt);
-                      launchTopicPrompt(starter.prompt);
+                      void handleOpenPrebuiltStarter(starter.demoSlug, starter.prompt);
                     }}
                     className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/40 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.1)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
                   >

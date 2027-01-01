@@ -1,6 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowUp, Check, Eye, EyeOff, Mail } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, Eye, EyeOff, Mail, RotateCcw } from 'lucide-react';
+import type { MirvoBundleManifest, ParamMap } from '../mirvo-runtime/protocol';
+import { injectMirvoRuntimeSdk } from '../mirvo-runtime/runtimeSdkInline';
+import { VisualHostController } from '../mirvo-runtime/VisualHostController';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
@@ -20,9 +23,19 @@ interface MirvikGlassAuthProps {
   pendingVerificationUser?: User | null;
 }
 
-type LandingViewMode = 'landing' | 'auth' | 'verify';
+type LandingViewMode = 'landing' | 'demo' | 'auth' | 'verify';
 type AuthVisualStatus = 'idle' | 'loading' | 'success';
 type ActiveActionSource = 'google' | 'email' | 'link' | 'verify' | null;
+
+interface PrebuiltDemoBundle {
+  slug: string;
+  shortTitle: string;
+  topic: string;
+  userContext: string;
+  title: string;
+  manifest: MirvoBundleManifest;
+  html: string;
+}
 
 const LINKABLE_AUTH_ERROR_CODES = new Set([
   'auth/invalid-credential',
@@ -31,11 +44,11 @@ const LINKABLE_AUTH_ERROR_CODES = new Set([
   'auth/email-already-in-use',
 ]);
 
-const QUICK_LANDING_TOPICS = [
-  'Om qonuni',
-  'Kvadrat tenglama',
-  'Yarimo‘tkazgichlar',
-  'Arximed kuchi',
+const QUICK_LANDING_DEMOS = [
+  { slug: 'hosila-integral', label: 'Hosila va integral' },
+  { slug: 'arximed-kuchi', label: 'Arximed kuchi' },
+  { slug: 'galiley-erkin-tushish', label: 'Galiley: temir vs pat' },
+  { slug: 'trigonometriya-sodda', label: 'Trigonometriya' },
 ] as const;
 
 function computePasswordStrength(pw: string): number {
@@ -46,6 +59,10 @@ function computePasswordStrength(pw: string): number {
   if (pw.length >= 9 || /[0-9]/.test(pw)) score += 1;
   if (pw.length >= 11 && /[A-Z]/.test(pw) && /[^A-Za-z0-9]/.test(pw)) score += 1;
   return Math.min(4, Math.max(1, score));
+}
+
+function isBinaryParam(spec: { min: number; max: number; step: number }): boolean {
+  return spec.min === 0 && spec.max === 1 && spec.step === 1;
 }
 
 export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
@@ -75,7 +92,28 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
   const [reactionNonce, setReactionNonce] = useState<number>(1);
 
+  // Instant 0-second Helium 4 Medium Demo Viewer State
+  const [activeDemo, setActiveDemo] = useState<PrebuiltDemoBundle | null>(null);
+  const [demoSrcDoc, setDemoSrcDoc] = useState<string>('');
+  const [demoLoadingSlug, setDemoLoadingSlug] = useState<string | null>(null);
+  const [demoStepId, setDemoStepId] = useState<string>('');
+  const [demoParams, setDemoParams] = useState<ParamMap>({});
+  const demoIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const demoControllerRef = useRef<VisualHostController | null>(null);
+  const demoCacheRef = useRef<Map<string, PrebuiltDemoBundle>>(new Map());
+
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
+
+  const disposeDemoController = useCallback(() => {
+    if (demoControllerRef.current) {
+      demoControllerRef.current.destroy();
+      demoControllerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => disposeDemoController();
+  }, [disposeDemoController]);
 
   useEffect(() => {
     if (
@@ -134,6 +172,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }, [onAuthenticated, pendingTopic, status, view]);
 
   const openAuthView = (targetMode: 'signin' | 'signup', carriedTopic?: string) => {
+    disposeDemoController();
     const cleanTopic = carriedTopic !== undefined ? carriedTopic.trim() : pendingTopic;
     if (carriedTopic !== undefined) {
       setPendingTopic(cleanTopic);
@@ -145,6 +184,101 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     setMode(targetMode);
     setView('auth');
     setReactionNonce((n) => n + 1);
+  };
+
+  const openPrebuiltDemo = async (slug: string, fallbackLabel: string) => {
+    if (demoLoadingSlug) return;
+    setDemoLoadingSlug(slug);
+    try {
+      let bundle = demoCacheRef.current.get(slug);
+      if (!bundle) {
+        const resp = await fetch(`/demos/${slug}.json`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        bundle = (await resp.json()) as PrebuiltDemoBundle;
+        demoCacheRef.current.set(slug, bundle);
+      }
+
+      disposeDemoController();
+      const firstStep = bundle.manifest.steps?.[0];
+      const initialParams: ParamMap = {};
+      for (const [k, spec] of Object.entries(bundle.manifest.params || {})) {
+        initialParams[k] = spec.default;
+      }
+      if (firstStep?.params) {
+        Object.assign(initialParams, firstStep.params);
+      }
+
+      setActiveDemo(bundle);
+      setDemoStepId(firstStep?.id || '');
+      setDemoParams(initialParams);
+      setDemoSrcDoc(injectMirvoRuntimeSdk(bundle.html, bundle.manifest));
+      setView('demo');
+    } catch {
+      openAuthView('signup', fallbackLabel);
+    } finally {
+      setDemoLoadingSlug(null);
+    }
+  };
+
+  const handleDemoIframeLoad = useCallback(() => {
+    const iframe = demoIframeRef.current;
+    if (!iframe) return;
+    disposeDemoController();
+
+    const ctrl = new VisualHostController();
+    demoControllerRef.current = ctrl;
+
+    ctrl.onEvent((ev) => {
+      if (ev.type === 'paramChanged') {
+        setDemoParams({ ...ev.params });
+      } else if (ev.type === 'stepEntered') {
+        setDemoStepId(ev.stepId);
+        setDemoParams({ ...ev.state.params });
+      } else if (ev.type === 'ready') {
+        setDemoStepId(ev.state.stepId);
+        setDemoParams({ ...ev.state.params });
+      }
+    });
+
+    void ctrl
+      .connectToIframe(iframe)
+      .then(async (initialState) => {
+        if (demoControllerRef.current !== ctrl) return;
+        setDemoStepId(initialState.stepId);
+        setDemoParams({ ...initialState.params });
+        await ctrl.setMode('interact');
+      })
+      .catch(() => {
+        // Keep the rendered Helium SVG visible even if handshake takes longer
+      });
+  }, [disposeDemoController]);
+
+  const handleDemoParamChange = (key: string, value: number) => {
+    setDemoParams((prev) => ({ ...prev, [key]: value }));
+    void demoControllerRef.current?.setParams({ [key]: value }, 'snap');
+  };
+
+  const handleDemoStepClick = (stepId: string, stepParams?: ParamMap) => {
+    setDemoStepId(stepId);
+    if (stepParams) {
+      setDemoParams((prev) => ({ ...prev, ...stepParams }));
+    }
+    void demoControllerRef.current?.goto(stepId, { transition: 'animate' });
+  };
+
+  const handleDemoReset = () => {
+    if (!activeDemo) return;
+    const firstStep = activeDemo.manifest.steps?.[0];
+    const defaults: ParamMap = {};
+    for (const [k, spec] of Object.entries(activeDemo.manifest.params || {})) {
+      defaults[k] = spec.default;
+    }
+    if (firstStep?.params) {
+      Object.assign(defaults, firstStep.params);
+    }
+    setDemoStepId(firstStep?.id || '');
+    setDemoParams(defaults);
+    void demoControllerRef.current?.reset();
   };
 
   const handleLandingSubmit = (e?: React.FormEvent) => {
@@ -194,7 +328,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     if (pendingTopic) {
       return {
         mood: 'eureka',
-        whisperUz: `«${pendingTopic.slice(0, 42)}» mavzusini boshlash uchun kir`,
+        whisperUz: `«${pendingTopic.slice(0, 42)}» mavzusini Mirvik bilan boshlash uchun kir`,
       };
     }
     return {
@@ -433,8 +567,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const isVerifyMorphing = actionSource === 'verify' && status !== 'idle';
 
   // =========================================================================
-  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING PAGE (VARIANT 2 — DESKTOP & MOBILE)
-  // Zero login form / zero Google button on landing; clean topic handoff to Auth.
+  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING PAGE (DESKTOP & MOBILE)
+  // Single "Boshlash" button on right, 4 instant Helium 4 Medium demo pills below.
   // =========================================================================
   if (view === 'landing') {
     return (
@@ -442,7 +576,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
         className="w-full min-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-x-hidden"
         style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
       >
-        {/* Minimal Serene Top Bar */}
+        {/* Minimal Serene Top Bar (Single "Boshlash" button only) */}
         <header
           className="w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/90 backdrop-blur-md sticky top-0 z-30"
           style={{ paddingTop: 'max(6px, env(safe-area-inset-top))' }}
@@ -458,26 +592,17 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               </span>
             </a>
 
-            <div className="flex items-center gap-1.5 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => openAuthView('signin', '')}
-                className="min-h-[42px] px-3 sm:px-4 rounded-full text-[14px] font-semibold text-[#3F3F46] hover:text-[#18181B] hover:bg-[#EFECE6]/75 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-              >
-                Kirish
-              </button>
-              <button
-                type="button"
-                onClick={() => openAuthView('signup', '')}
-                className="min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-              >
-                Boshlash
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => openAuthView('signin', '')}
+              className="min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+            >
+              Boshlash
+            </button>
           </div>
         </header>
 
-        {/* Centered Calm Editorial Stage: Original 3D Mirvik -> Headline -> Tactile White Composer -> 4 Topic Pills */}
+        {/* Centered Calm Editorial Stage */}
         <main className="flex-1 w-full max-w-[740px] mx-auto px-4 sm:px-6 flex flex-col items-center justify-center py-8 sm:py-12">
           <div className="mirvo-idle-breathe mb-3 sm:mb-4">
             <div className="sm:hidden">
@@ -508,10 +633,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           </h1>
 
           {/* Tactile Pure-White Prompt Composer */}
-          <form
-            onSubmit={handleLandingSubmit}
-            className="mt-6 sm:mt-7 w-full max-w-[620px]"
-          >
+          <form onSubmit={handleLandingSubmit} className="mt-6 sm:mt-7 w-full max-w-[620px]">
             <div className="w-full rounded-[22px] sm:rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] px-4 sm:px-5 pt-4 pb-3 flex flex-col justify-between min-h-[124px] sm:min-h-[132px] transition-all">
               <label htmlFor="mirvo-landing-topic" className="sr-only">
                 Mavzuni yozing
@@ -527,7 +649,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                     handleLandingSubmit();
                   }
                 }}
-                placeholder="Mavzuni yozing — masalan, Om qonuni yoki kvadrat tenglama..."
+                placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
                 className="w-full bg-transparent text-[15.5px] sm:text-[16px] leading-[1.55] text-[#18181B] placeholder:text-[#9CA3AF] font-normal resize-none focus:outline-none"
               />
 
@@ -543,25 +665,29 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </div>
           </form>
 
-          {/* 4 Clean Topic Chips (Single centered row on Desktop, balanced 2+2 wrap on Mobile) */}
+          {/* 4 Instant Pre-Built Helium 4 Medium Simulation Pills */}
           <div
-            aria-label="Tayyor mavzular"
-            className="mt-4 sm:mt-5 w-full max-w-[348px] sm:max-w-none flex flex-wrap items-center justify-center gap-2 sm:gap-2.5"
+            aria-label="Tayyor jonli simulyatsiyalar"
+            className="mt-4 sm:mt-5 w-full max-w-[368px] sm:max-w-none flex flex-wrap items-center justify-center gap-2 sm:gap-2.5"
           >
-            {QUICK_LANDING_TOPICS.map((topic) => (
-              <button
-                key={topic}
-                type="button"
-                onClick={() => openAuthView('signup', topic)}
-                className="min-h-[40px] sm:min-h-[38px] px-4 rounded-full bg-white/85 hover:bg-white border border-[#E6E2DA] hover:border-[#BFDBFE] text-[13px] sm:text-[13.5px] font-medium text-[#3F3F46] hover:text-[#1D4ED8] shadow-[0_1px_2px_rgba(24,24,27,0.03)] transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-              >
-                {topic}
-              </button>
-            ))}
+            {QUICK_LANDING_DEMOS.map((item) => {
+              const isBusy = demoLoadingSlug === item.slug;
+              return (
+                <button
+                  key={item.slug}
+                  type="button"
+                  disabled={Boolean(demoLoadingSlug)}
+                  onClick={() => void openPrebuiltDemo(item.slug, item.label)}
+                  className="min-h-[40px] sm:min-h-[38px] px-4 rounded-full bg-white/90 hover:bg-white border border-[#E6E2DA] hover:border-[#BFDBFE] text-[13px] sm:text-[13.5px] font-medium text-[#3F3F46] hover:text-[#1D4ED8] shadow-[0_1px_2px_rgba(24,24,27,0.03)] transition-all cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                >
+                  {isBusy ? 'Ochilmoqda...' : item.label}
+                </button>
+              );
+            })}
           </div>
         </main>
 
-        {/* Quiet Grounded Footer (Explains app purpose + Google OAuth Privacy/Terms links) */}
+        {/* Quiet Grounded Footer */}
         <footer className="w-full border-t border-[#ECE8E0] mt-auto">
           <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-[12.5px] text-[#71717A] text-center sm:text-left">
             <span>
@@ -582,7 +708,182 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 2: EMAIL VERIFICATION GATE (EMAIL + PASSWORD SIGN-UPS ONLY)
+  // VIEW 2: INSTANT 0-SECOND HELIUM 4 MEDIUM INTERACTIVE DEMO STAGE (DESKTOP & MOBILE)
+  // =========================================================================
+  if (view === 'demo' && activeDemo) {
+    const paramEntries = Object.entries(activeDemo.manifest.params || {});
+    const steps = activeDemo.manifest.steps || [];
+
+    return (
+      <div
+        className="w-full h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-hidden"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        {/* Clean Demo Top Bar: Back + Title | Reset + Single Boshlash CTA */}
+        <header
+          className="shrink-0 w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/95 backdrop-blur-md z-30"
+          style={{ paddingTop: 'max(6px, env(safe-area-inset-top))' }}
+        >
+          <div className="w-full max-w-[1280px] mx-auto px-3 sm:px-6 h-13 sm:h-15 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  disposeDemoController();
+                  setView('landing');
+                }}
+                aria-label="Orqaga"
+                className="min-h-[40px] min-w-[40px] px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[13.5px] font-bold text-[#3F3F46] hover:text-[#18181B] hover:bg-[#EFECE6]/80 transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
+                <span className="hidden sm:inline">Orqaga</span>
+              </button>
+
+              <h1 className="text-[14.5px] sm:text-[16px] font-extrabold text-[#18181B] tracking-[-0.02em] truncate">
+                {activeDemo.title}
+              </h1>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDemoReset}
+                aria-label="Qayta boshlash"
+                title="Qayta boshlash"
+                className="w-9 h-9 rounded-full bg-white border border-[#E6E2DA] hover:border-[#CBD5E1] text-[#52525B] hover:text-[#18181B] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAuthView('signup', activeDemo.topic)}
+                className="min-h-[38px] sm:min-h-[40px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] font-bold transition-colors cursor-pointer"
+              >
+                Boshlash
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Full-Bleed Responsive Helium 4 Medium Interactive Canvas */}
+        <section className="flex-1 min-h-0 w-full relative bg-[#FAF8F5] overflow-hidden">
+          <iframe
+            key={activeDemo.slug}
+            ref={demoIframeRef}
+            title={activeDemo.title}
+            sandbox="allow-scripts"
+            srcDoc={demoSrcDoc}
+            onLoad={handleDemoIframeLoad}
+            className="w-full h-full border-0 block bg-[#FAF8F5]"
+          />
+        </section>
+
+        {/* Desktop & Mobile Adaptive Interactive Controls Dock (2-Way Synced with Helium Runtime) */}
+        <footer className="shrink-0 w-full border-t border-[#ECE8E0] bg-white/95 backdrop-blur-md">
+          <div className="w-full max-w-[1160px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 space-y-2.5">
+            {/* Step Switcher Pills (Scrollable single strip on Mobile, centered on Desktop) */}
+            {steps.length > 0 && (
+              <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-center sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto mirvo-no-scrollbar">
+                {steps.map((st) => {
+                  const active = demoStepId === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handleDemoStepClick(st.id, st.params)}
+                      className={`min-h-[34px] px-3 rounded-full text-[12px] sm:text-[12.5px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-[#FAF8F5] text-[#3F3F46] border border-[#E7E3DB] hover:border-[#BFDBFE] hover:text-[#1D4ED8]'
+                      }`}
+                    >
+                      {st.titleUz}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 2-Way Live Parameter Sliders & Toggles (Thumb-Friendly on Mobile, Neat Row on Desktop) */}
+            {paramEntries.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4 items-center">
+                {paramEntries.map(([key, spec]) => {
+                  const rawVal = demoParams[key] ?? spec.default;
+                  if (isBinaryParam(spec)) {
+                    const isOn = Number(rawVal) >= 0.5;
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0]"
+                      >
+                        <span className="text-[12.5px] font-bold text-[#3F3F46] truncate">
+                          {spec.labelUz}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          onClick={() => handleDemoParamChange(key, isOn ? 0 : 1)}
+                          className={`min-h-[32px] px-3 rounded-full text-[12px] font-bold transition-colors cursor-pointer shrink-0 ${
+                            isOn
+                              ? 'bg-[#2563EB] text-white'
+                              : 'bg-white text-[#52525B] border border-[#DDD8CE]'
+                          }`}
+                        >
+                          {isOn ? 'Yoqilgan' : 'O‘chiq'}
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  const displayVal = Number.isInteger(spec.step)
+                    ? String(Math.round(Number(rawVal)))
+                    : Number(rawVal).toFixed(1);
+
+                  return (
+                    <div
+                      key={key}
+                      className="px-3 py-1.5 rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0]"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label
+                          htmlFor={`demo-param-${key}`}
+                          className="text-[12px] font-bold text-[#3F3F46] truncate"
+                        >
+                          {spec.labelUz}
+                        </label>
+                        <span
+                          className="text-[12px] font-bold text-[#2563EB] tabular-nums shrink-0"
+                          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                        >
+                          {displayVal}
+                          {spec.unit ? ` ${spec.unit}` : ''}
+                        </span>
+                      </div>
+                      <input
+                        id={`demo-param-${key}`}
+                        type="range"
+                        min={spec.min}
+                        max={spec.max}
+                        step={spec.step}
+                        value={Number(rawVal)}
+                        onChange={(e) => handleDemoParamChange(key, Number(e.target.value))}
+                        className="w-full h-2 accent-[#2563EB] cursor-pointer"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // VIEW 3: EMAIL VERIFICATION GATE (EMAIL + PASSWORD SIGN-UPS ONLY)
   // =========================================================================
   if (view === 'verify') {
     const verifyMood: MirvikMood =
@@ -709,7 +1010,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 3: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
+  // VIEW 4: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
   // =========================================================================
   return (
     <div
