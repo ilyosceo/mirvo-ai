@@ -1455,9 +1455,12 @@ export const App: React.FC = () => {
       return (
         <MirvikGlassAuth
           pendingVerificationUser={needsEmailVerification ? authUser : null}
-          onAuthenticated={(loggedInUser) => {
+          onAuthenticated={(loggedInUser, initialTopic) => {
             setAuthUser(loggedInUser);
             setAuthGateOpen(false);
+            if (initialTopic && initialTopic.trim()) {
+              setInputValue(initialTopic.trim().slice(0, MAX_TOPIC_INPUT_CHARS));
+            }
             if (loggedInUser.isAnonymous || isMirvoEmailVerified(loggedInUser)) {
               void syncMirvoUserProfile(loggedInUser).then((prof) => {
                 if (prof) setUserProfile(prof);
@@ -1484,7 +1487,7 @@ export const App: React.FC = () => {
       <main className="mirvo-root mirvo-entry-shell relative w-full flex flex-col overflow-x-hidden">
         {/* Clean Full-Width Electric STEM Top Navigation Bar (M+V Cobalt Logo Left + Compact Profile Right) */}
         <header
-          className="relative z-20 w-full border-b border-[#0F172A]/[0.06] bg-[#F8FAFC]/80 backdrop-blur-md"
+          className="relative z-20 w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/88 backdrop-blur-md"
           style={{
             paddingTop: 'max(10px, env(safe-area-inset-top))',
           }}
