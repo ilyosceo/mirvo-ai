@@ -74,7 +74,7 @@ const STARTER_TOPICS = [
   {
     id: 'starter-calc',
     demoSlug: 'hosila-integral',
-    title: 'Hosila va integral',
+    title: 'Hosila va integral farqi',
     prompt: 'Hosila va integral farqi',
   },
   {
@@ -86,13 +86,13 @@ const STARTER_TOPICS = [
   {
     id: 'starter-galileo',
     demoSlug: 'galiley-erkin-tushish',
-    title: 'Galiley: temir vs pat',
-    prompt: 'Galiley: 10 kg temir va qush pati',
+    title: 'Galiley erkin tushish tajribasi',
+    prompt: 'Galiley erkin tushish tajribasi',
   },
   {
     id: 'starter-trig',
     demoSlug: 'trigonometriya-sodda',
-    title: 'Trigonometriya',
+    title: 'Trigonometriya: narvon va burchak',
     prompt: 'Trigonometriya aslida juda sodda',
   },
 ] as const;
@@ -420,6 +420,9 @@ export const App: React.FC = () => {
   const [authGateOpen, setAuthGateOpen] = useState<boolean>(false);
   const [userProfile, setUserProfile] = useState<MirvoUserProfile | null>(null);
   const [recentLessons, setRecentLessons] = useState<SavedMirvoLesson[]>([]);
+  const [starterDemoPreviews, setStarterDemoPreviews] = useState<
+    Record<string, { title: string; html: string; manifest: MirvoBundleManifest }>
+  >({});
   const [googleLinkNotice, setGoogleLinkNotice] = useState<string>('');
   const [googleLinking, setGoogleLinking] = useState<boolean>(false);
   const authInitializedRef = useRef<boolean>(false);
@@ -577,6 +580,40 @@ export const App: React.FC = () => {
     });
 
     return () => unsubAuth();
+  }, []);
+
+  // Preload 1st-frame visual previews for the 4 flagship starter simulations
+  useEffect(() => {
+    let alive = true;
+    void Promise.allSettled(
+      STARTER_TOPICS.map(async (st) => {
+        const resp = await fetch(`/demos/${st.demoSlug}.json`);
+        if (!resp.ok) return null;
+        return (await resp.json()) as {
+          slug: string;
+          title: string;
+          html: string;
+          manifest: MirvoBundleManifest;
+        };
+      })
+    ).then((results) => {
+      if (!alive) return;
+      const map: Record<string, { title: string; html: string; manifest: MirvoBundleManifest }> =
+        {};
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value?.slug && r.value?.html && r.value?.manifest) {
+          map[r.value.slug] = {
+            title: r.value.title,
+            html: r.value.html,
+            manifest: r.value.manifest,
+          };
+        }
+      }
+      if (Object.keys(map).length > 0) setStarterDemoPreviews(map);
+    });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   // Strict 15-minute lesson countdown + continuous GPU keep-alive (`18s` < `30s` Modal scaledown_window):
@@ -1763,30 +1800,42 @@ export const App: React.FC = () => {
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
-                {STARTER_TOPICS.map((starter) => (
-                  <button
-                    key={starter.id}
-                    type="button"
-                    onClick={() => {
-                      setInputValue(starter.prompt);
-                      void handleOpenPrebuiltStarter(starter.demoSlug, starter.prompt);
-                    }}
-                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/40 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.1)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
-                  >
-                    <div>
-                      <div className="w-9 h-9 rounded-[11px] bg-[#EFF6FF] flex items-center justify-center mb-3 group-hover:bg-[#DBEAFE] transition-colors">
-                        {renderTopicCategoryIcon(starter.title)}
+                {STARTER_TOPICS.map((starter) => {
+                  const preview = starterDemoPreviews[starter.demoSlug];
+                  const cardTitle = preview?.title || starter.title;
+                  return (
+                    <button
+                      key={starter.id}
+                      type="button"
+                      onClick={() => {
+                        setInputValue(starter.prompt);
+                        void handleOpenPrebuiltStarter(starter.demoSlug, starter.prompt);
+                      }}
+                      className="group text-left p-2.5 sm:p-3 rounded-[20px] sm:rounded-[22px] bg-white hover:bg-[#FCFDFE] border border-[#ECE8E0] hover:border-[#2563EB]/45 shadow-[0_6px_18px_rgba(24,24,27,0.04)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.12)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
+                    >
+                      <div className="w-full">
+                        {preview ? (
+                          <SavedSimulationThumbnail
+                            html={preview.html}
+                            manifest={preview.manifest}
+                            title={cardTitle}
+                          />
+                        ) : (
+                          <div className="w-full aspect-[12/7] rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0] flex items-center justify-center mb-3">
+                            {renderTopicCategoryIcon(cardTitle)}
+                          </div>
+                        )}
+                        <h2 className="px-0.5 text-[13.5px] sm:text-[14.5px] font-extrabold text-[#18181B] leading-[1.28] line-clamp-2 break-words">
+                          {cardTitle}
+                        </h2>
                       </div>
-                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2">
-                        {starter.title}
-                      </h2>
-                    </div>
-                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
-                      <span>Sinab ko‘rish</span>
-                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                    </div>
-                  </button>
-                ))}
+                      <div className="mt-2.5 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
+                        <span>Sinab ko‘rish</span>
+                        <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

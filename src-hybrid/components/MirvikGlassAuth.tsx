@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowUp, Check, Eye, EyeOff, Mail, RotateCcw } from 'lucide-react';
-import type { MirvoBundleManifest, ParamMap } from '../mirvo-runtime/protocol';
+import { ArrowLeft, ArrowRight, ArrowUp, Check, Eye, EyeOff, Mail, RotateCcw } from 'lucide-react';
+import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import { injectMirvoRuntimeSdk } from '../mirvo-runtime/runtimeSdkInline';
 import { VisualHostController } from '../mirvo-runtime/VisualHostController';
 import type { MirvikMood } from '../types/board';
@@ -29,7 +29,6 @@ type ActiveActionSource = 'google' | 'email' | 'link' | 'verify' | null;
 
 interface PrebuiltDemoBundle {
   slug: string;
-  shortTitle: string;
   topic: string;
   userContext: string;
   title: string;
@@ -45,11 +44,87 @@ const LINKABLE_AUTH_ERROR_CODES = new Set([
 ]);
 
 const QUICK_LANDING_DEMOS = [
-  { slug: 'hosila-integral', label: 'Hosila va integral' },
-  { slug: 'arximed-kuchi', label: 'Arximed kuchi' },
-  { slug: 'galiley-erkin-tushish', label: 'Galiley: temir vs pat' },
-  { slug: 'trigonometriya-sodda', label: 'Trigonometriya' },
+  { slug: 'hosila-integral', fallbackTitle: 'Hosila va integral farqi' },
+  { slug: 'arximed-kuchi', fallbackTitle: 'Arximed kuchi' },
+  { slug: 'galiley-erkin-tushish', fallbackTitle: 'Galiley erkin tushish tajribasi' },
+  { slug: 'trigonometriya-sodda', fallbackTitle: 'Trigonometriya: narvon va burchak' },
 ] as const;
+
+function buildDemoThumbSrcDoc(rawHtml: string, manifest: MirvoBundleManifest): string {
+  const withSdk = injectMirvoRuntimeSdk(rawHtml, manifest);
+  const freezeShim = `<script id="mirvo-thumb-freeze">(function(){var n=0,r=window.requestAnimationFrame;window.requestAnimationFrame=function(cb){if(++n<=4&&r){return r(cb);}return 0;};window.setInterval=function(){return 0;};})();</script><style id="mirvo-thumb-style">html,body{background:#FAF8F5!important;overflow:hidden!important;pointer-events:none!important;margin:0!important;padding:0!important;width:1200px!important;height:700px!important;}</style>`;
+  if (/<head[^>]*>/i.test(withSdk)) {
+    return withSdk.replace(/<head[^>]*>/i, (m) => `${m}\n${freezeShim}`);
+  }
+  return `${freezeShim}\n${withSdk}`;
+}
+
+const DemoPreviewThumbnail: React.FC<{
+  html?: string;
+  manifest?: MirvoBundleManifest;
+  title: string;
+}> = React.memo(({ html, manifest, title }) => {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [scale, setScale] = useState<number>(0.18);
+  const [loaded, setLoaded] = useState<boolean>(false);
+
+  const thumbSrcDoc = useMemo(() => {
+    if (!html || !manifest || html.trim().length < 120) return '';
+    try {
+      return buildDemoThumbSrcDoc(html, manifest);
+    } catch {
+      return '';
+    }
+  }, [html, manifest]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const syncScale = () => {
+      const w = el.clientWidth;
+      if (w > 0) setScale(w / 1200);
+    };
+    syncScale();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncScale);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncScale);
+    return () => window.removeEventListener('resize', syncScale);
+  }, []);
+
+  return (
+    <div
+      ref={wrapRef}
+      aria-hidden="true"
+      className="relative w-full aspect-[12/7] rounded-[13px] bg-[#FAF8F5] border border-[#ECE8E0] overflow-hidden mb-3 shrink-0"
+    >
+      {(!thumbSrcDoc || !loaded) && (
+        <div className="absolute inset-0 bg-gradient-to-br from-[#FAF8F5] to-[#F1EFEA] animate-pulse" />
+      )}
+      {thumbSrcDoc && (
+        <iframe
+          title={`${title} ko‘rinishi`}
+          sandbox="allow-scripts"
+          loading="lazy"
+          tabIndex={-1}
+          srcDoc={thumbSrcDoc}
+          onLoad={() => setLoaded(true)}
+          className={`absolute top-0 left-0 border-0 pointer-events-none select-none transition-opacity duration-300 ${
+            loaded ? 'opacity-100' : 'opacity-0'
+          }`}
+          style={{
+            width: '1200px',
+            height: '700px',
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+          }}
+        />
+      )}
+    </div>
+  );
+});
 
 function computePasswordStrength(pw: string): number {
   if (!pw) return 0;
@@ -59,10 +134,6 @@ function computePasswordStrength(pw: string): number {
   if (pw.length >= 9 || /[0-9]/.test(pw)) score += 1;
   if (pw.length >= 11 && /[A-Z]/.test(pw) && /[^A-Za-z0-9]/.test(pw)) score += 1;
   return Math.min(4, Math.max(1, score));
-}
-
-function isBinaryParam(spec: { min: number; max: number; step: number }): boolean {
-  return spec.min === 0 && spec.max === 1 && spec.step === 1;
 }
 
 export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
@@ -92,15 +163,14 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
   const [reactionNonce, setReactionNonce] = useState<number>(1);
 
-  // Instant 0-second Helium 4 Medium Demo Viewer State
+  // Preloaded 4 Real Helium 4 Medium Preview Cards + Clean Full-Bleed Demo Stage
+  const [demoBundles, setDemoBundles] = useState<Record<string, PrebuiltDemoBundle>>({});
   const [activeDemo, setActiveDemo] = useState<PrebuiltDemoBundle | null>(null);
   const [demoSrcDoc, setDemoSrcDoc] = useState<string>('');
-  const [demoLoadingSlug, setDemoLoadingSlug] = useState<string | null>(null);
-  const [demoStepId, setDemoStepId] = useState<string>('');
-  const [demoParams, setDemoParams] = useState<ParamMap>({});
+  const [demoTouched, setDemoTouched] = useState<boolean>(false);
+  const [demoMirvikMood, setDemoMirvikMood] = useState<MirvikMood>('friendly');
   const demoIframeRef = useRef<HTMLIFrameElement | null>(null);
   const demoControllerRef = useRef<VisualHostController | null>(null);
-  const demoCacheRef = useRef<Map<string, PrebuiltDemoBundle>>(new Map());
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
 
@@ -114,6 +184,32 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   useEffect(() => {
     return () => disposeDemoController();
   }, [disposeDemoController]);
+
+  // Preload all 4 Helium 4 Medium bundles lazily for instant live 1st-frame thumbnails & 0s launch
+  useEffect(() => {
+    let alive = true;
+    void Promise.allSettled(
+      QUICK_LANDING_DEMOS.map(async (item) => {
+        const resp = await fetch(`/demos/${item.slug}.json`);
+        if (!resp.ok) return null;
+        return (await resp.json()) as PrebuiltDemoBundle;
+      })
+    ).then((results) => {
+      if (!alive) return;
+      const map: Record<string, PrebuiltDemoBundle> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value?.slug && r.value?.html && r.value?.manifest) {
+          map[r.value.slug] = r.value;
+        }
+      }
+      if (Object.keys(map).length > 0) {
+        setDemoBundles(map);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (
@@ -186,37 +282,24 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     setReactionNonce((n) => n + 1);
   };
 
-  const openPrebuiltDemo = async (slug: string, fallbackLabel: string) => {
-    if (demoLoadingSlug) return;
-    setDemoLoadingSlug(slug);
+  const openPrebuiltDemo = async (slug: string, fallbackTitle: string) => {
     try {
-      let bundle = demoCacheRef.current.get(slug);
+      let bundle: PrebuiltDemoBundle | undefined = demoBundles[slug];
       if (!bundle) {
         const resp = await fetch(`/demos/${slug}.json`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         bundle = (await resp.json()) as PrebuiltDemoBundle;
-        demoCacheRef.current.set(slug, bundle);
+        setDemoBundles((prev) => ({ ...prev, [slug]: bundle! }));
       }
-
       disposeDemoController();
-      const firstStep = bundle.manifest.steps?.[0];
-      const initialParams: ParamMap = {};
-      for (const [k, spec] of Object.entries(bundle.manifest.params || {})) {
-        initialParams[k] = spec.default;
-      }
-      if (firstStep?.params) {
-        Object.assign(initialParams, firstStep.params);
-      }
-
       setActiveDemo(bundle);
-      setDemoStepId(firstStep?.id || '');
-      setDemoParams(initialParams);
+      setDemoTouched(false);
+      setDemoMirvikMood('friendly');
       setDemoSrcDoc(injectMirvoRuntimeSdk(bundle.html, bundle.manifest));
       setView('demo');
+      setReactionNonce((n) => n + 1);
     } catch {
-      openAuthView('signup', fallbackLabel);
-    } finally {
-      setDemoLoadingSlug(null);
+      openAuthView('signup', fallbackTitle);
     }
   };
 
@@ -229,55 +312,28 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     demoControllerRef.current = ctrl;
 
     ctrl.onEvent((ev) => {
-      if (ev.type === 'paramChanged') {
-        setDemoParams({ ...ev.params });
-      } else if (ev.type === 'stepEntered') {
-        setDemoStepId(ev.stepId);
-        setDemoParams({ ...ev.state.params });
-      } else if (ev.type === 'ready') {
-        setDemoStepId(ev.state.stepId);
-        setDemoParams({ ...ev.state.params });
+      if (ev.type === 'paramChanged' && ev.by === 'user') {
+        setDemoTouched(true);
+        setDemoMirvikMood('celebrate');
+        setReactionNonce((n) => n + 1);
       }
     });
 
     void ctrl
       .connectToIframe(iframe)
-      .then(async (initialState) => {
+      .then(async () => {
         if (demoControllerRef.current !== ctrl) return;
-        setDemoStepId(initialState.stepId);
-        setDemoParams({ ...initialState.params });
         await ctrl.setMode('interact');
       })
       .catch(() => {
-        // Keep the rendered Helium SVG visible even if handshake takes longer
+        // Keep the rendered Helium SVG visible cleanly
       });
   }, [disposeDemoController]);
 
-  const handleDemoParamChange = (key: string, value: number) => {
-    setDemoParams((prev) => ({ ...prev, [key]: value }));
-    void demoControllerRef.current?.setParams({ [key]: value }, 'snap');
-  };
-
-  const handleDemoStepClick = (stepId: string, stepParams?: ParamMap) => {
-    setDemoStepId(stepId);
-    if (stepParams) {
-      setDemoParams((prev) => ({ ...prev, ...stepParams }));
-    }
-    void demoControllerRef.current?.goto(stepId, { transition: 'animate' });
-  };
-
   const handleDemoReset = () => {
-    if (!activeDemo) return;
-    const firstStep = activeDemo.manifest.steps?.[0];
-    const defaults: ParamMap = {};
-    for (const [k, spec] of Object.entries(activeDemo.manifest.params || {})) {
-      defaults[k] = spec.default;
-    }
-    if (firstStep?.params) {
-      Object.assign(defaults, firstStep.params);
-    }
-    setDemoStepId(firstStep?.id || '');
-    setDemoParams(defaults);
+    setDemoTouched(false);
+    setDemoMirvikMood('friendly');
+    setReactionNonce((n) => n + 1);
     void demoControllerRef.current?.reset();
   };
 
@@ -567,8 +623,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const isVerifyMorphing = actionSource === 'verify' && status !== 'idle';
 
   // =========================================================================
-  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING PAGE (DESKTOP & MOBILE)
-  // Single "Boshlash" button on right, 4 instant Helium 4 Medium demo pills below.
+  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING + 4 LIVE ILLUSTRATED PREVIEW CARDS
   // =========================================================================
   if (view === 'landing') {
     return (
@@ -602,8 +657,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           </div>
         </header>
 
-        {/* Centered Calm Editorial Stage */}
-        <main className="flex-1 w-full max-w-[740px] mx-auto px-4 sm:px-6 flex flex-col items-center justify-center py-8 sm:py-12">
+        {/* Centered Calm Editorial Stage + 4 Live Illustrated Helium 4 Medium Cards Below */}
+        <main className="flex-1 w-full max-w-[1080px] mx-auto px-4 sm:px-8 flex flex-col items-center justify-center pt-7 sm:pt-11 pb-10 sm:pb-14">
           <div className="mirvo-idle-breathe mb-3 sm:mb-4">
             <div className="sm:hidden">
               <MirvikMascot
@@ -611,7 +666,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                 reactionNonce={reactionNonce}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={96}
+                size={88}
               />
             </div>
             <div className="hidden sm:block">
@@ -620,21 +675,21 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                 reactionNonce={reactionNonce}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={112}
+                size={104}
               />
             </div>
           </div>
 
           <h1
             className="text-center font-extrabold text-[#18181B] tracking-[-0.03em] leading-[1.12] text-balance"
-            style={{ fontSize: 'clamp(1.75rem, 3.6vw, 2.75rem)' }}
+            style={{ fontSize: 'clamp(1.7rem, 3.5vw, 2.65rem)' }}
           >
             Bugun nimani jonli tushunamiz?
           </h1>
 
           {/* Tactile Pure-White Prompt Composer */}
-          <form onSubmit={handleLandingSubmit} className="mt-6 sm:mt-7 w-full max-w-[620px]">
-            <div className="w-full rounded-[22px] sm:rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] px-4 sm:px-5 pt-4 pb-3 flex flex-col justify-between min-h-[124px] sm:min-h-[132px] transition-all">
+          <form onSubmit={handleLandingSubmit} className="mt-5 sm:mt-6 w-full max-w-[620px]">
+            <div className="w-full rounded-[22px] sm:rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] px-4 sm:px-5 pt-4 pb-3 flex flex-col justify-between min-h-[116px] sm:min-h-[124px] transition-all">
               <label htmlFor="mirvo-landing-topic" className="sr-only">
                 Mavzuni yozing
               </label>
@@ -665,26 +720,45 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </div>
           </form>
 
-          {/* 4 Instant Pre-Built Helium 4 Medium Simulation Pills */}
-          <div
-            aria-label="Tayyor jonli simulyatsiyalar"
-            className="mt-4 sm:mt-5 w-full max-w-[368px] sm:max-w-none flex flex-wrap items-center justify-center gap-2 sm:gap-2.5"
+          {/* 4 Live 1st-Frame Visual Preview Cards of Real Helium 4 Medium Simulations */}
+          <section
+            aria-label="Tayyor jonli simulyatsiya namunalari"
+            className="mt-8 sm:mt-11 w-full"
           >
-            {QUICK_LANDING_DEMOS.map((item) => {
-              const isBusy = demoLoadingSlug === item.slug;
-              return (
-                <button
-                  key={item.slug}
-                  type="button"
-                  disabled={Boolean(demoLoadingSlug)}
-                  onClick={() => void openPrebuiltDemo(item.slug, item.label)}
-                  className="min-h-[40px] sm:min-h-[38px] px-4 rounded-full bg-white/90 hover:bg-white border border-[#E6E2DA] hover:border-[#BFDBFE] text-[13px] sm:text-[13.5px] font-medium text-[#3F3F46] hover:text-[#1D4ED8] shadow-[0_1px_2px_rgba(24,24,27,0.03)] transition-all cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                >
-                  {isBusy ? 'Ochilmoqda...' : item.label}
-                </button>
-              );
-            })}
-          </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              {QUICK_LANDING_DEMOS.map((item) => {
+                const bundle = demoBundles[item.slug];
+                const title = bundle?.title || item.fallbackTitle;
+                return (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    onClick={() => void openPrebuiltDemo(item.slug, title)}
+                    className="group text-left p-2.5 sm:p-3 rounded-[20px] sm:rounded-[22px] bg-white border border-[#ECE8E0] hover:border-[#2563EB]/45 shadow-[0_8px_22px_-12px_rgba(24,24,27,0.08)] hover:shadow-[0_14px_30px_-10px_rgba(37,99,235,0.16)] hover:-translate-y-0.5 active:scale-[0.985] transition-all cursor-pointer flex flex-col justify-between"
+                  >
+                    <div className="w-full">
+                      <DemoPreviewThumbnail
+                        html={bundle?.html}
+                        manifest={bundle?.manifest}
+                        title={title}
+                      />
+                      <h2 className="px-1 text-[13.5px] sm:text-[15px] font-extrabold text-[#18181B] leading-[1.28] line-clamp-2 break-words">
+                        {title}
+                      </h2>
+                    </div>
+
+                    <div className="mt-2.5 px-1 pb-0.5 inline-flex items-center gap-1 text-[12px] sm:text-[13px] font-bold text-[#2563EB]">
+                      <span>Sinab ko‘rish</span>
+                      <ArrowRight
+                        className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         </main>
 
         {/* Quiet Grounded Footer */}
@@ -708,66 +782,16 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 2: INSTANT 0-SECOND HELIUM 4 MEDIUM INTERACTIVE DEMO STAGE (DESKTOP & MOBILE)
+  // VIEW 2: PURE FULL-BLEED MIRVO DEMO STAGE WITH MIRVIK (ZERO HTML SLIDERS!)
   // =========================================================================
   if (view === 'demo' && activeDemo) {
-    const paramEntries = Object.entries(activeDemo.manifest.params || {});
-    const steps = activeDemo.manifest.steps || [];
-
     return (
       <div
-        className="w-full h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-hidden"
+        className="w-full h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-hidden relative"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        {/* Clean Demo Top Bar: Back + Title | Reset + Single Boshlash CTA */}
-        <header
-          className="shrink-0 w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/95 backdrop-blur-md z-30"
-          style={{ paddingTop: 'max(6px, env(safe-area-inset-top))' }}
-        >
-          <div className="w-full max-w-[1280px] mx-auto px-3 sm:px-6 h-13 sm:h-15 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  disposeDemoController();
-                  setView('landing');
-                }}
-                aria-label="Orqaga"
-                className="min-h-[40px] min-w-[40px] px-2.5 rounded-full inline-flex items-center justify-center gap-1.5 text-[13.5px] font-bold text-[#3F3F46] hover:text-[#18181B] hover:bg-[#EFECE6]/80 transition-colors cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
-                <span className="hidden sm:inline">Orqaga</span>
-              </button>
-
-              <h1 className="text-[14.5px] sm:text-[16px] font-extrabold text-[#18181B] tracking-[-0.02em] truncate">
-                {activeDemo.title}
-              </h1>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleDemoReset}
-                aria-label="Qayta boshlash"
-                title="Qayta boshlash"
-                className="w-9 h-9 rounded-full bg-white border border-[#E6E2DA] hover:border-[#CBD5E1] text-[#52525B] hover:text-[#18181B] flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              >
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAuthView('signup', activeDemo.topic)}
-                className="min-h-[38px] sm:min-h-[40px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] font-bold transition-colors cursor-pointer"
-              >
-                Boshlash
-              </button>
-            </div>
-          </div>
-        </header>
-
-        {/* Full-Bleed Responsive Helium 4 Medium Interactive Canvas */}
-        <section className="flex-1 min-h-0 w-full relative bg-[#FAF8F5] overflow-hidden">
+        {/* Full-Bleed Unobstructed Real Helium 4 Medium Stage */}
+        <section className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#FAF8F5]">
           <iframe
             key={activeDemo.slug}
             ref={demoIframeRef}
@@ -777,105 +801,81 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             onLoad={handleDemoIframeLoad}
             className="w-full h-full border-0 block bg-[#FAF8F5]"
           />
+
+          {/* Floating Clean Top Controls (Exact Native Mirvo Stage Feel) */}
+          <header
+            className="pointer-events-none absolute z-40 inset-x-0 flex items-center justify-between gap-2 px-3 sm:px-5"
+            style={{ top: 'max(10px, env(safe-area-inset-top))' }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  disposeDemoController();
+                  setView('landing');
+                }}
+                aria-label="Orqaga"
+                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white border border-[#E7E3DB] text-[#18181B] flex items-center justify-center shadow-[0_4px_16px_rgba(24,24,27,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
+              </button>
+
+              <div className="pointer-events-auto h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/95 backdrop-blur-md border border-[#E7E3DB] shadow-[0_4px_16px_rgba(24,24,27,0.06)] inline-flex items-center min-w-0">
+                <span className="text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#18181B] truncate max-w-[46vw] sm:max-w-[360px]">
+                  {activeDemo.title}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleDemoReset}
+                aria-label="Qayta boshlash"
+                title="Qayta boshlash"
+                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white border border-[#E7E3DB] text-[#52525B] hover:text-[#18181B] flex items-center justify-center shadow-[0_4px_16px_rgba(24,24,27,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAuthView('signup', activeDemo.topic)}
+                className="pointer-events-auto min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] sm:text-[14px] font-bold shadow-[0_4px_16px_rgba(30,58,138,0.22)] transition-colors cursor-pointer"
+              >
+                Boshlash
+              </button>
+            </div>
+          </header>
         </section>
 
-        {/* Desktop & Mobile Adaptive Interactive Controls Dock (2-Way Synced with Helium Runtime) */}
-        <footer className="shrink-0 w-full border-t border-[#ECE8E0] bg-white/95 backdrop-blur-md">
-          <div className="w-full max-w-[1160px] mx-auto px-3 sm:px-6 py-2.5 sm:py-3 space-y-2.5">
-            {/* Step Switcher Pills (Scrollable single strip on Mobile, centered on Desktop) */}
-            {steps.length > 0 && (
-              <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-center sm:justify-center gap-1.5 sm:gap-2 overflow-x-auto mirvo-no-scrollbar">
-                {steps.map((st) => {
-                  const active = demoStepId === st.id;
-                  return (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => handleDemoStepClick(st.id, st.params)}
-                      className={`min-h-[34px] px-3 rounded-full text-[12px] sm:text-[12.5px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#2563EB] text-white'
-                          : 'bg-[#FAF8F5] text-[#3F3F46] border border-[#E7E3DB] hover:border-[#BFDBFE] hover:text-[#1D4ED8]'
-                      }`}
-                    >
-                      {st.titleUz}
-                    </button>
-                  );
-                })}
+        {/* Clean Mirvik Bottom Stage Bar (Matches Real Mirvo Lesson Screen — Zero Sliders!) */}
+        <footer
+          className="shrink-0 w-full px-4 sm:px-8 pt-1.5 bg-[#FAF8F5] border-t border-[#ECE8E0]/80"
+          style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
+        >
+          <div className="mx-auto w-full max-w-[680px] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="shrink-0">
+                <MirvikMascot
+                  mood={demoMirvikMood}
+                  reactionNonce={reactionNonce}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={52}
+                />
               </div>
-            )}
-
-            {/* 2-Way Live Parameter Sliders & Toggles (Thumb-Friendly on Mobile, Neat Row on Desktop) */}
-            {paramEntries.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-4 items-center">
-                {paramEntries.map(([key, spec]) => {
-                  const rawVal = demoParams[key] ?? spec.default;
-                  if (isBinaryParam(spec)) {
-                    const isOn = Number(rawVal) >= 0.5;
-                    return (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between gap-3 px-3 py-1.5 rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0]"
-                      >
-                        <span className="text-[12.5px] font-bold text-[#3F3F46] truncate">
-                          {spec.labelUz}
-                        </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={isOn}
-                          onClick={() => handleDemoParamChange(key, isOn ? 0 : 1)}
-                          className={`min-h-[32px] px-3 rounded-full text-[12px] font-bold transition-colors cursor-pointer shrink-0 ${
-                            isOn
-                              ? 'bg-[#2563EB] text-white'
-                              : 'bg-white text-[#52525B] border border-[#DDD8CE]'
-                          }`}
-                        >
-                          {isOn ? 'Yoqilgan' : 'O‘chiq'}
-                        </button>
-                      </div>
-                    );
-                  }
-
-                  const displayVal = Number.isInteger(spec.step)
-                    ? String(Math.round(Number(rawVal)))
-                    : Number(rawVal).toFixed(1);
-
-                  return (
-                    <div
-                      key={key}
-                      className="px-3 py-1.5 rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0]"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <label
-                          htmlFor={`demo-param-${key}`}
-                          className="text-[12px] font-bold text-[#3F3F46] truncate"
-                        >
-                          {spec.labelUz}
-                        </label>
-                        <span
-                          className="text-[12px] font-bold text-[#2563EB] tabular-nums shrink-0"
-                          style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-                        >
-                          {displayVal}
-                          {spec.unit ? ` ${spec.unit}` : ''}
-                        </span>
-                      </div>
-                      <input
-                        id={`demo-param-${key}`}
-                        type="range"
-                        min={spec.min}
-                        max={spec.max}
-                        step={spec.step}
-                        value={Number(rawVal)}
-                        onChange={(e) => handleDemoParamChange(key, Number(e.target.value))}
-                        className="w-full h-2 accent-[#2563EB] cursor-pointer"
-                      />
-                    </div>
-                  );
-                })}
+              <div className="min-w-0">
+                <span className="block text-[10.5px] font-extrabold uppercase tracking-[0.07em] text-[#2563EB]">
+                  Mirvik
+                </span>
+                <p className="text-[13px] sm:text-[14px] font-semibold text-[#18181B] leading-snug">
+                  {demoTouched
+                    ? 'Ajoyib! Ovoz bilan savol berish uchun Boshlash ni bos.'
+                    : 'Ekrandagi elementlarni qo‘ling bilan surib sinab ko‘r!'}
+                </p>
               </div>
-            )}
+            </div>
           </div>
         </footer>
       </div>
