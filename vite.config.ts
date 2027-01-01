@@ -53,26 +53,26 @@ export default defineConfig({
         short_name: 'Mirvo',
         description:
           "Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya qurib jonli o‘zbekcha ovozda tushuntiradi.",
-        theme_color: '#FAF8F5',
-        background_color: '#FAF8F5',
+        theme_color: '#F8FAFC',
+        background_color: '#F8FAFC',
         display: 'standalone',
         start_url: '/',
         scope: '/',
         icons: [
           {
-            src: '/pwa-192x192.png?v=3',
+            src: '/pwa-192x192.png?v=4',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-512x512.png?v=3',
+            src: '/pwa-512x512.png?v=4',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-maskable-512x512.png?v=3',
+            src: '/pwa-maskable-512x512.png?v=4',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

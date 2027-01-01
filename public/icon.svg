@@ -1,30 +1,25 @@
 <svg width="512" height="512" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="mirvoTealBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2DD4BF" />
-      <stop offset="46%" stop-color="#0D9488" />
-      <stop offset="100%" stop-color="#0F6B64" />
-    </linearGradient>
-    <radialGradient id="mirvoSparkGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(42.5 19.5) scale(10.5)">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98" />
-      <stop offset="42%" stop-color="#CCFBF1" stop-opacity="0.48" />
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="mirvoWaveStroke" x1="11" y1="44" x2="53" y2="19" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E6FFFA" stop-opacity="0.82" />
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="1" />
-      <stop offset="100%" stop-color="#E6FFFA" stop-opacity="0.86" />
+    <linearGradient id="mirvoCobaltBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6" />
+      <stop offset="50%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1D4ED8" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#mirvoTealBg)" />
-  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.75" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.2" />
+  <rect x="2" y="2" width="60" height="60" rx="16.5" fill="url(#mirvoCobaltBg)" />
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.75" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.3" />
   <path
-    d="M11 44.5 C15 44.5 16.5 19.5 21.5 19.5 C26.5 19.5 27.2 44.5 32 44.5 C36.8 44.5 37.5 19.5 42.5 19.5 C47.5 19.5 49 44.5 53 44.5"
-    stroke="url(#mirvoWaveStroke)"
-    stroke-width="3.6"
-    stroke-linecap="round"
+    d="M24.2 18.2 H29.9 L17.0 45.8 H11.3 Z"
+    fill="#FFFFFF"
+    stroke="#FFFFFF"
+    stroke-width="1.15"
     stroke-linejoin="round"
   />
-  <circle cx="42.5" cy="19.5" r="9" fill="url(#mirvoSparkGlow)" />
-  <circle cx="42.5" cy="19.5" r="3.45" fill="#FFFFFF" />
+  <path
+    d="M25.8 33.2 L28.7 27.4 L31.9 33.0 L39.7 18.3 L52.7 45.8 H47.0 L39.7 31.3 L32.0 45.7 Z"
+    fill="#FFFFFF"
+    stroke="#FFFFFF"
+    stroke-width="1.15"
+    stroke-linejoin="round"
+  />
 </svg>

@@ -9,6 +9,7 @@ import {
   Calculator,
   ChevronDown,
   Compass,
+  Cpu,
   Droplets,
   History,
   Leaf,
@@ -93,14 +94,17 @@ function formatCleanLearnerName(rawName: string, isAnonymous: boolean): string {
 
 function renderTopicCategoryIcon(title: string): React.ReactNode {
   const t = String(title || '').toLowerCase();
-  const cls = 'w-[18px] h-[18px] text-[#0D9488] stroke-[2.1]';
+  const cls = 'w-[18px] h-[18px] text-[#2563EB] stroke-[2.1]';
+  if (/(yarimo['‘ʻ]?tkazgich|kremniy|protsessor|mikrosxema|kompyuter|dastur)/i.test(t)) {
+    return <Cpu className={cls} />;
+  }
   if (/(havo|shamol|bosim|gaz|atmosfera|tovush|to['‘ʻ]?lqin)/i.test(t)) {
     return <Wind className={cls} />;
   }
   if (/(suv|sut|suyuqlik|arximed|gidro|okean|yomg['‘ʻ]?ir|\bqon(?:i|da|ga|ni)?\b)/i.test(t)) {
     return <Droplets className={cls} />;
   }
-  if (/(om\b|elektr|tok|zanjir|kuchlanish|qarshilik|yarimo['‘ʻ]?tkazgich|kremniy|magnit|batareya)/i.test(t)) {
+  if (/(om\b|elektr|tok|zanjir|kuchlanish|qarshilik|magnit|batareya)/i.test(t)) {
     return <Zap className={cls} />;
   }
   if (/(o['‘ʻ]?simlik|fotosintez|biologiya|hujayra|it\b|hayvon|tabiat|barg)/i.test(t)) {
@@ -122,38 +126,30 @@ const MirvoBrandMark: React.FC<{ size?: number }> = ({ size = 34 }) => (
     viewBox="0 0 64 64"
     fill="none"
     aria-hidden="true"
-    className="rounded-[10px] shadow-[0_6px_16px_rgba(13,148,136,0.22)] shrink-0 select-none"
+    className="rounded-[10px] shadow-[0_6px_16px_rgba(37,99,235,0.26)] shrink-0 select-none"
   >
     <defs>
-      <linearGradient id="mirvoHdrBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#2DD4BF" />
-        <stop offset="46%" stopColor="#0D9488" />
-        <stop offset="100%" stopColor="#0F6B64" />
+      <linearGradient id="mirvoHdrCobalt" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#3B82F6" />
+        <stop offset="50%" stopColor="#2563EB" />
+        <stop offset="100%" stopColor="#1D4ED8" />
       </linearGradient>
-      <radialGradient
-        id="mirvoHdrGlow"
-        cx="0"
-        cy="0"
-        r="1"
-        gradientUnits="userSpaceOnUse"
-        gradientTransform="translate(42.5 19.5) scale(10.5)"
-      >
-        <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
-        <stop offset="42%" stopColor="#CCFBF1" stopOpacity="0.48" />
-        <stop offset="100%" stopColor="#2DD4BF" stopOpacity="0" />
-      </radialGradient>
     </defs>
-    <rect x="0" y="0" width="64" height="64" rx="16.5" fill="url(#mirvoHdrBg)" />
+    <rect x="0" y="0" width="64" height="64" rx="16.5" fill="url(#mirvoHdrCobalt)" />
     <path
-      d="M11 44.5 C15 44.5 16.5 19.5 21.5 19.5 C26.5 19.5 27.2 44.5 32 44.5 C36.8 44.5 37.5 19.5 42.5 19.5 C47.5 19.5 49 44.5 53 44.5"
+      d="M24.2 18.2 H29.9 L17.0 45.8 H11.3 Z"
+      fill="#FFFFFF"
       stroke="#FFFFFF"
-      strokeOpacity="0.96"
-      strokeWidth="3.8"
-      strokeLinecap="round"
+      strokeWidth="1.15"
       strokeLinejoin="round"
     />
-    <circle cx="42.5" cy="19.5" r="9" fill="url(#mirvoHdrGlow)" />
-    <circle cx="42.5" cy="19.5" r="3.5" fill="#FFFFFF" />
+    <path
+      d="M25.8 33.2 L28.7 27.4 L31.9 33.0 L39.7 18.3 L52.7 45.8 H47.0 L39.7 31.3 L32.0 45.7 Z"
+      fill="#FFFFFF"
+      stroke="#FFFFFF"
+      strokeWidth="1.15"
+      strokeLinejoin="round"
+    />
   </svg>
 );
 
@@ -1324,10 +1320,6 @@ export const App: React.FC = () => {
       return (
         <main
           className="mirvo-root mirvo-entry-shell w-full flex items-center justify-center"
-          style={{
-            background:
-              'radial-gradient(120% 100% at 50% 0%, #F4FBF7 0%, #EAF6F0 50%, #E2F1EA 100%)',
-          }}
         />
       );
     }
@@ -1354,9 +1346,9 @@ export const App: React.FC = () => {
 
     return (
       <main className="mirvo-root mirvo-entry-shell relative w-full flex flex-col overflow-x-hidden">
-        {/* Clean Full-Width Editorial Top Navigation Bar (New To‘lqin Logo Left + Compact Profile Right) */}
+        {/* Clean Full-Width Electric STEM Top Navigation Bar (M+V Cobalt Logo Left + Compact Profile Right) */}
         <header
-          className="relative z-20 w-full border-b border-[#0F2922]/[0.06] bg-[#FAF8F5]/75 backdrop-blur-md"
+          className="relative z-20 w-full border-b border-[#0F172A]/[0.06] bg-[#F8FAFC]/80 backdrop-blur-md"
           style={{
             paddingTop: 'max(10px, env(safe-area-inset-top))',
           }}
@@ -1365,7 +1357,7 @@ export const App: React.FC = () => {
             {/* Brand Lockup (Left) */}
             <div className="flex items-center gap-2.5 shrink-0">
               <MirvoBrandMark size={34} />
-              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] text-[#0F2922]">
+              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
                 Mirvo
               </span>
             </div>
@@ -1377,7 +1369,7 @@ export const App: React.FC = () => {
                   type="button"
                   disabled={googleLinking}
                   onClick={handleLinkGuestToGoogle}
-                  className="h-10 px-3 sm:px-4 rounded-full bg-white hover:bg-[#F7FCFA] border border-[#DCE8E4] text-[12.5px] sm:text-[13px] font-bold text-[#0F2922] shadow-[0_4px_12px_rgba(15,41,34,0.04)] flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shrink-0"
+                  className="h-10 px-3 sm:px-4 rounded-full bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] text-[12.5px] sm:text-[13px] font-bold text-[#0F172A] shadow-[0_4px_12px_rgba(15,23,42,0.04)] flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shrink-0"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -1404,7 +1396,7 @@ export const App: React.FC = () => {
                 </button>
               )}
 
-              <div className="h-10 pl-1.5 pr-1 rounded-full bg-white border border-[#E2EAE7] shadow-[0_4px_14px_rgba(15,41,34,0.04)] flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <div className="h-10 pl-1.5 pr-1 rounded-full bg-white border border-[#E2E8F0] shadow-[0_4px_14px_rgba(15,23,42,0.04)] flex items-center gap-1.5 sm:gap-2 min-w-0">
                 {authUser.photoURL ? (
                   <img
                     src={authUser.photoURL}
@@ -1413,11 +1405,11 @@ export const App: React.FC = () => {
                     className="w-7 h-7 rounded-full object-cover shrink-0"
                   />
                 ) : (
-                  <span className="w-7 h-7 rounded-full bg-[#0D9488] text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#2563EB] text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
                     {learnerFirstName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <span className="hidden sm:inline text-[13.5px] font-bold text-[#0F2922] max-w-[116px] truncate">
+                <span className="hidden sm:inline text-[13.5px] font-bold text-[#0F172A] max-w-[116px] truncate">
                   {learnerFirstName}
                 </span>
                 <button
@@ -1425,7 +1417,7 @@ export const App: React.FC = () => {
                   onClick={handleSignOut}
                   aria-label="Hisobdan chiqish"
                   title="Chiqish"
-                  className="w-8 h-8 rounded-full hover:bg-[#F2F7F5] flex items-center justify-center text-[#547269] hover:text-[#0F2922] cursor-pointer transition-colors shrink-0"
+                  className="w-8 h-8 rounded-full hover:bg-[#EFF6FF] flex items-center justify-center text-[#64748B] hover:text-[#0F172A] cursor-pointer transition-colors shrink-0"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -1434,14 +1426,14 @@ export const App: React.FC = () => {
           </div>
         </header>
 
-        {/* Open Airy Editorial Hero Workspace (Zero Box Modal, Zero Floating Balls, 100% Original Mirvik!) */}
+        {/* Open Airy Electric STEM Hero Workspace (100% Original Mirvik!) */}
         <section className="relative z-10 flex-1 w-full max-w-[820px] mx-auto px-4 sm:px-6 pt-5 sm:pt-10 pb-8 flex flex-col items-center justify-center">
           {/* 100% Original 3D Mirvik Mascot (`public/mirvik/friendly.webp`) — Compact 96px Mobile / 132px Desktop */}
           <div className="relative flex flex-col items-center text-center mb-5 sm:mb-6">
             <div className="relative mb-2 sm:mb-3 select-none">
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 -bottom-1 -translate-x-1/2 w-[78px] sm:w-[104px] h-4 rounded-full blur-md bg-[#0D9488]/20"
+                className="pointer-events-none absolute left-1/2 -bottom-1 -translate-x-1/2 w-[78px] sm:w-[104px] h-4 rounded-full blur-md bg-[#2563EB]/20"
               />
               <div className="mirvo-idle-breathe sm:hidden">
                 <MirvikMascot
@@ -1463,10 +1455,10 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <h1 className="text-[24px] sm:text-[36px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#0F2922] max-w-[540px]">
+            <h1 className="text-[24px] sm:text-[36px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#0F172A] max-w-[540px]">
               Bugun nimani jonli sinab ko‘ramiz?
             </h1>
-            <p className="mt-2 text-[13.5px] sm:text-[15.5px] text-[#527168] font-medium max-w-[490px]">
+            <p className="mt-2 text-[13.5px] sm:text-[15.5px] text-[#475569] font-medium max-w-[490px]">
               Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya quradi
             </p>
             {googleLinkNotice && (
@@ -1479,9 +1471,9 @@ export const App: React.FC = () => {
           {/* Signature Auto-Expanding Hero Command Bar (1 line short -> smooth 5-6 line scroll for long essays!) */}
           <form onSubmit={handleSubmit} className="w-full max-w-[660px] mb-7 sm:mb-9">
             <div
-              className="w-full flex flex-col p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#DCE7E3] focus-within:border-[#0D9488]/55 focus-within:ring-4 focus-within:ring-[#0D9488]/10 transition-all"
+              className="w-full flex flex-col p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#E2E8F0] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/10 transition-all"
               style={{
-                boxShadow: '0 14px 36px rgba(15, 41, 34, 0.06), 0 2px 6px rgba(15, 41, 34, 0.03)',
+                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03)',
               }}
             >
               <div className="w-full flex items-end gap-1.5 sm:gap-2">
@@ -1502,7 +1494,7 @@ export const App: React.FC = () => {
                   placeholder="Mavzu yoki savolingni yoz..."
                   autoComplete="off"
                   enterKeyHint="send"
-                  className="flex-1 min-w-0 h-11 sm:h-12 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F2922] placeholder:text-[#86A199] focus:outline-none resize-none overflow-y-auto break-words"
+                  className="flex-1 min-w-0 h-11 sm:h-12 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none resize-none overflow-y-auto break-words"
                 />
 
                 {inputValue.length > 0 && (
@@ -1514,7 +1506,7 @@ export const App: React.FC = () => {
                     }}
                     aria-label="Matnni tozalash"
                     title="Tozalash"
-                    className="w-9 h-9 mb-1 sm:mb-1.5 rounded-full text-[#7C9B91] hover:text-[#0F2922] hover:bg-[#F2F7F5] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    className="w-9 h-9 mb-1 sm:mb-1.5 rounded-full text-[#94A3B8] hover:text-[#0F172A] hover:bg-[#EFF6FF] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                   >
                     <X className="w-4 h-4 stroke-[2.25]" />
                   </button>
@@ -1531,7 +1523,7 @@ export const App: React.FC = () => {
               </div>
 
               {inputValue.length > 120 && (
-                <div className="flex items-center justify-between px-3 pt-1.5 pb-0.5 border-t border-[#0F2922]/[0.05] mt-1 text-[11px] font-semibold text-[#6A847C]">
+                <div className="flex items-center justify-between px-3 pt-1.5 pb-0.5 border-t border-[#0F172A]/[0.05] mt-1 text-[11px] font-semibold text-[#64748B]">
                   <span>Shift + Enter — yangi qator</span>
                   <span
                     className={
@@ -1547,8 +1539,8 @@ export const App: React.FC = () => {
 
           {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) OR Starter Interactive Cards */}
           <div className="w-full max-w-[780px]">
-            <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#0D9488]">
-              <History className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+            <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#2563EB]">
+              <History className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
               <span>{hasSavedLessons ? 'Saqlangan simulyatsiyalar' : 'Tez boshlash uchun mavzular'}</span>
             </div>
 
@@ -1559,17 +1551,17 @@ export const App: React.FC = () => {
                     key={item.id}
                     type="button"
                     onClick={() => handleOpenSavedLesson(item)}
-                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFC] border border-[#E3ECE8] hover:border-[#0D9488]/40 shadow-[0_6px_18px_rgba(15,41,34,0.035)] hover:shadow-[0_12px_28px_rgba(13,148,136,0.09)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
+                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/40 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.1)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
                   >
                     <div>
-                      <div className="w-9 h-9 rounded-[11px] bg-[#EBF7F4] flex items-center justify-center mb-3 group-hover:bg-[#DCF4EE] transition-colors">
+                      <div className="w-9 h-9 rounded-[11px] bg-[#EFF6FF] flex items-center justify-center mb-3 group-hover:bg-[#DBEAFE] transition-colors">
                         {renderTopicCategoryIcon(item.title)}
                       </div>
-                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F2922] leading-[1.28] line-clamp-2 break-words">
+                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2 break-words">
                         {item.title}
                       </h2>
                     </div>
-                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#0D9488]">
+                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
                       <span>Davom etish</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </div>
@@ -1586,17 +1578,17 @@ export const App: React.FC = () => {
                       setInputValue(starter.prompt);
                       launchTopicPrompt(starter.prompt);
                     }}
-                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFC] border border-[#E3ECE8] hover:border-[#0D9488]/40 shadow-[0_6px_18px_rgba(15,41,34,0.035)] hover:shadow-[0_12px_28px_rgba(13,148,136,0.09)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
+                    className="group text-left p-3.5 sm:p-4 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/40 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.1)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between min-h-[116px] sm:min-h-[138px]"
                   >
                     <div>
-                      <div className="w-9 h-9 rounded-[11px] bg-[#EBF7F4] flex items-center justify-center mb-3 group-hover:bg-[#DCF4EE] transition-colors">
+                      <div className="w-9 h-9 rounded-[11px] bg-[#EFF6FF] flex items-center justify-center mb-3 group-hover:bg-[#DBEAFE] transition-colors">
                         {renderTopicCategoryIcon(starter.title)}
                       </div>
-                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F2922] leading-[1.28] line-clamp-2">
+                      <h2 className="text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2">
                         {starter.title}
                       </h2>
                     </div>
-                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#0D9488]">
+                    <div className="mt-3 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
                       <span>Sinab ko‘rish</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </div>
@@ -1637,7 +1629,7 @@ export const App: React.FC = () => {
   return (
     <main
       className="mirvo-root mirvo-live-stage select-none relative w-full h-[100dvh] flex flex-col overflow-hidden"
-      style={{ background: '#FAF8F5', padding: 0 }}
+      style={{ background: '#F8FAFC', padding: 0 }}
     >
       <style>{`
         @keyframes mirvoIndeterminateSlide {
@@ -1650,7 +1642,7 @@ export const App: React.FC = () => {
           ZONE A: 100% UNOBSTRUCTED INTERACTIVE SIMULATION STAGE (ZERO OVERLAY CLUTTER!)
          ===================================================================== */}
       <section className="relative flex-1 min-h-0 w-full overflow-hidden">
-        {/* Soft Warm-Ivory + Mint Ambient Breath during LIVE_BRIDGE */}
+        {/* Soft Cool Cloud + Cobalt Ambient Breath during LIVE_BRIDGE */}
         <div
           className={`pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-500 ${
             isSimRevealed ? 'opacity-0' : 'opacity-100'
@@ -1660,7 +1652,7 @@ export const App: React.FC = () => {
             className="mirvo-ambient-orb-a absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[360px] h-[360px] sm:w-[520px] sm:h-[520px] rounded-full opacity-60"
             style={{
               background:
-                'radial-gradient(circle, rgba(20,184,166,0.14) 0%, rgba(56,189,248,0.08) 44%, rgba(250,248,245,0) 74%)',
+                'radial-gradient(circle, rgba(37,99,235,0.14) 0%, rgba(56,189,248,0.08) 44%, rgba(248,250,252,0) 74%)',
             }}
           />
         </div>
@@ -1674,7 +1666,7 @@ export const App: React.FC = () => {
                 style={{
                   transform: `scale(${auraScaleOuter.toFixed(3)})`,
                   background:
-                    'radial-gradient(circle, rgba(20,184,166,0.28) 0%, rgba(56,189,248,0.16) 46%, rgba(250,248,245,0) 74%)',
+                    'radial-gradient(circle, rgba(37,99,235,0.24) 0%, rgba(56,189,248,0.14) 46%, rgba(248,250,252,0) 74%)',
                   opacity: isSpeaking || isMicListening ? 0.96 : 0.55,
                 }}
               />
@@ -1683,10 +1675,10 @@ export const App: React.FC = () => {
                 style={{
                   transform: `scale(${auraScaleInner.toFixed(3)})`,
                   background:
-                    'radial-gradient(circle, rgba(255,255,255,0.92) 40%, rgba(45,212,191,0.22) 100%)',
+                    'radial-gradient(circle, rgba(255,255,255,0.94) 40%, rgba(59,130,246,0.18) 100%)',
                   boxShadow:
                     isSpeaking || isMicListening
-                      ? '0 14px 36px rgba(20, 184, 166, 0.24)'
+                      ? '0 14px 36px rgba(37, 99, 235, 0.22)'
                       : '0 10px 26px rgba(15, 23, 42, 0.06)',
                 }}
               />
@@ -1746,7 +1738,7 @@ export const App: React.FC = () => {
                 sandbox="allow-scripts"
                 srcDoc={sim.srcDoc}
                 onLoad={() => handleSimIframeLoad(sim)}
-                className={`w-full h-full border-0 block bg-[#FAF8F5] ${
+                className={`w-full h-full border-0 block bg-[#F8FAFC] ${
                   isVisible ? 'pointer-events-auto' : 'pointer-events-none'
                 }`}
               />
@@ -1759,13 +1751,13 @@ export const App: React.FC = () => {
           <div
             aria-live="polite"
             aria-label="Yangi simulyatsiya tayyorlanmoqda"
-            className="pointer-events-none absolute inset-0 z-30 backdrop-blur-[5px] bg-[#FAF8F5]/56 flex items-center justify-center transition-opacity duration-300"
+            className="pointer-events-none absolute inset-0 z-30 backdrop-blur-[5px] bg-[#F8FAFC]/60 flex items-center justify-center transition-opacity duration-300"
           >
-            <div className="px-5 py-3.5 rounded-full bg-white/95 border border-[#E6E3DC] shadow-[0_14px_38px_rgba(15,41,34,0.08)] flex items-center gap-3">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488] animate-pulse shrink-0" />
-              <div className="w-36 sm:w-48 h-1.5 rounded-full bg-[#E6E3DC] overflow-hidden relative">
+            <div className="px-5 py-3.5 rounded-full bg-white/95 border border-[#E2E8F0] shadow-[0_14px_38px_rgba(15,23,42,0.08)] flex items-center gap-3">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+              <div className="w-36 sm:w-48 h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden relative">
                 <div
-                  className="h-full w-2/5 rounded-full bg-[#0D9488]"
+                  className="h-full w-2/5 rounded-full bg-[#2563EB]"
                   style={{
                     animation: 'mirvoIndeterminateSlide 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite',
                   }}
@@ -1787,7 +1779,7 @@ export const App: React.FC = () => {
               type="button"
               onClick={teardownActiveSession}
               aria-label="Orqaga"
-              className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/96 hover:bg-white border border-[#E6E3DC] text-[#0F2922] flex items-center justify-center shadow-[0_4px_16px_rgba(15,41,34,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
+              className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/96 hover:bg-white border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shadow-[0_4px_16px_rgba(15,23,42,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-[18px] h-[18px]" />
             </button>
@@ -1813,20 +1805,20 @@ export const App: React.FC = () => {
                       hasFullPromptDetail ? 'To‘liq mavzuni ko‘rish' : activeTopic
                     }
                     aria-expanded={hasFullPromptDetail ? topicPopoverOpen : undefined}
-                    className={`h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center gap-1.5 min-w-0 transition-colors ${
+                    className={`h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/96 backdrop-blur-md border border-[#E2E8F0] shadow-[0_4px_16px_rgba(15,23,42,0.06)] inline-flex items-center gap-1.5 min-w-0 transition-colors ${
                       hasFullPromptDetail
-                        ? 'hover:border-[#0D9488]/45 cursor-pointer active:scale-[0.98]'
+                        ? 'hover:border-[#2563EB]/45 cursor-pointer active:scale-[0.98]'
                         : 'cursor-default'
                     }`}
                   >
                     <span
-                      className={`text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#0F2922] truncate ${pillMaxW}`}
+                      className={`text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#0F172A] truncate ${pillMaxW}`}
                     >
                       {activeTopic}
                     </span>
                     {hasFullPromptDetail && (
                       <ChevronDown
-                        className={`w-3.5 h-3.5 text-[#0D9488] shrink-0 transition-transform duration-200 ${
+                        className={`w-3.5 h-3.5 text-[#2563EB] shrink-0 transition-transform duration-200 ${
                           topicPopoverOpen ? 'rotate-180' : ''
                         }`}
                       />
@@ -1837,23 +1829,23 @@ export const App: React.FC = () => {
                     <div
                       role="dialog"
                       aria-label="Kiritilgan to‘liq matn"
-                      className="fixed left-3 right-3 sm:left-5 sm:right-auto sm:w-[440px] z-50 max-h-[42dvh] overflow-y-auto rounded-[20px] bg-white/98 backdrop-blur-xl border border-[#DCE7E3] shadow-[0_18px_46px_rgba(15,41,34,0.14)] p-4 text-left"
+                      className="fixed left-3 right-3 sm:left-5 sm:right-auto sm:w-[440px] z-50 max-h-[42dvh] overflow-y-auto rounded-[20px] bg-white/98 backdrop-blur-xl border border-[#E2E8F0] shadow-[0_18px_46px_rgba(15,23,42,0.14)] p-4 text-left"
                       style={{ top: 'calc(max(10px, env(safe-area-inset-top)) + 48px)' }}
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#0D9488]">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#2563EB]">
                           Kiritilgan mavzu
                         </span>
                         <button
                           type="button"
                           onClick={() => setTopicPopoverOpen(false)}
                           aria-label="Yopish"
-                          className="w-7 h-7 rounded-full hover:bg-[#F2F7F5] text-[#547269] flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-full hover:bg-[#EFF6FF] text-[#64748B] flex items-center justify-center cursor-pointer"
                         >
                           <X className="w-4 h-4" />
                         </button>
                       </div>
-                      <p className="text-[13.5px] leading-[1.52] text-[#0F2922] font-medium whitespace-pre-wrap break-words">
+                      <p className="text-[13.5px] leading-[1.52] text-[#0F172A] font-medium whitespace-pre-wrap break-words">
                         {activeFullPrompt}
                       </p>
                     </div>
@@ -1862,16 +1854,16 @@ export const App: React.FC = () => {
               );
             })()}
 
-            {/* Top-Left 15:00 Active Lesson Timer & GPU Keep-Alive Status Pill */}
+            {/* Top-Left 15:00 Active Lesson Timer & Status Pill */}
             <div
               aria-label={`Dars vaqti ${timerMins}:${timerSecs}`}
               title={
                 lessonExpired
                   ? '15 daqiqalik dars yakunlandi'
-                  : '15 daqiqalik faol dars vaqti (GPU tayyor holatda)'
+                  : '15 daqiqalik faol dars vaqti'
               }
-              className={`pointer-events-auto h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-white/96 backdrop-blur-md border shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center gap-1.5 shrink-0 ${
-                isTimerUrgent ? 'border-[#FF4D3D]/40' : 'border-[#E6E3DC]'
+              className={`pointer-events-auto h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-white/96 backdrop-blur-md border shadow-[0_4px_16px_rgba(15,23,42,0.06)] inline-flex items-center gap-1.5 shrink-0 ${
+                isTimerUrgent ? 'border-[#F04E37]/40' : 'border-[#E2E8F0]'
               }`}
             >
               <span
@@ -1879,17 +1871,17 @@ export const App: React.FC = () => {
                   lessonExpired
                     ? 'bg-[#94A3B8]'
                     : isTimerUrgent
-                      ? 'bg-[#FF4D3D] animate-pulse'
-                      : 'bg-[#0D9488] animate-pulse'
+                      ? 'bg-[#F04E37] animate-pulse'
+                      : 'bg-[#2563EB] animate-pulse'
                 }`}
               />
               <span
                 className={`text-[13px] sm:text-[14px] font-extrabold tabular-nums tracking-tight ${
                   lessonExpired
-                    ? 'text-[#6A847C]'
+                    ? 'text-[#64748B]'
                     : isTimerUrgent
-                      ? 'text-[#FF4D3D]'
-                      : 'text-[#0F2922]'
+                      ? 'text-[#F04E37]'
+                      : 'text-[#0F172A]'
                 }`}
               >
                 {timerMins}:{timerSecs}
@@ -1902,7 +1894,7 @@ export const App: React.FC = () => {
                 onClick={handleRetrySimulation}
                 aria-label="Simulyatsiyani qayta yaratish"
                 title="Simulyatsiyani qayta yaratish"
-                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/96 hover:bg-white border border-[#E6E3DC] text-[#0D9488] flex items-center justify-center shadow-[0_4px_16px_rgba(15,41,34,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
+                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/96 hover:bg-white border border-[#E2E8F0] text-[#2563EB] flex items-center justify-center shadow-[0_4px_16px_rgba(15,23,42,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
               >
                 <RefreshCw className="w-4 h-4" />
               </button>
@@ -1913,7 +1905,7 @@ export const App: React.FC = () => {
             <div
               role="tablist"
               aria-label="Simulyatsiyalar"
-              className="pointer-events-auto h-10 sm:h-11 p-1 rounded-full bg-white/96 backdrop-blur-md border border-[#E6E3DC] shadow-[0_4px_16px_rgba(15,41,34,0.06)] inline-flex items-center gap-1 shrink-0"
+              className="pointer-events-auto h-10 sm:h-11 p-1 rounded-full bg-white/96 backdrop-blur-md border border-[#E2E8F0] shadow-[0_4px_16px_rgba(15,23,42,0.06)] inline-flex items-center gap-1 shrink-0"
             >
               {readySimEntries.map(({ sim, idx }, orderIdx) => {
                 const isActiveTab = idx === activeSimIndex;
@@ -1927,8 +1919,8 @@ export const App: React.FC = () => {
                     onClick={() => handleSwitchSimulation(idx)}
                     className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[12.5px] sm:text-[13px] font-extrabold flex items-center justify-center transition-all cursor-pointer ${
                       isActiveTab
-                        ? 'bg-[#0F2922] text-white shadow-2xs'
-                        : 'text-[#4C6B62] hover:text-[#0F2922] hover:bg-[#FAF8F5]'
+                        ? 'bg-[#2563EB] text-white shadow-2xs'
+                        : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#EFF6FF]'
                     }`}
                   >
                     {orderIdx + 1}
@@ -1941,17 +1933,14 @@ export const App: React.FC = () => {
       </section>
 
       {/* =====================================================================
-          ZONE B: BOX-FREE SIRI / CHATGPT VOICE STAGE (VARIANT A — APPROVED!)
-          - Zero clunky white card box, zero wide red rectangular brick!
-          - Borderless centered editorial live subtitles (`• MIRVIK` / `• SIZ`)
-          - Free-floating living 3D Mirvik (left) + Sculptural 3D Circular Coral Orb (center)
+          ZONE B: BOX-FREE ELECTRIC STEM VOICE STAGE
          ===================================================================== */}
       <footer
         className="relative z-40 shrink-0 w-full px-4 sm:px-8 pt-2"
         style={{
           paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
           background:
-            'linear-gradient(180deg, rgba(250,248,245,0) 0%, rgba(250,248,245,0.92) 26%, #FAF8F5 100%)',
+            'linear-gradient(180deg, rgba(248,250,252,0) 0%, rgba(248,250,252,0.94) 26%, #F8FAFC 100%)',
         }}
       >
         <div className="mx-auto w-full max-w-[660px] flex flex-col items-center gap-3 sm:gap-3.5">
@@ -1963,51 +1952,51 @@ export const App: React.FC = () => {
             <div className="inline-flex items-center gap-1.5 mb-1">
               {isMicListening ? (
                 <>
-                  <span className="w-2 h-2 rounded-full bg-[#FF4D3D] shadow-[0_0_8px_rgba(255,77,61,0.65)] animate-pulse" />
-                  <span className="text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em] text-[#FF4D3D]">
+                  <span className="w-2 h-2 rounded-full bg-[#F04E37] shadow-[0_0_8px_rgba(240,78,55,0.65)] animate-pulse" />
+                  <span className="text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em] text-[#F04E37]">
                     Siz
                   </span>
                 </>
               ) : (
                 <>
                   <span
-                    className={`w-2 h-2 rounded-full bg-[#0D9488] shadow-[0_0_8px_rgba(13,148,136,0.55)] ${
+                    className={`w-2 h-2 rounded-full bg-[#2563EB] shadow-[0_0_8px_rgba(37,99,235,0.55)] ${
                       liveCaption.isStreaming || isSpeaking || liveCaption.phase === 'thinking'
                         ? 'animate-pulse'
                         : ''
                     }`}
                   />
-                  <span className="text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em] text-[#0D9488]">
+                  <span className="text-[11px] sm:text-[11.5px] font-extrabold uppercase tracking-[0.06em] text-[#2563EB]">
                     Mirvik
                   </span>
                 </>
               )}
             </div>
 
-            <p className="w-full max-w-[348px] sm:max-w-[600px] text-[14.5px] sm:text-[16px] leading-[1.42] font-semibold text-[#0F2922] line-clamp-4 break-words min-h-[22px]">
+            <p className="w-full max-w-[348px] sm:max-w-[600px] text-[14.5px] sm:text-[16px] leading-[1.42] font-semibold text-[#0F172A] line-clamp-4 break-words min-h-[22px]">
               {isMicListening ? (
                 liveCaption.speaker === 'user' && liveCaption.fullText ? (
                   <>
                     <span>{liveCaption.fullText}</span>
-                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-1 align-[-2px] bg-[#FF4D3D] animate-pulse" />
+                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-1 align-[-2px] bg-[#F04E37] animate-pulse" />
                   </>
                 ) : (
-                  <span className="text-[#4C6B62]">
+                  <span className="text-[#475569]">
                     Gapir, qo‘yib yuborishing bilan Mirvik javob beradi...
                     <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-1 align-[-2px] bg-[#F04E37] animate-pulse" />
                   </span>
                 )
               ) : liveCaption.phase === 'thinking' && !liveCaption.fullText ? (
-                <span className="inline-flex items-center justify-center gap-1.5 text-[#4C6B62]">
+                <span className="inline-flex items-center justify-center gap-1.5 text-[#475569]">
                   <span>Javob tayyorlanmoqda</span>
                   <span className="inline-flex gap-0.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#0D9488] animate-bounce" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-bounce" />
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[#0D9488] animate-bounce"
+                      className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-bounce"
                       style={{ animationDelay: '120ms' }}
                     />
                     <span
-                      className="w-1.5 h-1.5 rounded-full bg-[#0D9488] animate-bounce"
+                      className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-bounce"
                       style={{ animationDelay: '240ms' }}
                     />
                   </span>
@@ -2018,16 +2007,16 @@ export const App: React.FC = () => {
                     {liveCaption.fullText.slice(0, liveCaption.revealedChars)}
                   </span>
                   {liveCaption.isStreaming && (
-                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-0.5 align-[-2px] bg-[#0D9488] animate-pulse" />
+                    <span className="inline-block w-[2px] h-[14px] sm:h-[15px] ml-0.5 align-[-2px] bg-[#2563EB] animate-pulse" />
                   )}
                 </>
               ) : lessonExpired ? (
-                <span className="text-[#4C6B62]">
-                  15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bosing
+                <span className="text-[#475569]">
+                  15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bos
                 </span>
               ) : (
-                <span className="text-[#4C6B62]">
-                  Savol berish uchun pastdagi tugmani bosib turing
+                <span className="text-[#475569]">
+                  Savol berish uchun pastdagi tugmani bosib tur
                 </span>
               )}
             </p>
@@ -2042,7 +2031,7 @@ export const App: React.FC = () => {
                   style={{
                     transform: `scale(${(1 + (isSpeaking ? audioLevel * 0.28 : 0.03)).toFixed(3)})`,
                     background:
-                      'radial-gradient(circle, rgba(13,148,136,0.24) 0%, rgba(250,248,245,0) 72%)',
+                      'radial-gradient(circle, rgba(37,99,235,0.22) 0%, rgba(248,250,252,0) 72%)',
                     opacity: isSpeaking ? 1 : 0.65,
                   }}
                 />
@@ -2050,7 +2039,7 @@ export const App: React.FC = () => {
                   className="relative z-10 transition-transform duration-75 sm:hidden"
                   style={{
                     transform: `translate3d(0, ${(bounceY * 0.45).toFixed(1)}px, 0) scale(${mascotScale.toFixed(3)})`,
-                    filter: 'drop-shadow(0 8px 16px rgba(15,41,34,0.12))',
+                    filter: 'drop-shadow(0 8px 16px rgba(15,23,42,0.12))',
                   }}
                 >
                   <MirvikMascot
@@ -2065,7 +2054,7 @@ export const App: React.FC = () => {
                   className="relative z-10 transition-transform duration-75 hidden sm:block"
                   style={{
                     transform: `translate3d(0, ${(bounceY * 0.55).toFixed(1)}px, 0) scale(${mascotScale.toFixed(3)})`,
-                    filter: 'drop-shadow(0 10px 18px rgba(15,41,34,0.12))',
+                    filter: 'drop-shadow(0 10px 18px rgba(15,23,42,0.12))',
                   }}
                 >
                   <MirvikMascot
@@ -2086,17 +2075,17 @@ export const App: React.FC = () => {
                   className="pointer-events-none absolute -inset-[7px] rounded-full transition-transform duration-75"
                   style={{
                     border: isMicListening
-                      ? '2px solid rgba(255, 77, 61, 0.48)'
-                      : '1.5px solid rgba(255, 77, 61, 0.22)',
+                      ? '2px solid rgba(240, 78, 55, 0.48)'
+                      : '1.5px solid rgba(240, 78, 55, 0.22)',
                     transform: `scale(${isMicListening ? micPulseScale.toFixed(3) : '1'})`,
                     background: isMicListening
-                      ? 'radial-gradient(circle, rgba(255,77,61,0.22) 0%, rgba(255,77,61,0) 74%)'
+                      ? 'radial-gradient(circle, rgba(240,78,55,0.22) 0%, rgba(240,78,55,0) 74%)'
                       : 'none',
                   }}
                 />
                 {isMicListening && (
                   <span
-                    className="pointer-events-none absolute inset-0 rounded-full bg-[#FF4D3D]/30 animate-ping"
+                    className="pointer-events-none absolute inset-0 rounded-full bg-[#F04E37]/30 animate-ping"
                     style={{ animationDuration: '1.35s' }}
                   />
                 )}
@@ -2128,7 +2117,7 @@ export const App: React.FC = () => {
               </div>
               <span
                 className={`text-[11px] font-bold tracking-[0.01em] transition-colors ${
-                  isMicListening ? 'text-[#FF4D3D]' : 'text-[#6A847C]'
+                  isMicListening ? 'text-[#F04E37]' : 'text-[#64748B]'
                 }`}
               >
                 {isMicListening ? 'Gapiring...' : 'Bosib turing'}

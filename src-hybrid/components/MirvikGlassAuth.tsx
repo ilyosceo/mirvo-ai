@@ -158,12 +158,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   const strengthBarColor =
     pwStrength >= 4
-      ? 'bg-[#0D9488]'
+      ? 'bg-[#2563EB]'
       : pwStrength === 3
-        ? 'bg-[#14B8A6]'
+        ? 'bg-[#3B82F6]'
         : pwStrength === 2
-          ? 'bg-[#FF6B5B]'
-          : 'bg-[#FF4D3D]';
+          ? 'bg-[#F59E0B]'
+          : 'bg-[#F04E37]';
 
   const isEmailMorphing = actionSource === 'email' && status !== 'idle';
   const isGoogleMorphing = actionSource === 'google' && status !== 'idle';
@@ -185,23 +185,23 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
       >
         <div className="flex items-center gap-2.5">
           <img
-            src="/icon.svg?v=3"
+            src="/icon.svg?v=4"
             alt="Mirvo"
-            className="w-9 h-9 rounded-[11px] shadow-[0_6px_16px_rgba(13,148,136,0.22)] shrink-0"
+            className="w-9 h-9 rounded-[11px] shadow-[0_6px_16px_rgba(37,99,235,0.25)] shrink-0"
           />
-          <span className="text-[20px] font-extrabold tracking-tight text-[#0F2922]">Mirvo</span>
+          <span className="text-[20px] font-extrabold tracking-tight text-[#0F172A]">Mirvo</span>
         </div>
       </header>
 
       <div className="flex-1 flex items-center justify-center px-4 sm:px-6 py-4">
-      {/* Crisp Editorial Auth Card (Zero Cheesy Background Spheres!) */}
+      {/* Crisp Electric STEM Auth Card */}
       <div
         className={`relative z-10 w-full max-w-[412px] rounded-[28px] sm:rounded-[32px] px-5 py-6 sm:px-8 sm:py-8 transition-all duration-500 ease-out bg-white ${
           status === 'success' ? 'scale-[0.985]' : 'scale-100'
         }`}
         style={{
-          border: '1px solid #E3ECE8',
-          boxShadow: '0 22px 60px rgba(15, 41, 34, 0.07), 0 2px 6px rgba(15, 41, 34, 0.03)',
+          border: '1px solid #E2E8F0',
+          boxShadow: '0 22px 60px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(15, 23, 42, 0.03)',
         }}
       >
         {/* Top Interactive 3D Mirvik */}
@@ -210,9 +210,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             className="relative w-[92px] h-[92px] sm:w-[112px] sm:h-[112px] rounded-[26px] sm:rounded-[30px] flex items-center justify-center mb-2.5 sm:mb-3 transition-transform duration-300"
             style={{
               background:
-                'linear-gradient(145deg, rgba(255,255,255,0.92) 0%, rgba(236,253,245,0.65) 100%)',
-              border: '1px solid rgba(255,255,255,0.95)',
-              boxShadow: '0 12px 28px rgba(13, 148, 136, 0.11)',
+                'linear-gradient(145deg, #FFFFFF 0%, #EFF6FF 100%)',
+              border: '1px solid #E2E8F0',
+              boxShadow: '0 12px 28px rgba(37, 99, 235, 0.1)',
             }}
           >
             <div className="sm:hidden">
@@ -235,12 +235,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             </div>
           </div>
 
-          <h1 className="text-[22px] sm:text-[26px] font-bold tracking-tight text-[#0F2922] leading-tight">
-            {mode === 'signup' ? 'Mirvo’ga qo‘shiling' : 'Xush kelibsiz'}
+          <h1 className="text-[22px] sm:text-[26px] font-extrabold tracking-tight text-[#0F172A] leading-tight">
+            {mode === 'signup' ? 'Mirvo’ga qo‘shil' : 'Xush kelibsan'}
           </h1>
           <p
             className={`mt-1.5 text-[13.5px] leading-snug px-1 transition-colors duration-200 ${
-              errorUz ? 'text-[#DC2626] font-semibold' : 'text-[#4C6B62] font-medium'
+              errorUz ? 'text-[#DC2626] font-semibold' : 'text-[#475569] font-medium'
             }`}
           >
             {whisperUz}
@@ -255,10 +255,10 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             onClick={handleGoogleClick}
             className={`h-[50px] flex items-center justify-center gap-2.5 font-semibold text-[15px] cursor-pointer transition-all duration-400 ease-out active:scale-[0.98] disabled:opacity-60 ${
               !isGoogleMorphing
-                ? 'w-full rounded-[999px] bg-white hover:bg-[#F8FEFB] text-[#0F2922] border border-[#D5E8E2] shadow-[0_8px_22px_rgba(15,41,34,0.06)]'
+                ? 'w-full rounded-[999px] bg-white hover:bg-[#F8FAFC] text-[#0F172A] border border-[#E2E8F0] shadow-[0_6px_18px_rgba(15,23,42,0.05)]'
                 : status === 'loading'
-                  ? 'w-12 rounded-full bg-white border border-[#0D9488] shadow-[0_10px_24px_rgba(13,148,136,0.2)]'
-                  : 'w-12 rounded-full bg-[#0D9488] text-white shadow-[0_12px_28px_rgba(13,148,136,0.3)]'
+                  ? 'w-12 rounded-full bg-white border border-[#2563EB] shadow-[0_10px_24px_rgba(37,99,235,0.2)]'
+                  : 'w-12 rounded-full bg-[#2563EB] text-white shadow-[0_12px_28px_rgba(37,99,235,0.3)]'
             }`}
           >
             {!isGoogleMorphing && (
@@ -285,7 +285,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
               </>
             )}
             {isGoogleMorphing && status === 'loading' && (
-              <span className="w-5 h-5 rounded-full border-2 border-[#10B981]/30 border-t-[#0D9488] animate-spin" />
+              <span className="w-5 h-5 rounded-full border-2 border-[#3B82F6]/30 border-t-[#2563EB] animate-spin" />
             )}
             {isGoogleMorphing && status === 'success' && (
               <Check className="w-5 h-5 stroke-[3] text-white" />
@@ -295,27 +295,25 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
         {/* Clean Divider */}
         <div className="my-3.5 flex items-center gap-3">
-          <div className="h-px flex-1 bg-[#0F2922]/10" />
-          <span className="text-[11.5px] font-medium text-[#5C7D73]">yoki email orqali</span>
-          <div className="h-px flex-1 bg-[#0F2922]/10" />
+          <div className="h-px flex-1 bg-[#0F172A]/10" />
+          <span className="text-[11.5px] font-medium text-[#64748B]">yoki email orqali</span>
+          <div className="h-px flex-1 bg-[#0F172A]/10" />
         </div>
 
-        {/* Liquid-Glass Email/Password Form */}
+        {/* Email/Password Form */}
         <form onSubmit={handleFormSubmit} className="space-y-2.5">
           {mode === 'signup' && (
             <div
-              className="rounded-[20px] px-4 py-2 transition-all duration-200"
+              className="rounded-[18px] px-4 py-2 transition-all duration-200 bg-[#F8FAFC]"
               style={{
-                background: 'rgba(255, 255, 255, 0.74)',
                 border:
                   focusedField === 'name'
-                    ? '1.5px solid rgba(13, 148, 136, 0.65)'
-                    : '1.5px solid rgba(255, 255, 255, 0.88)',
-                boxShadow: 'inset 0 1px 2px rgba(6, 78, 59, 0.04)',
+                    ? '1.5px solid #2563EB'
+                    : '1.5px solid #E2E8F0',
               }}
             >
-              <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#5F8278]">
-                Ismingiz
+              <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
+                Isming
               </label>
               <input
                 type="text"
@@ -328,24 +326,22 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                 onBlur={() => setFocusedField(null)}
                 placeholder="Masalan: Ilyos"
                 autoComplete="name"
-                className="w-full bg-transparent text-[16px] font-medium text-[#0F2922] placeholder:text-[#96B2AA] focus:outline-none leading-snug"
+                className="w-full bg-transparent text-[16px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none leading-snug"
               />
             </div>
           )}
 
           {/* Email Pill */}
           <div
-            className="rounded-[20px] px-4 py-2 transition-all duration-200"
+            className="rounded-[18px] px-4 py-2 transition-all duration-200 bg-[#F8FAFC]"
             style={{
-              background: 'rgba(255, 255, 255, 0.74)',
               border:
                 focusedField === 'email'
-                  ? '1.5px solid rgba(13, 148, 136, 0.65)'
-                  : '1.5px solid rgba(255, 255, 255, 0.88)',
-              boxShadow: 'inset 0 1px 2px rgba(6, 78, 59, 0.04)',
+                  ? '1.5px solid #2563EB'
+                  : '1.5px solid #E2E8F0',
             }}
           >
-            <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#5F8278]">
+            <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
               Email
             </label>
             <input
@@ -362,25 +358,23 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
               onBlur={() => setFocusedField(null)}
               placeholder="ism@misol.uz"
               autoComplete="email"
-              className="w-full bg-transparent text-[16px] font-medium text-[#0F2922] placeholder:text-[#96B2AA] focus:outline-none leading-snug"
+              className="w-full bg-transparent text-[16px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none leading-snug"
             />
           </div>
 
           {/* Password Pill + Eye Toggle */}
           <div>
             <div
-              className="rounded-[20px] px-4 py-2 flex items-center gap-2 transition-all duration-200"
+              className="rounded-[18px] px-4 py-2 flex items-center gap-2 transition-all duration-200 bg-[#F8FAFC]"
               style={{
-                background: 'rgba(255, 255, 255, 0.74)',
                 border:
                   focusedField === 'password'
-                    ? '1.5px solid rgba(13, 148, 136, 0.65)'
-                    : '1.5px solid rgba(255, 255, 255, 0.88)',
-                boxShadow: 'inset 0 1px 2px rgba(6, 78, 59, 0.04)',
+                    ? '1.5px solid #2563EB'
+                    : '1.5px solid #E2E8F0',
               }}
             >
               <div className="flex-1 min-w-0">
-                <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#5F8278]">
+                <label className="block text-[10.5px] font-semibold uppercase tracking-wider text-[#64748B]">
                   Parol
                 </label>
                 <input
@@ -397,7 +391,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                   onBlur={() => setFocusedField(null)}
                   placeholder="••••••••"
                   autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  className="w-full bg-transparent text-[16px] font-medium text-[#0F2922] placeholder:text-[#96B2AA] focus:outline-none leading-snug"
+                  className="w-full bg-transparent text-[16px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none leading-snug"
                 />
               </div>
 
@@ -408,7 +402,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                   setReactionNonce((n) => n + 1);
                 }}
                 aria-label={showPassword ? 'Parolni yashirish' : 'Parolni ko‘rsatish'}
-                className="w-11 h-11 -mr-1.5 rounded-full flex items-center justify-center text-[#4C6B62] hover:bg-[#E6F6F1]/70 active:scale-95 transition-all cursor-pointer shrink-0"
+                className="w-11 h-11 -mr-1.5 rounded-full flex items-center justify-center text-[#475569] hover:bg-[#EFF6FF] active:scale-95 transition-all cursor-pointer shrink-0"
               >
                 {showPassword ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
               </button>
@@ -421,7 +415,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                   <span
                     key={idx}
                     className={`h-1 rounded-full transition-all duration-300 ${
-                      pwStrength > idx ? strengthBarColor : 'bg-[#DCE8E3]'
+                      pwStrength > idx ? strengthBarColor : 'bg-[#E2E8F0]'
                     }`}
                   />
                 ))}
@@ -452,11 +446,11 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
         </form>
 
         {/* Bottom Zero-Friction Links (Guaranteed >=44px Mobile Touch Targets) */}
-        <div className="mt-4 pt-2.5 border-t border-[#0F2922]/8 flex items-center justify-between gap-2">
+        <div className="mt-4 pt-2.5 border-t border-[#0F172A]/8 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={toggleMode}
-            className="min-h-[44px] px-1 inline-flex items-center text-[13px] font-bold text-[#0D9488] hover:underline cursor-pointer"
+            className="min-h-[44px] px-1 inline-flex items-center text-[13px] font-bold text-[#2563EB] hover:underline cursor-pointer"
           >
             {mode === 'signin' ? 'Yangi hisob ochish' : 'Kirish oynasi'}
           </button>
@@ -465,9 +459,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             type="button"
             disabled={status !== 'idle'}
             onClick={handleGuestClick}
-            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-full bg-white hover:bg-[#FAF8F5] border border-[#D5E8E2] text-[13px] font-bold text-[#0F2922] shadow-[0_4px_12px_rgba(15,41,34,0.05)] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
+            className="min-h-[44px] inline-flex items-center gap-1.5 px-4 rounded-full bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] text-[13px] font-bold text-[#0F172A] shadow-[0_4px_12px_rgba(15,23,42,0.04)] active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0"
           >
-            <UserRound className="w-4 h-4 text-[#0D9488] shrink-0" />
+            <UserRound className="w-4 h-4 text-[#2563EB] shrink-0" />
             {actionSource === 'guest' && status !== 'idle' ? 'Kirilmoqda...' : 'Mehmon'}
           </button>
         </div>
