@@ -69,6 +69,94 @@ const IFRAME_READY_TIMEOUT_MS = 5000;
 const REGEN_IFRAME_READY_TIMEOUT_MS = 5000;
 const MAX_REGENERATIONS_PER_SESSION = 2;
 const PREPARE_RETRY_DELAYS_MS = [2500, 6000] as const;
+const GUEST_TRIAL_DURATION_SEC = 60;
+const GUEST_TRIAL_STORAGE_KEY = 'mirvo_guest_trial_v1';
+const GUEST_TRIAL_COOKIE_KEY = 'mirvo_gt_v1';
+
+interface GuestTrialRecord {
+  slug: string;
+  title: string;
+  remainingSec: number;
+  exhausted: boolean;
+}
+
+function readGuestTrialRecord(): GuestTrialRecord | null {
+  if (typeof window === 'undefined') return null;
+  let fromLs: GuestTrialRecord | null = null;
+  let fromCookie: GuestTrialRecord | null = null;
+
+  try {
+    const raw = window.localStorage?.getItem(GUEST_TRIAL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GuestTrialRecord>;
+      if (parsed && typeof parsed.slug === 'string') {
+        fromLs = {
+          slug: parsed.slug,
+          title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
+          remainingSec: Math.max(
+            0,
+            Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
+          ),
+          exhausted: Boolean(parsed.exhausted) || Number(parsed.remainingSec ?? 0) <= 0,
+        };
+      }
+    }
+  } catch {
+    // ignore storage restrictions
+  }
+
+  try {
+    const m = document.cookie.match(new RegExp(`(?:^|;\\s*)${GUEST_TRIAL_COOKIE_KEY}=([^;]+)`));
+    if (m && m[1]) {
+      const parsed = JSON.parse(decodeURIComponent(m[1])) as Partial<GuestTrialRecord>;
+      if (parsed && typeof parsed.slug === 'string') {
+        fromCookie = {
+          slug: parsed.slug,
+          title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
+          remainingSec: Math.max(
+            0,
+            Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
+          ),
+          exhausted: Boolean(parsed.exhausted) || Number(parsed.remainingSec ?? 0) <= 0,
+        };
+      }
+    }
+  } catch {
+    // ignore cookie errors
+  }
+
+  if (fromLs && fromCookie) {
+    const minRem = Math.min(fromLs.remainingSec, fromCookie.remainingSec);
+    return {
+      slug: fromLs.slug || fromCookie.slug,
+      title: fromLs.title || fromCookie.title,
+      remainingSec: minRem,
+      exhausted: fromLs.exhausted || fromCookie.exhausted || minRem <= 0,
+    };
+  }
+  return fromLs || fromCookie;
+}
+
+function writeGuestTrialRecord(rec: GuestTrialRecord): void {
+  if (typeof window === 'undefined') return;
+  const clean: GuestTrialRecord = {
+    slug: rec.slug,
+    title: rec.title,
+    remainingSec: Math.max(0, Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(rec.remainingSec))),
+    exhausted: Boolean(rec.exhausted) || rec.remainingSec <= 0,
+  };
+  const json = JSON.stringify(clean);
+  try {
+    window.localStorage?.setItem(GUEST_TRIAL_STORAGE_KEY, json);
+  } catch {
+    // ignore
+  }
+  try {
+    document.cookie = `${GUEST_TRIAL_COOKIE_KEY}=${encodeURIComponent(json)}; path=/; max-age=2592000; SameSite=Lax`;
+  } catch {
+    // ignore
+  }
+}
 
 const STARTER_TOPICS = [
   {
@@ -418,6 +506,13 @@ export const App: React.FC = () => {
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authGateOpen, setAuthGateOpen] = useState<boolean>(false);
+  const [isGuestTrial, setIsGuestTrial] = useState<boolean>(false);
+  const [guestTrialRecord, setGuestTrialRecord] = useState<GuestTrialRecord | null>(() =>
+    readGuestTrialRecord()
+  );
+  const [authInitialView, setAuthInitialView] = useState<'landing' | 'auth'>('landing');
+  const [authInitialNotice, setAuthInitialNotice] = useState<string>('');
+  const [authCarriedTopic, setAuthCarriedTopic] = useState<string>('');
   const [userProfile, setUserProfile] = useState<MirvoUserProfile | null>(null);
   const [recentLessons, setRecentLessons] = useState<SavedMirvoLesson[]>([]);
   const [starterDemoPreviews, setStarterDemoPreviews] = useState<
@@ -544,6 +639,7 @@ export const App: React.FC = () => {
     lessonDeadlineRef.current = 0;
     setLessonSecondsLeft(LESSON_DURATION_SEC);
     setLessonExpired(false);
+    setIsGuestTrial(false);
     setStage('ENTRY');
   }, [LESSON_DURATION_SEC, clearAllReadyTimers, clearUserTouchTimer, destroyAllControllers]);
 
@@ -567,6 +663,9 @@ export const App: React.FC = () => {
       }
 
       if (nextUser && isVerifiedSession) {
+        setIsGuestTrial(false);
+        setAuthInitialView('landing');
+        setAuthInitialNotice('');
         void syncMirvoUserProfile(nextUser).then((prof) => {
           if (prof) setUserProfile(prof);
         });
@@ -637,6 +736,20 @@ export const App: React.FC = () => {
     const tickTimer = () => {
       const rem = Math.max(0, Math.ceil((lessonDeadlineRef.current - Date.now()) / 1000));
       setLessonSecondsLeft(rem);
+
+      if (isGuestTrial) {
+        const currentRec = readGuestTrialRecord();
+        if (currentRec) {
+          const updated: GuestTrialRecord = {
+            ...currentRec,
+            remainingSec: rem,
+            exhausted: rem <= 0,
+          };
+          writeGuestTrialRecord(updated);
+          setGuestTrialRecord(updated);
+        }
+      }
+
       if (rem <= 0) {
         window.clearInterval(countdownId);
         window.clearInterval(keepAliveId);
@@ -668,7 +781,14 @@ export const App: React.FC = () => {
       window.clearInterval(countdownId);
       window.clearInterval(keepAliveId);
     };
-  }, [GPU_KEEPALIVE_INTERVAL_MS, LESSON_DURATION_SEC, clearUserTouchTimer, lessonExpired, stage]);
+  }, [
+    GPU_KEEPALIVE_INTERVAL_MS,
+    LESSON_DURATION_SEC,
+    clearUserTouchTimer,
+    isGuestTrial,
+    lessonExpired,
+    stage,
+  ]);
 
   // Subscribe to 60fps AnalyserNode speaking energy, live mic level & mood cues from Gemini 4 Live
   useEffect(() => {
@@ -1381,7 +1501,10 @@ export const App: React.FC = () => {
   );
 
   const handleOpenSavedLesson = useCallback(
-    (saved: SavedMirvoLesson) => {
+    (
+      saved: SavedMirvoLesson,
+      options?: { guestTrialSlug?: string; durationSec?: number }
+    ) => {
       geminiLiveController.unlockPlaybackAudio();
       void geminiLiveController.startMicrophoneInGesture();
 
@@ -1424,6 +1547,12 @@ export const App: React.FC = () => {
       });
       runtimeRouterRef.current = router;
 
+      const isTrial = Boolean(options?.guestTrialSlug);
+      const durationSec = Math.max(
+        1,
+        Math.floor(options?.durationSec ?? (isTrial ? GUEST_TRIAL_DURATION_SEC : LESSON_DURATION_SEC))
+      );
+
       const srcDoc = injectMirvoRuntimeSdk(saved.html, saved.manifest);
       const savedSimItem: SessionSimulationItem = {
         id: `saved-${saved.id}-${Date.now()}`,
@@ -1436,9 +1565,10 @@ export const App: React.FC = () => {
         isRegen: false,
         isSaved: true,
       };
-      lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
-      setLessonSecondsLeft(LESSON_DURATION_SEC);
+      lessonDeadlineRef.current = Date.now() + durationSec * 1000;
+      setLessonSecondsLeft(durationSec);
       setLessonExpired(false);
+      setIsGuestTrial(isTrial);
       setActiveTopic(saved.title || deriveShortTopicLabel(saved.topic));
       setActiveFullPrompt(saved.userContext || saved.topic);
       setTopicPopoverOpen(false);
@@ -1455,10 +1585,13 @@ export const App: React.FC = () => {
         topic: saved.topic,
         userContext: saved.userContext,
         runtimeRouter: router,
-        onRegenerateSimulation: handleVoiceRegenerateSimulation,
+        preloadedManifest: saved.manifest,
+        isGuestTrial: isTrial,
+        onRegenerateSimulation: isTrial ? undefined : handleVoiceRegenerateSimulation,
       });
     },
     [
+      LESSON_DURATION_SEC,
       clearAllReadyTimers,
       clearUserTouchTimer,
       destroyAllControllers,
@@ -1466,6 +1599,84 @@ export const App: React.FC = () => {
       sessionContext,
     ]
   );
+
+  const handleStartGuestTrialDemo = useCallback(
+    (demo: {
+      slug: string;
+      topic: string;
+      userContext: string;
+      title: string;
+      manifest: MirvoBundleManifest;
+      html: string;
+    }) => {
+      const existing = readGuestTrialRecord();
+      if (existing) {
+        if (existing.exhausted || existing.remainingSec <= 0) {
+          setGuestTrialRecord(existing);
+          setAuthCarriedTopic(demo.topic);
+          setAuthInitialNotice(
+            '1 daqiqalik bepul jonli sinov tugagan — barcha darslarni ochish uchun hisobga kir.'
+          );
+          setAuthInitialView('auth');
+          return;
+        }
+        if (existing.slug !== demo.slug) {
+          setGuestTrialRecord(existing);
+          setAuthCarriedTopic(demo.topic);
+          setAuthInitialNotice(
+            `1 daqiqalik sinov faqat 1 ta dars («${existing.title}») uchun beriladi — qolgan darslar uchun hisobga kir.`
+          );
+          setAuthInitialView('auth');
+          return;
+        }
+        handleOpenSavedLesson(
+          {
+            id: `trial-${demo.slug}`,
+            topic: demo.topic,
+            userContext: demo.userContext || '',
+            title: demo.title || demo.topic,
+            html: demo.html,
+            manifest: demo.manifest,
+            createdAtMs: Date.now(),
+          },
+          { guestTrialSlug: demo.slug, durationSec: existing.remainingSec }
+        );
+        return;
+      }
+
+      const fresh: GuestTrialRecord = {
+        slug: demo.slug,
+        title: demo.title || demo.topic,
+        remainingSec: GUEST_TRIAL_DURATION_SEC,
+        exhausted: false,
+      };
+      writeGuestTrialRecord(fresh);
+      setGuestTrialRecord(fresh);
+
+      handleOpenSavedLesson(
+        {
+          id: `trial-${demo.slug}`,
+          topic: demo.topic,
+          userContext: demo.userContext || '',
+          title: demo.title || demo.topic,
+          html: demo.html,
+          manifest: demo.manifest,
+          createdAtMs: Date.now(),
+        },
+        { guestTrialSlug: demo.slug, durationSec: GUEST_TRIAL_DURATION_SEC }
+      );
+    },
+    [handleOpenSavedLesson]
+  );
+
+  const handleOpenAuthFromExpiredTrial = useCallback(() => {
+    const topicToCarry = activeTopic || guestTrialRecord?.title || '';
+    teardownActiveSession();
+    setAuthCarriedTopic(topicToCarry);
+    setAuthInitialNotice('1 daqiqalik jonli sinov tugadi — davom etish uchun bepul hisobga kir.');
+    setAuthInitialView('auth');
+    setAuthGateOpen(true);
+  }, [activeTopic, guestTrialRecord?.title, teardownActiveSession]);
 
   const handleOpenPrebuiltStarter = useCallback(
     async (demoSlug: string, fallbackPrompt: string) => {
@@ -1544,9 +1755,21 @@ export const App: React.FC = () => {
       return (
         <MirvikGlassAuth
           pendingVerificationUser={needsEmailVerification ? authUser : null}
+          guestTrialStatus={guestTrialRecord}
+          initialView={authInitialView}
+          initialNoticeUz={authInitialNotice}
+          initialCarriedTopic={authCarriedTopic}
+          onClearInitialAuth={() => {
+            setAuthInitialView('landing');
+            setAuthInitialNotice('');
+          }}
+          onStartGuestTrial={handleStartGuestTrialDemo}
           onAuthenticated={(loggedInUser, initialTopic) => {
             setAuthUser(loggedInUser);
             setAuthGateOpen(false);
+            setIsGuestTrial(false);
+            setAuthInitialView('landing');
+            setAuthInitialNotice('');
             if (initialTopic && initialTopic.trim()) {
               setInputValue(initialTopic.trim().slice(0, MAX_TOPIC_INPUT_CHARS));
             }
@@ -1839,7 +2062,7 @@ export const App: React.FC = () => {
               </div>
             )}
           </div>
-        </section>
+      </section>
       </main>
     );
   }
@@ -1866,7 +2089,7 @@ export const App: React.FC = () => {
     .filter((entry) => entry.sim.ready);
   const timerMins = String(Math.floor(lessonSecondsLeft / 60)).padStart(2, '0');
   const timerSecs = String(lessonSecondsLeft % 60).padStart(2, '0');
-  const isTimerUrgent = !lessonExpired && lessonSecondsLeft <= 60;
+  const isTimerUrgent = !lessonExpired && lessonSecondsLeft <= (isGuestTrial ? 15 : 60);
 
   return (
     <main
@@ -2143,6 +2366,16 @@ export const App: React.FC = () => {
             )}
           </div>
 
+          {isGuestTrial && !lessonExpired && (
+            <button
+              type="button"
+              onClick={handleOpenAuthFromExpiredTrial}
+              className="pointer-events-auto min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] sm:text-[14px] font-bold shadow-[0_4px_16px_rgba(30,58,138,0.22)] transition-colors cursor-pointer shrink-0"
+            >
+              Boshlash
+            </button>
+          )}
+
           {readySimEntries.length >= 2 && (
             <div
               role="tablist"
@@ -2172,6 +2405,51 @@ export const App: React.FC = () => {
             </div>
           )}
         </header>
+        {/* 1-Minute Guest Trial Conversion Modal (Locks immediately at 00:00 -> Boshlash -> Auth) */}
+        {isGuestTrial && lessonExpired && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="1 daqiqalik jonli sinov yakunlandi"
+            className="absolute inset-0 z-50 bg-[#FAF8F5]/82 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          >
+            <div className="w-full max-w-[404px] rounded-[24px] bg-white border border-[#E7E3DB] shadow-[0_24px_60px_-18px_rgba(24,24,27,0.22)] p-6 sm:p-7 text-center">
+              <div className="flex justify-center mb-3">
+                <MirvikMascot
+                  mood="teasing"
+                  reactionNonce={reactionNonce}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={86}
+                />
+              </div>
+              <h2 className="text-[21px] sm:text-[23px] font-extrabold text-[#18181B] tracking-[-0.025em] leading-tight">
+                1 daqiqalik jonli sinov tugadi!
+              </h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#52525B] font-medium">
+                Mirvik bilan darsni davom ettirish va istalgan mavzuda cheklovsiz simulyatsiya
+                yaratish uchun bepul hisobga kir.
+              </p>
+
+              <button
+                type="button"
+                onClick={handleOpenAuthFromExpiredTrial}
+                className="mt-5 min-h-[50px] w-full rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_-8px_rgba(30,58,138,0.45)] transition-colors cursor-pointer"
+              >
+                <span>Boshlash</span>
+                <ArrowRight className="w-[18px] h-[18px] stroke-[2.4]" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={teardownActiveSession}
+                className="mt-2.5 min-h-[42px] px-4 rounded-full text-[13.5px] font-semibold text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+              >
+                Bosh sahifaga qaytish
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* =====================================================================
@@ -2254,7 +2532,9 @@ export const App: React.FC = () => {
                 </>
               ) : lessonExpired ? (
                 <span className="text-[#475569]">
-                  15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bos
+                  {isGuestTrial
+                    ? '1 daqiqalik jonli sinov tugadi — davom etish uchun Boshlash ni bos'
+                    : '15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bos'}
                 </span>
               ) : (
                 <span className="text-[#475569]">

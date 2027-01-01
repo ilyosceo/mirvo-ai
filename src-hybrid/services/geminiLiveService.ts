@@ -59,6 +59,8 @@ export interface LiveBridgeSessionConfig {
   topic: string;
   userContext: string;
   runtimeRouter: MirvoRuntimeRouter;
+  preloadedManifest?: MirvoBundleManifest;
+  isGuestTrial?: boolean;
   onRegenerateSimulation?: (
     req: RegenerateSimulationRequest
   ) => { status: RegenerateSimulationAckStatus; remainingRegens?: number };
@@ -424,6 +426,9 @@ class GeminiFourLiveController {
   private playbackChain: Promise<void> = Promise.resolve();
 
   private isSimPreparing = false;
+  private isGuestTrialSession = false;
+  private guestDemoBeatCount = 0;
+  private guestDemoTimerId: number | null = null;
   private silenceNudgeCount = 0;
   private bridgeQuietTimerId: number | null = null;
   private pendingQueuedTurn: VoiceTurnRequest | null = null;
@@ -1024,6 +1029,54 @@ class GeminiFourLiveController {
     this.levelRafId = requestAnimationFrame(tick);
   }
 
+  private clearGuestDemoTimer() {
+    if (this.guestDemoTimerId !== null) {
+      window.clearTimeout(this.guestDemoTimerId);
+      this.guestDemoTimerId = null;
+    }
+  }
+
+  private scheduleGuestTrialAutoDemoBeat() {
+    this.clearGuestDemoTimer();
+    if (!this.isGuestTrialSession || this.intentionalClose || this.state !== 'connected') return;
+    if (this.guestDemoBeatCount >= 2) return;
+    const manifest = this.simulationReadyManifest;
+    const steps = manifest?.steps || [];
+    if (steps.length < 2) return;
+
+    const mySessionEpoch = this.sessionEpoch;
+    this.guestDemoTimerId = window.setTimeout(() => {
+      this.guestDemoTimerId = null;
+      if (
+        this.intentionalClose ||
+        mySessionEpoch !== this.sessionEpoch ||
+        this.state !== 'connected' ||
+        this.isGeneratingTurn ||
+        this.scheduledSources.size > 0 ||
+        this.isRecordingUserAudio
+      ) {
+        return;
+      }
+
+      const curIdx = steps.findIndex((s) => s.id === this.currentStepId);
+      const nextStep = steps[(curIdx + 1) % steps.length];
+      if (!nextStep) return;
+
+      this.guestDemoBeatCount += 1;
+      this.currentStepId = nextStep.id;
+      if (this.activeRuntimeRouter) {
+        void this.activeRuntimeRouter.executeToolCall('goto', {
+          stepId: nextStep.id,
+          transition: 'animate',
+        });
+      }
+      void this.runHeliumVoiceTurn({
+        kind: 'nudge',
+        userText: `[Jonli 1-daqiqalik sinov: hozirgina «${nextStep.titleUz || nextStep.id}» bosqichiga o‘tkazding — ekrandagi o‘zgarishni qisqa va hayratlanarli qilib tushuntir va foydalanuvchiga bitta qisqa savol tashla]`,
+      });
+    }, 4200);
+  }
+
   private onAllPlaybackDrained() {
     if (this.intentionalClose || this.state !== 'connected') return;
     if (this.isGeneratingTurn || this.scheduledSources.size > 0 || this.isRecordingUserAudio) return;
@@ -1032,6 +1085,11 @@ class GeminiFourLiveController {
       const nextReq = this.pendingQueuedTurn;
       this.pendingQueuedTurn = null;
       void this.runHeliumVoiceTurn(nextReq);
+      return;
+    }
+
+    if (this.isGuestTrialSession) {
+      this.scheduleGuestTrialAutoDemoBeat();
     }
   }
 
@@ -1351,7 +1409,10 @@ class GeminiFourLiveController {
       isStreaming: true,
     });
 
-    const { topic, userContext } = this.resolveActiveTopicAndContext();
+    const { topic, userContext: baseUserContext } = this.resolveActiveTopicAndContext();
+    const userContext = this.isGuestTrialSession
+      ? `${baseUserContext ? `${baseUserContext}. ` : ''}[1 DAQIQALIK ILK JONLI SINOV: darhol eng hayratlanarli tajribani ko‘rsat, simulyatsiyani visual tool (goto/setParams/highlight) bilan harakatlantirib tushuntir, qisqa va jonli gapir]`
+      : baseUserContext;
     const simReady = Boolean(this.simulationReadyManifest || this.activeVisualSession);
     const activeManifest =
       this.simulationReadyManifest || this.activeVisualSession?.manifest || null;
@@ -2083,6 +2144,7 @@ class GeminiFourLiveController {
 
     this.ensurePlaybackContext();
     this.clearBridgeQuietTimer();
+    this.clearGuestDemoTimer();
     // Pre-heat Modal OmniVoice GPU while user is holding the button so release -> TTS has 0ms cold start!
     void this.prewarmToken(22000);
 
@@ -2232,20 +2294,23 @@ class GeminiFourLiveController {
     this.setState('connecting');
     void this.prewarmToken();
 
+    this.clearBridgeQuietTimer();
+    this.clearGuestDemoTimer();
     this.activeBridgeSession = bridgeSession;
     this.activeVisualSession = null;
     this.activeRuntimeRouter = bridgeSession.runtimeRouter;
-    this.simulationReadyManifest = null;
-    this.currentStepId = null;
-    this.remainingRegens = 2;
+    this.isGuestTrialSession = Boolean(bridgeSession.isGuestTrial);
+    this.guestDemoBeatCount = 0;
+    this.simulationReadyManifest = bridgeSession.preloadedManifest || null;
+    this.currentStepId = bridgeSession.preloadedManifest?.steps?.[0]?.id || null;
+    this.remainingRegens = bridgeSession.isGuestTrial ? 0 : 2;
     this.conversationHistory = [];
     this.latestBoardParams = {};
     this.latestDerivedParams = {};
     this.lastNotifiedTouchSignature = '';
-    this.isSimPreparing = true;
+    this.isSimPreparing = !bridgeSession.preloadedManifest;
     this.silenceNudgeCount = 0;
     this.pendingQueuedTurn = null;
-    this.clearBridgeQuietTimer();
     this.resetManualRecordBuffers();
     this.micMuted = true;
     this.emitMicMuted(true);
@@ -2255,7 +2320,9 @@ class GeminiFourLiveController {
     this.setState('connected');
     void this.startMicrophoneCapture();
     this.scheduleMicroFillerPrewarm();
-    void this.runHeliumVoiceTurn({ kind: 'opening' });
+    if (!bridgeSession.preloadedManifest) {
+      void this.runHeliumVoiceTurn({ kind: 'opening' });
+    }
     return true;
   }
 
@@ -2375,6 +2442,7 @@ class GeminiFourLiveController {
     this.lastNotifiedTouchSignature = signature;
 
     this.clearBridgeQuietTimer();
+    this.clearGuestDemoTimer();
     if (this.state !== 'connected' || this.intentionalClose) return;
 
     if (this.microFillerTimerId !== null) {
@@ -2403,6 +2471,9 @@ class GeminiFourLiveController {
 
   disconnect(errorUz?: string) {
     this.intentionalClose = true;
+    this.isGuestTrialSession = false;
+    this.guestDemoBeatCount = 0;
+    this.clearGuestDemoTimer();
     this.sessionEpoch += 1;
     this.abortActiveTurn();
     this.clearBridgeQuietTimer();

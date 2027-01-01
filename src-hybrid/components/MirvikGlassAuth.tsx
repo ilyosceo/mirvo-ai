@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, ArrowUp, Check, Eye, EyeOff, Mail, RotateCcw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, Check, Eye, EyeOff, Mail } from 'lucide-react';
 import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import { injectMirvoRuntimeSdk } from '../mirvo-runtime/runtimeSdkInline';
-import { VisualHostController } from '../mirvo-runtime/VisualHostController';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
@@ -18,16 +17,7 @@ import {
 } from '../services/firebaseClient';
 import { MirvikMascot } from './MirvikMascot';
 
-interface MirvikGlassAuthProps {
-  onAuthenticated: (user: User, initialTopic?: string) => void;
-  pendingVerificationUser?: User | null;
-}
-
-type LandingViewMode = 'landing' | 'demo' | 'auth' | 'verify';
-type AuthVisualStatus = 'idle' | 'loading' | 'success';
-type ActiveActionSource = 'google' | 'email' | 'link' | 'verify' | null;
-
-interface PrebuiltDemoBundle {
+export interface PrebuiltDemoBundle {
   slug: string;
   topic: string;
   userContext: string;
@@ -35,6 +25,28 @@ interface PrebuiltDemoBundle {
   manifest: MirvoBundleManifest;
   html: string;
 }
+
+export interface GuestTrialStatusProp {
+  slug: string;
+  title: string;
+  remainingSec: number;
+  exhausted: boolean;
+}
+
+interface MirvikGlassAuthProps {
+  onAuthenticated: (user: User, initialTopic?: string) => void;
+  pendingVerificationUser?: User | null;
+  guestTrialStatus?: GuestTrialStatusProp | null;
+  initialView?: 'landing' | 'auth';
+  initialNoticeUz?: string;
+  initialCarriedTopic?: string;
+  onClearInitialAuth?: () => void;
+  onStartGuestTrial?: (demo: PrebuiltDemoBundle) => void;
+}
+
+type LandingViewMode = 'landing' | 'auth' | 'verify';
+type AuthVisualStatus = 'idle' | 'loading' | 'success';
+type ActiveActionSource = 'google' | 'email' | 'link' | 'verify' | null;
 
 const LINKABLE_AUTH_ERROR_CODES = new Set([
   'auth/invalid-credential',
@@ -139,11 +151,20 @@ function computePasswordStrength(pw: string): number {
 export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   onAuthenticated,
   pendingVerificationUser = null,
+  guestTrialStatus = null,
+  initialView = 'landing',
+  initialNoticeUz = '',
+  initialCarriedTopic = '',
+  onClearInitialAuth,
+  onStartGuestTrial,
 }) => {
-  const [view, setView] = useState<LandingViewMode>(pendingVerificationUser ? 'verify' : 'landing');
+  const [view, setView] = useState<LandingViewMode>(
+    pendingVerificationUser ? 'verify' : initialView === 'auth' ? 'auth' : 'landing'
+  );
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [landingTopic, setLandingTopic] = useState<string>('');
-  const [pendingTopic, setPendingTopic] = useState<string>('');
+  const [pendingTopic, setPendingTopic] = useState<string>(initialCarriedTopic);
+  const [trialNoticeUz, setTrialNoticeUz] = useState<string>(initialNoticeUz);
   const [displayName, setDisplayName] = useState<string>('');
   const [email, setEmail] = useState<string>(pendingVerificationUser?.email || '');
   const [password, setPassword] = useState<string>('');
@@ -162,30 +183,23 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const [resendSending, setResendSending] = useState<boolean>(false);
   const [resendCooldownSec, setResendCooldownSec] = useState<number>(0);
   const [reactionNonce, setReactionNonce] = useState<number>(1);
-
-  // Preloaded 4 Real Helium 4 Medium Preview Cards + Clean Full-Bleed Demo Stage
   const [demoBundles, setDemoBundles] = useState<Record<string, PrebuiltDemoBundle>>({});
-  const [activeDemo, setActiveDemo] = useState<PrebuiltDemoBundle | null>(null);
-  const [demoSrcDoc, setDemoSrcDoc] = useState<string>('');
-  const [demoTouched, setDemoTouched] = useState<boolean>(false);
-  const [demoMirvikMood, setDemoMirvikMood] = useState<MirvikMood>('friendly');
-  const demoIframeRef = useRef<HTMLIFrameElement | null>(null);
-  const demoControllerRef = useRef<VisualHostController | null>(null);
+  const [loadingCardSlug, setLoadingCardSlug] = useState<string | null>(null);
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
 
-  const disposeDemoController = useCallback(() => {
-    if (demoControllerRef.current) {
-      demoControllerRef.current.destroy();
-      demoControllerRef.current = null;
-    }
-  }, []);
-
+  // Sync external navigation into Auth screen (e.g. right after 1-minute trial expires!)
   useEffect(() => {
-    return () => disposeDemoController();
-  }, [disposeDemoController]);
+    if (pendingVerificationUser && !isMirvoEmailVerified(pendingVerificationUser)) return;
+    if (initialView === 'auth') {
+      setView('auth');
+      if (initialNoticeUz) setTrialNoticeUz(initialNoticeUz);
+      if (initialCarriedTopic) setPendingTopic(initialCarriedTopic);
+      setReactionNonce((n) => n + 1);
+    }
+  }, [initialCarriedTopic, initialNoticeUz, initialView, pendingVerificationUser]);
 
-  // Preload all 4 Helium 4 Medium bundles lazily for instant live 1st-frame thumbnails & 0s launch
+  // Preload all 4 Helium 4 Medium bundles lazily for instant live 1st-frame thumbnails & gesture-safe 0s launch
   useEffect(() => {
     let alive = true;
     void Promise.allSettled(
@@ -267,12 +281,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     };
   }, [onAuthenticated, pendingTopic, status, view]);
 
-  const openAuthView = (targetMode: 'signin' | 'signup', carriedTopic?: string) => {
-    disposeDemoController();
+  const openAuthView = (targetMode: 'signin' | 'signup', carriedTopic?: string, notice?: string) => {
     const cleanTopic = carriedTopic !== undefined ? carriedTopic.trim() : pendingTopic;
     if (carriedTopic !== undefined) {
       setPendingTopic(cleanTopic);
     }
+    setTrialNoticeUz(notice ?? '');
     setErrorUz('');
     setResetNoticeUz('');
     setVerifyNoticeUz('');
@@ -282,59 +296,51 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
     setReactionNonce((n) => n + 1);
   };
 
-  const openPrebuiltDemo = async (slug: string, fallbackTitle: string) => {
-    try {
-      let bundle: PrebuiltDemoBundle | undefined = demoBundles[slug];
-      if (!bundle) {
-        const resp = await fetch(`/demos/${slug}.json`);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        bundle = (await resp.json()) as PrebuiltDemoBundle;
-        setDemoBundles((prev) => ({ ...prev, [slug]: bundle! }));
+  const handleCardClick = async (slug: string, fallbackTitle: string) => {
+    if (loadingCardSlug) return;
+
+    // Enforce 1-demo × 1-minute trial strictly before even fetching
+    if (guestTrialStatus) {
+      if (guestTrialStatus.exhausted || guestTrialStatus.remainingSec <= 0) {
+        openAuthView(
+          'signup',
+          fallbackTitle,
+          '1 daqiqalik bepul jonli sinov tugagan — barcha darslarni ochish uchun hisobga kir.'
+        );
+        return;
       }
-      disposeDemoController();
-      setActiveDemo(bundle);
-      setDemoTouched(false);
-      setDemoMirvikMood('friendly');
-      setDemoSrcDoc(injectMirvoRuntimeSdk(bundle.html, bundle.manifest));
-      setView('demo');
-      setReactionNonce((n) => n + 1);
+      if (guestTrialStatus.slug !== slug) {
+        openAuthView(
+          'signup',
+          fallbackTitle,
+          `1 daqiqalik sinov faqat 1 ta dars («${guestTrialStatus.title}») uchun beriladi — qolgan darslar uchun hisobga kir.`
+        );
+        return;
+      }
+    }
+
+    const preloaded = demoBundles[slug];
+    if (preloaded && onStartGuestTrial) {
+      onStartGuestTrial(preloaded);
+      return;
+    }
+
+    setLoadingCardSlug(slug);
+    try {
+      const resp = await fetch(`/demos/${slug}.json`);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const bundle = (await resp.json()) as PrebuiltDemoBundle;
+      setDemoBundles((prev) => ({ ...prev, [slug]: bundle }));
+      if (onStartGuestTrial) {
+        onStartGuestTrial(bundle);
+      } else {
+        openAuthView('signup', bundle.title || fallbackTitle);
+      }
     } catch {
       openAuthView('signup', fallbackTitle);
+    } finally {
+      setLoadingCardSlug(null);
     }
-  };
-
-  const handleDemoIframeLoad = useCallback(() => {
-    const iframe = demoIframeRef.current;
-    if (!iframe) return;
-    disposeDemoController();
-
-    const ctrl = new VisualHostController();
-    demoControllerRef.current = ctrl;
-
-    ctrl.onEvent((ev) => {
-      if (ev.type === 'paramChanged' && ev.by === 'user') {
-        setDemoTouched(true);
-        setDemoMirvikMood('celebrate');
-        setReactionNonce((n) => n + 1);
-      }
-    });
-
-    void ctrl
-      .connectToIframe(iframe)
-      .then(async () => {
-        if (demoControllerRef.current !== ctrl) return;
-        await ctrl.setMode('interact');
-      })
-      .catch(() => {
-        // Keep the rendered Helium SVG visible cleanly
-      });
-  }, [disposeDemoController]);
-
-  const handleDemoReset = () => {
-    setDemoTouched(false);
-    setDemoMirvikMood('friendly');
-    setReactionNonce((n) => n + 1);
-    void demoControllerRef.current?.reset();
   };
 
   const handleLandingSubmit = (e?: React.FormEvent) => {
@@ -381,6 +387,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             : 'Qaytganingdan xursandman — darslaring joyida',
       };
     }
+    if (trialNoticeUz) {
+      return { mood: 'eureka', whisperUz: trialNoticeUz };
+    }
     if (pendingTopic) {
       return {
         mood: 'eureka',
@@ -394,11 +403,22 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           ? 'Hisob och va istalgan mavzuda simulyatsiya yarat'
           : 'Shaxsiy o‘quv xonangga kir',
     };
-  }, [actionSource, errorUz, focusedField, mode, pendingTopic, resetNoticeUz, showPassword, status]);
+  }, [
+    actionSource,
+    errorUz,
+    focusedField,
+    mode,
+    pendingTopic,
+    resetNoticeUz,
+    showPassword,
+    status,
+    trialNoticeUz,
+  ]);
 
   const completeWithMorph = (user: User) => {
     setErrorUz('');
     setResetNoticeUz('');
+    setTrialNoticeUz('');
     setCanOfferGoogleLink(false);
     setStatus('success');
     setReactionNonce((n) => n + 1);
@@ -623,7 +643,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const isVerifyMorphing = actionSource === 'verify' && status !== 'idle';
 
   // =========================================================================
-  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING + 4 LIVE ILLUSTRATED PREVIEW CARDS
+  // VIEW 1: SERENE WARM-CREAM AI PROMPT LANDING + 4 LIVE 1-MINUTE TRIAL CARDS
   // =========================================================================
   if (view === 'landing') {
     return (
@@ -657,7 +677,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           </div>
         </header>
 
-        {/* Centered Calm Editorial Stage + 4 Live Illustrated Helium 4 Medium Cards Below */}
+        {/* Centered Calm Editorial Stage + 4 Live Illustrated Cards Below */}
         <main className="flex-1 w-full max-w-[1080px] mx-auto px-4 sm:px-8 flex flex-col items-center justify-center pt-7 sm:pt-11 pb-10 sm:pb-14">
           <div className="mirvo-idle-breathe mb-3 sm:mb-4">
             <div className="sm:hidden">
@@ -720,7 +740,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </div>
           </form>
 
-          {/* 4 Live 1st-Frame Visual Preview Cards of Real Helium 4 Medium Simulations */}
+          {/* 4 Live 1st-Frame Visual Preview Cards (Pick 1 for a live 1-minute Mirvik voice lesson!) */}
           <section
             aria-label="Tayyor jonli simulyatsiya namunalari"
             className="mt-8 sm:mt-11 w-full"
@@ -729,12 +749,28 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               {QUICK_LANDING_DEMOS.map((item) => {
                 const bundle = demoBundles[item.slug];
                 const title = bundle?.title || item.fallbackTitle;
+                const isCardBusy = loadingCardSlug === item.slug;
+
+                let ctaLabel = 'Sinab ko‘rish';
+                if (isCardBusy) {
+                  ctaLabel = 'Ochilmoqda...';
+                } else if (guestTrialStatus) {
+                  if (guestTrialStatus.exhausted || guestTrialStatus.remainingSec <= 0) {
+                    ctaLabel = 'Boshlash';
+                  } else if (guestTrialStatus.slug === item.slug) {
+                    ctaLabel = `Davom etish (${guestTrialStatus.remainingSec}s)`;
+                  } else {
+                    ctaLabel = 'Boshlash';
+                  }
+                }
+
                 return (
                   <button
                     key={item.slug}
                     type="button"
-                    onClick={() => void openPrebuiltDemo(item.slug, title)}
-                    className="group text-left p-2.5 sm:p-3 rounded-[20px] sm:rounded-[22px] bg-white border border-[#ECE8E0] hover:border-[#2563EB]/45 shadow-[0_8px_22px_-12px_rgba(24,24,27,0.08)] hover:shadow-[0_14px_30px_-10px_rgba(37,99,235,0.16)] hover:-translate-y-0.5 active:scale-[0.985] transition-all cursor-pointer flex flex-col justify-between"
+                    disabled={Boolean(loadingCardSlug)}
+                    onClick={() => void handleCardClick(item.slug, title)}
+                    className="group text-left p-2.5 sm:p-3 rounded-[20px] sm:rounded-[22px] bg-white border border-[#ECE8E0] hover:border-[#2563EB]/45 shadow-[0_8px_22px_-12px_rgba(24,24,27,0.08)] hover:shadow-[0_14px_30px_-10px_rgba(37,99,235,0.16)] hover:-translate-y-0.5 active:scale-[0.985] transition-all cursor-pointer disabled:opacity-60 flex flex-col justify-between"
                   >
                     <div className="w-full">
                       <DemoPreviewThumbnail
@@ -748,7 +784,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                     </div>
 
                     <div className="mt-2.5 px-1 pb-0.5 inline-flex items-center gap-1 text-[12px] sm:text-[13px] font-bold text-[#2563EB]">
-                      <span>Sinab ko‘rish</span>
+                      <span>{ctaLabel}</span>
                       <ArrowRight
                         className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5"
                         aria-hidden="true"
@@ -782,108 +818,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 2: PURE FULL-BLEED MIRVO DEMO STAGE WITH MIRVIK (ZERO HTML SLIDERS!)
-  // =========================================================================
-  if (view === 'demo' && activeDemo) {
-    return (
-      <div
-        className="w-full h-[100dvh] max-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-hidden relative"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        {/* Full-Bleed Unobstructed Real Helium 4 Medium Stage */}
-        <section className="relative flex-1 min-h-0 w-full overflow-hidden bg-[#FAF8F5]">
-          <iframe
-            key={activeDemo.slug}
-            ref={demoIframeRef}
-            title={activeDemo.title}
-            sandbox="allow-scripts"
-            srcDoc={demoSrcDoc}
-            onLoad={handleDemoIframeLoad}
-            className="w-full h-full border-0 block bg-[#FAF8F5]"
-          />
-
-          {/* Floating Clean Top Controls (Exact Native Mirvo Stage Feel) */}
-          <header
-            className="pointer-events-none absolute z-40 inset-x-0 flex items-center justify-between gap-2 px-3 sm:px-5"
-            style={{ top: 'max(10px, env(safe-area-inset-top))' }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  disposeDemoController();
-                  setView('landing');
-                }}
-                aria-label="Orqaga"
-                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white border border-[#E7E3DB] text-[#18181B] flex items-center justify-center shadow-[0_4px_16px_rgba(24,24,27,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
-              </button>
-
-              <div className="pointer-events-auto h-10 sm:h-11 px-3.5 sm:px-4 rounded-full bg-white/95 backdrop-blur-md border border-[#E7E3DB] shadow-[0_4px_16px_rgba(24,24,27,0.06)] inline-flex items-center min-w-0">
-                <span className="text-[13.5px] sm:text-[15px] font-extrabold tracking-tight text-[#18181B] truncate max-w-[46vw] sm:max-w-[360px]">
-                  {activeDemo.title}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleDemoReset}
-                aria-label="Qayta boshlash"
-                title="Qayta boshlash"
-                className="pointer-events-auto w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-white/95 hover:bg-white border border-[#E7E3DB] text-[#52525B] hover:text-[#18181B] flex items-center justify-center shadow-[0_4px_16px_rgba(24,24,27,0.06)] active:scale-95 transition-all cursor-pointer shrink-0"
-              >
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openAuthView('signup', activeDemo.topic)}
-                className="pointer-events-auto min-h-[40px] sm:min-h-[42px] px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] sm:text-[14px] font-bold shadow-[0_4px_16px_rgba(30,58,138,0.22)] transition-colors cursor-pointer"
-              >
-                Boshlash
-              </button>
-            </div>
-          </header>
-        </section>
-
-        {/* Clean Mirvik Bottom Stage Bar (Matches Real Mirvo Lesson Screen — Zero Sliders!) */}
-        <footer
-          className="shrink-0 w-full px-4 sm:px-8 pt-1.5 bg-[#FAF8F5] border-t border-[#ECE8E0]/80"
-          style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
-        >
-          <div className="mx-auto w-full max-w-[680px] flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="shrink-0">
-                <MirvikMascot
-                  mood={demoMirvikMood}
-                  reactionNonce={reactionNonce}
-                  isSpeaking={false}
-                  mouthLevel={0}
-                  size={52}
-                />
-              </div>
-              <div className="min-w-0">
-                <span className="block text-[10.5px] font-extrabold uppercase tracking-[0.07em] text-[#2563EB]">
-                  Mirvik
-                </span>
-                <p className="text-[13px] sm:text-[14px] font-semibold text-[#18181B] leading-snug">
-                  {demoTouched
-                    ? 'Ajoyib! Ovoz bilan savol berish uchun Boshlash ni bos.'
-                    : 'Ekrandagi elementlarni qo‘ling bilan surib sinab ko‘r!'}
-                </p>
-              </div>
-            </div>
-          </div>
-        </footer>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // VIEW 3: EMAIL VERIFICATION GATE (EMAIL + PASSWORD SIGN-UPS ONLY)
+  // VIEW 2: EMAIL VERIFICATION GATE (EMAIL + PASSWORD SIGN-UPS ONLY)
   // =========================================================================
   if (view === 'verify') {
     const verifyMood: MirvikMood =
@@ -1010,7 +945,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 4: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
+  // VIEW 3: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
   // =========================================================================
   return (
     <div
@@ -1024,7 +959,11 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
         <button
           type="button"
           onClick={() => {
-            if (status === 'idle') setView('landing');
+            if (status === 'idle') {
+              onClearInitialAuth?.();
+              setTrialNoticeUz('');
+              setView('landing');
+            }
           }}
           className="min-h-[44px] px-3 -ml-3 rounded-full inline-flex items-center gap-2 text-[14px] font-bold text-[#52525B] hover:text-[#18181B] hover:bg-[#EFECE6]/75 transition-colors cursor-pointer"
         >
