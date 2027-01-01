@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, Check, Eye, EyeOff } from 'lucide-react';
 import type { MirvikMood } from '../types/board';
 import {
   formatFirebaseAuthErrorUz,
+  linkPasswordToGoogleAccountMirvo,
+  sendPasswordResetMirvo,
   signInWithEmailMirvo,
   signInWithGoogleMirvo,
 } from '../services/firebaseClient';
@@ -16,7 +18,14 @@ interface MirvikGlassAuthProps {
 
 type LandingViewMode = 'landing' | 'auth';
 type AuthVisualStatus = 'idle' | 'loading' | 'success';
-type ActiveActionSource = 'google' | 'email' | null;
+type ActiveActionSource = 'google' | 'email' | 'link' | null;
+
+const LINKABLE_AUTH_ERROR_CODES = new Set([
+  'auth/invalid-credential',
+  'auth/wrong-password',
+  'auth/user-not-found',
+  'auth/email-already-in-use',
+]);
 
 function computePasswordStrength(pw: string): number {
   if (!pw) return 0;
@@ -39,12 +48,17 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
   const [status, setStatus] = useState<AuthVisualStatus>('idle');
   const [actionSource, setActionSource] = useState<ActiveActionSource>(null);
   const [errorUz, setErrorUz] = useState<string>('');
+  const [resetNoticeUz, setResetNoticeUz] = useState<string>('');
+  const [resetSending, setResetSending] = useState<boolean>(false);
+  const [canOfferGoogleLink, setCanOfferGoogleLink] = useState<boolean>(false);
   const [reactionNonce, setReactionNonce] = useState<number>(1);
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
 
   const openAuthView = (targetMode: 'signin' | 'signup') => {
     setErrorUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
     setMode(targetMode);
     setView('auth');
     setReactionNonce((n) => n + 1);
@@ -52,13 +66,26 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   const { mood, whisperUz }: { mood: MirvikMood; whisperUz: string } = useMemo(() => {
     if (status === 'success') {
-      return { mood: 'celebrate', whisperUz: 'Tayyor! Shaxsiy o‘quv xonang ochildi' };
+      return {
+        mood: 'celebrate',
+        whisperUz:
+          actionSource === 'link'
+            ? 'Parol ulandi! Endi email+parol bilan ham kiraverasan'
+            : 'Tayyor! Shaxsiy o‘quv xonang ochildi',
+      };
     }
     if (status === 'loading') {
-      return { mood: 'thinking', whisperUz: 'Hisobing ulanmoqda...' };
+      return {
+        mood: 'thinking',
+        whisperUz:
+          actionSource === 'link' ? 'Google orqali parol ulanmoqda...' : 'Hisobing ulanmoqda...',
+      };
     }
     if (errorUz) {
       return { mood: 'thinking', whisperUz: errorUz };
+    }
+    if (resetNoticeUz) {
+      return { mood: 'friendly', whisperUz: resetNoticeUz };
     }
     if (focusedField === 'password') {
       if (showPassword) {
@@ -82,10 +109,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
           ? 'Hisob och va istalgan mavzuda simulyatsiya yarat'
           : 'Shaxsiy o‘quv xonangga kir',
     };
-  }, [errorUz, focusedField, mode, showPassword, status]);
+  }, [actionSource, errorUz, focusedField, mode, resetNoticeUz, showPassword, status]);
 
   const completeWithMorph = (user: User) => {
     setErrorUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
     setStatus('success');
     setReactionNonce((n) => n + 1);
     window.setTimeout(() => {
@@ -96,6 +125,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
   const handleGoogleClick = async () => {
     if (status !== 'idle') return;
     setErrorUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
     setActionSource('google');
     setStatus('loading');
     setReactionNonce((n) => n + 1);
@@ -117,16 +148,22 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
     const cleanEmail = email.trim();
     if (!cleanEmail || !password) {
       setErrorUz('Email va parolni kirit yoki Google orqali kir.');
+      setResetNoticeUz('');
+      setCanOfferGoogleLink(false);
       setReactionNonce((n) => n + 1);
       return;
     }
     if (password.length < 6) {
       setErrorUz('Parol kamida 6 ta belgidan iborat bo‘lishi kerak.');
+      setResetNoticeUz('');
+      setCanOfferGoogleLink(false);
       setReactionNonce((n) => n + 1);
       return;
     }
 
     setErrorUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
     setActionSource('email');
     setStatus('loading');
     setReactionNonce((n) => n + 1);
@@ -134,16 +171,83 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
       const user = await signInWithEmailMirvo(mode, cleanEmail, password, displayName);
       completeWithMorph(user);
     } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
       setStatus('idle');
       setActionSource(null);
       setErrorUz(formatFirebaseAuthErrorUz(err));
+      setCanOfferGoogleLink(
+        LINKABLE_AUTH_ERROR_CODES.has(code) && cleanEmail.includes('@') && password.length >= 6
+      );
       setReactionNonce((n) => n + 1);
+    }
+  };
+
+  const handleLinkPasswordToGoogle = async () => {
+    if (status !== 'idle') return;
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorUz('Avval email manzilingni kirit.');
+      setReactionNonce((n) => n + 1);
+      return;
+    }
+    if (password.length < 6) {
+      setErrorUz('Ulash uchun parol kamida 6 ta belgidan iborat bo‘lishi kerak.');
+      setReactionNonce((n) => n + 1);
+      return;
+    }
+
+    setErrorUz('');
+    setResetNoticeUz('');
+    setActionSource('link');
+    setStatus('loading');
+    setReactionNonce((n) => n + 1);
+    try {
+      const user = await linkPasswordToGoogleAccountMirvo(password, cleanEmail);
+      completeWithMorph(user);
+    } catch (err) {
+      setStatus('idle');
+      setActionSource(null);
+      setErrorUz(formatFirebaseAuthErrorUz(err));
+      setCanOfferGoogleLink(true);
+      setReactionNonce((n) => n + 1);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    if (status !== 'idle' || resetSending) return;
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setErrorUz('Avval email manzilingni kirit, keyin "Parolni unutdingmi?" ni bos.');
+      setResetNoticeUz('');
+      setReactionNonce((n) => n + 1);
+      return;
+    }
+
+    setErrorUz('');
+    setResetNoticeUz('');
+    setResetSending(true);
+    try {
+      await sendPasswordResetMirvo(cleanEmail);
+      setResetNoticeUz(
+        'Parolni tiklash havolasi emailingga yuborildi (Spam papkasini ham tekshir).'
+      );
+      setReactionNonce((n) => n + 1);
+    } catch (err) {
+      setErrorUz(formatFirebaseAuthErrorUz(err));
+      setReactionNonce((n) => n + 1);
+    } finally {
+      setResetSending(false);
     }
   };
 
   const toggleMode = () => {
     if (status !== 'idle') return;
     setErrorUz('');
+    setResetNoticeUz('');
+    setCanOfferGoogleLink(false);
     setMode((prev) => (prev === 'signin' ? 'signup' : 'signin'));
     setReactionNonce((n) => n + 1);
   };
@@ -159,6 +263,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
 
   const isEmailMorphing = actionSource === 'email' && status !== 'idle';
   const isGoogleMorphing = actionSource === 'google' && status !== 'idle';
+  const isLinkMorphing = actionSource === 'link' && status !== 'idle';
 
   // =========================================================================
   // VIEW 1: DEDICATED PUBLIC LANDING PAGE (ZERO LOGIN / GOOGLE FORM ON SCREEN)
@@ -348,7 +453,11 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             </h1>
             <p
               className={`mt-1.5 text-[13.5px] leading-snug ${
-                errorUz ? 'text-[#DC2626] font-semibold' : 'text-[#64748B] font-medium'
+                errorUz
+                  ? 'text-[#DC2626] font-semibold'
+                  : resetNoticeUz
+                    ? 'text-[#059669] font-semibold'
+                    : 'text-[#64748B] font-medium'
               }`}
             >
               {whisperUz}
@@ -448,6 +557,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                 onChange={(e) => {
                   setEmail(e.target.value);
                   if (errorUz) setErrorUz('');
+                  if (resetNoticeUz) setResetNoticeUz('');
+                  if (canOfferGoogleLink) setCanOfferGoogleLink(false);
                 }}
                 onFocus={() => {
                   setFocusedField('email');
@@ -461,12 +572,24 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
             </div>
 
             <div>
-              <label
-                htmlFor="mirvo-auth-password"
-                className="block text-[12.5px] font-semibold text-[#334155] mb-1.5"
-              >
-                Parol
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="mirvo-auth-password"
+                  className="block text-[12.5px] font-semibold text-[#334155]"
+                >
+                  Parol
+                </label>
+                {mode === 'signin' && (
+                  <button
+                    type="button"
+                    disabled={status !== 'idle' || resetSending}
+                    onClick={handlePasswordReset}
+                    className="py-1 -my-1 px-1 -mr-1 text-[12.5px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline disabled:opacity-50 cursor-pointer transition-colors"
+                  >
+                    {resetSending ? 'Yuborilmoqda...' : 'Parolni unutdingmi?'}
+                  </button>
+                )}
+              </div>
               <div className="relative flex items-center">
                 <input
                   id="mirvo-auth-password"
@@ -475,6 +598,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (errorUz) setErrorUz('');
+                    if (resetNoticeUz) setResetNoticeUz('');
+                    if (canOfferGoogleLink) setCanOfferGoogleLink(false);
                   }}
                   onFocus={() => {
                     setFocusedField('password');
@@ -533,6 +658,59 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({ onAuthenticate
                 )}
               </button>
             </div>
+
+            {canOfferGoogleLink && (
+              <div className="pt-1 space-y-1.5">
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    disabled={status !== 'idle'}
+                    onClick={handleLinkPasswordToGoogle}
+                    className={`min-h-[46px] flex items-center justify-center gap-2 font-bold text-[13.5px] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                      !isLinkMorphing
+                        ? 'w-full px-3.5 rounded-[12px] border border-[#2563EB]/35 bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8]'
+                        : status === 'loading'
+                          ? 'w-12 rounded-full bg-[#EFF6FF] border border-[#2563EB]'
+                          : 'w-12 rounded-full bg-[#2563EB] text-white'
+                    }`}
+                  >
+                    {!isLinkMorphing && (
+                      <>
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#EA4335"
+                            d="M12 10.2v3.9h5.5c-.24 1.26-.96 2.33-2.04 3.05l3.3 2.56c1.92-1.77 3.03-4.38 3.03-7.48 0-.72-.06-1.41-.19-2.03H12z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 22c2.75 0 5.06-.91 6.75-2.47l-3.3-2.56c-.91.61-2.08.98-3.45.98-2.65 0-4.9-1.79-5.7-4.2l-3.41 2.64C4.57 19.73 8.01 22 12 22z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M6.3 13.75A5.98 5.98 0 0 1 5.98 12c0-.61.11-1.2.32-1.75L2.89 7.61A9.98 9.98 0 0 0 2 12c0 1.61.39 3.13 1.08 4.39l3.22-2.64z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M12 6.05c1.5 0 2.84.52 3.9 1.53l2.92-2.92C17.05 3.02 14.75 2 12 2 8.01 2 4.57 4.27 2.89 7.61l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
+                          />
+                        </svg>
+                        <span>Shu parolni Google hisobimga ulash</span>
+                      </>
+                    )}
+                    {isLinkMorphing && status === 'loading' && (
+                      <span className="w-5 h-5 rounded-full border-2 border-[#3B82F6]/30 border-t-[#2563EB] animate-spin" />
+                    )}
+                    {isLinkMorphing && status === 'success' && (
+                      <Check className="w-5 h-5 stroke-[3] text-white" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11.5px] leading-snug text-[#64748B] text-center">
+                  1 marta Google orqali tasdiqlaysan — keyin ham Google, ham shu parol bilan
+                  kiraverasan.
+                </p>
+              </div>
+            )}
           </form>
 
           <div className="mt-5 pt-4 border-t border-[#F1F5F9] flex items-center justify-center gap-1.5 text-[13.5px]">

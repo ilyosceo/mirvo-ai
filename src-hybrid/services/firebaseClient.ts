@@ -1,17 +1,21 @@
 import { FirebaseError, getApps, initializeApp } from 'firebase/app';
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
+  linkWithCredential,
   linkWithPopup,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
   updateProfile,
   type User,
 } from 'firebase/auth';
@@ -86,30 +90,44 @@ export function formatFirebaseAuthErrorUz(err: unknown): string {
   const code =
     err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
 
+  if (
+    code === 'mirvo/google-email-mismatch' &&
+    err &&
+    typeof err === 'object' &&
+    'message' in err &&
+    typeof (err as { message?: unknown }).message === 'string'
+  ) {
+    return (err as { message: string }).message;
+  }
+
   switch (code) {
     case 'auth/invalid-email':
       return 'Email manzili noto‘g‘ri kiritildi.';
     case 'auth/user-not-found':
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
-      return 'Email yoki parol mos kelmadi. Parolni tekshiring yoki yangi hisob oching.';
+      return 'Email yoki parol mos kelmadi. Ilgari Google bilan kirgan bo‘lsang — Google tugmasini bos yoki shu parolni Google hisobingga ula.';
     case 'auth/email-already-in-use':
-      return 'Bu email allaqachon ro‘yxatdan o‘tgan — "Kirish" rejimida parolni kiriting.';
+      return 'Bu email allaqachon ro‘yxatdan o‘tgan. Kirishga o‘t yoki ilgari Google bilan kirgan bo‘lsang, shu parolni Google hisobingga ula.';
+    case 'auth/provider-already-linked':
+      return 'Bu hisobga parol allaqachon ulangan.';
+    case 'auth/requires-recent-login':
+      return 'Xavfsizlik uchun Google orqali qayta tasdiqla.';
     case 'auth/weak-password':
       return 'Parol kamida 6 ta belgidan iborat bo‘lishi kerak.';
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
-      return 'Google oynasi yopildi. Qayta urinib ko‘ring.';
+      return 'Google oynasi yopildi. Qayta urinib ko‘r.';
     case 'auth/popup-blocked':
-      return 'Brauzer qalqib chiquvchi oynani to‘sdi — ruxsat berib qayta bosing.';
+      return 'Brauzer qalqib chiquvchi oynani to‘sdi — ruxsat berib qayta bos.';
     case 'auth/unauthorized-domain':
-      return 'Ushbu domen Firebase Auth ruxsatlariga qo‘shilmagan (mirvo-uz.web.app orqali kiring).';
+      return 'Ushbu domen Firebase Auth ruxsatlariga qo‘shilmagan.';
     case 'auth/too-many-requests':
-      return 'Urinishlar ko‘payib ketdi. Biroz kutib qayta urinib ko‘ring.';
+      return 'Urinishlar ko‘payib ketdi. Biroz kutib qayta urinib ko‘r.';
     case 'auth/network-request-failed':
-      return 'Internet aloqasini tekshirib qayta urinib ko‘ring.';
+      return 'Internet aloqasini tekshirib qayta urinib ko‘r.';
     default:
-      return 'Kirishda xatolik yuz berdi. Qayta urinib ko‘ring.';
+      return 'Kirishda xatolik yuz berdi. Qayta urinib ko‘r.';
   }
 }
 
@@ -304,6 +322,70 @@ export async function signInWithEmailMirvo(
   const cred = await signInWithEmailAndPassword(mirvoAuth, cleanEmail, password);
   await syncMirvoUserProfile(cred.user);
   return cred.user;
+}
+
+export async function sendPasswordResetMirvo(email: string): Promise<void> {
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw Object.assign(new Error('Invalid email'), { code: 'auth/invalid-email' });
+  }
+  await sendPasswordResetEmail(mirvoAuth, cleanEmail, { url: 'https://mirvo.uz' });
+}
+
+/**
+ * Confirms Google ownership via OAuth popup and links (or updates) an email+password credential
+ * on the exact same Firebase UID so all existing saved simulations remain intact.
+ */
+export async function linkPasswordToGoogleAccountMirvo(
+  password: string,
+  expectedEmail?: string
+): Promise<User> {
+  if (!password || password.length < 6) {
+    throw Object.assign(new Error('Weak password'), { code: 'auth/weak-password' });
+  }
+
+  const cred = await signInWithPopup(mirvoAuth, googleProvider);
+  const user = cred.user;
+  const googleEmail = user.email?.trim() || '';
+
+  if (!googleEmail) {
+    await signOut(mirvoAuth).catch(() => {});
+    throw Object.assign(new Error('Google email topilmadi.'), { code: 'auth/invalid-email' });
+  }
+
+  const cleanExpected = expectedEmail?.trim().toLowerCase() || '';
+  if (cleanExpected && googleEmail.toLowerCase() !== cleanExpected) {
+    await signOut(mirvoAuth).catch(() => {});
+    throw Object.assign(
+      new Error(`Google oynasida aynan ${expectedEmail?.trim()} hisobini tanla.`),
+      { code: 'mirvo/google-email-mismatch' }
+    );
+  }
+
+  const hasPasswordProvider = user.providerData.some((p) => p.providerId === 'password');
+  if (hasPasswordProvider) {
+    await updatePassword(user, password);
+  } else {
+    const emailCred = EmailAuthProvider.credential(googleEmail, password);
+    try {
+      const linked = await linkWithCredential(user, emailCred);
+      await syncMirvoUserProfile(linked.user);
+      return linked.user;
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/provider-already-linked' || code === 'auth/credential-already-in-use') {
+        await updatePassword(user, password);
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  await syncMirvoUserProfile(user);
+  return user;
 }
 
 export async function signInGuestMirvo(): Promise<User> {
