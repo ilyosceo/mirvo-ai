@@ -33,6 +33,14 @@
   ],
   "rewrites": [
     {
+      "source": "/__/auth/:path*",
+      "destination": "https://mirvo-uz.firebaseapp.com/__/auth/:path*"
+    },
+    {
+      "source": "/__/firebase/init.json",
+      "destination": "https://mirvo-uz.firebaseapp.com/__/firebase/init.json"
+    },
+    {
       "source": "/api/live-token",
       "destination": "/api/chat?mode=live_token"
     },
