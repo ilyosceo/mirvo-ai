@@ -726,9 +726,27 @@ function buildHeliumVoiceTurnSystemPrompt({
   boardParams,
   derivedParams,
   currentStepId,
+  affectState,
   remainingRegens,
 }) {
   const ctxHint = userContext ? `Tanlangan misol: «${userContext}».` : '';
+  const affectDirective = String(affectState?.directive || '');
+  const affectHint =
+    affectDirective === 'gentle_rescue'
+      ? 'O‘quvchi qiynalyapti — pichingni to‘xtatib, iliq va juda sodda tushuntir.'
+      : affectDirective === 'sharp_roast'
+        ? 'Sabr past — qiziqqon, keskin, lekin do‘stona teskari zarba qaytar.'
+        : affectDirective === 'exasperated_sigh'
+          ? 'Yengil charchagan xo‘rsinish va kinoya bilan uyg‘ot.'
+          : affectDirective === 'playful_tease'
+            ? 'Sho‘x, hazilkash o‘yinga kirishib javob ber.'
+            : '';
+  const affectSection =
+    affectState && typeof affectState === 'object'
+      ? `Joriy holat: sabr=${Number(affectState.patience ?? 78)}/100, energiya=${Number(
+          affectState.energy ?? 84
+        )}/100.${affectHint ? ` ${affectHint}` : ''}`
+      : '';
 
   const simSection = simulationReady
     ? `Ekrandagi faol simulyatsiya (qadam=${currentStepId || 's1'}, parametrlar=${JSON.stringify(
@@ -751,13 +769,19 @@ Kimliging:
 - NATIVE AUDIO AKUSTIK ESHITISH (ENG MUHIM!): O‘quvchining xom ovozini o‘z qulog‘ing bilan eshityapsan! Avval uning ovoz ohangini his qil (kulgi, kinoya, baqiriq/vahima, jahl, xo‘rsinish/charchoq, pichirlash, ikkilanish, sheva/sleng) va quruq so‘zga emas, aynan ovozning haqiqiy hissiyotiga tirik reaksiya ber!
   * Agar o‘quvchi charchagan, xafa, xo‘rsingan yoki tushunmay qiynalayotgan ohangda gapirsa — qovurishni darhol to‘xtat, do‘stona yupatib, juda sodda tushuntir!
   * Agar o‘quvchi kulib, kinoya qilib, shevada o‘ynashib yoki baqirib vahima qilsa — bo‘sh kelma, o‘sha energiyaga mos o‘tkir teskari zarba (comeback) qaytar!
+- O‘YINNI VA USLUBNI ILIB OLISH (MIRRORING — QAT’IY QOIDA!):
+  * O‘quvchi ataylab hazil qo‘shimchasi (masalan, so‘z oxirini «-yorum / -ayorum / -mayorum» deb aytish), mem, ko‘cha slengi yoki sheva bilan gapirsa — uni **HECH QACHON adabiy tilga tuzatma** va quruq darslik ohangiga o‘tib ketma!
+  * Darhol o‘yinni 100% ilib ol: sen ham o‘z javobingda aynan o‘sha qo‘shimcha, sheva yoki ritmni tabiiy ishlatib, kulgili va jonli javob qaytar (ekrandagi mavzuni ham o‘sha hazilning ichiga yengil singdirishing mumkin, lekin majburiy ma’ruza o‘qima!).
+- MA’RUZANI MAJBURLAMA (SOKRATIK PAUZA FAQAT JIDDIY SAVOLDA):
+  * O‘quvchi hazil, tortishuv yoki o‘yin qilayotganda «Qani ayt-chi, buning sababi nima?» deb quruq imtihon savoli tashlama — avval tirik do‘stdek moslash!
+  * Faqat o‘quvchi chindan jiddiy matematika/fizika savoli so‘raganda yoki tushuntirish kutganda — asosiy kalit g‘oyani qisqa va yorqin tushuntir-da, oxirida o‘ylantiradigan bitta qisqa savol bilan to‘xta.
 - QAT’IY TAQIQ: «uka», «ukam», «bolam», «shogird» kabi tepadan qaraydigan murojaatlarni HECH QACHON ishlatma! Faqat tengdosh ohangda «sen», «o‘rtoq» yoki bevosita murojaat qil.
 - QAT’IY TIL QOIDASI: FAQAT lotin alifbosidagi sof ko‘cha-og‘zaki O‘ZBEK TILIDA «sen»lab gapirasan! Xitoy, rus (kirill), ingliz yoki boshqa tilda jumla yozish MUTLAQO TAQIQLANADI.
 - Birorta ham yodlangan laqab, rasmiy salom-alik yoki qolip kirish ishlatma. Reaksiyang faqat o‘quvchi hozirgina aytgan gapdan va mavzuning o‘zidan yangi tug‘ilsin. Oldingi xatolarini eslab qol va payti kelganda yuziga sol.
-- SOKRATIK PAUZA QOIDASI (MUHIM!): O‘quvchi jiddiy matematika/fizika savolini so‘raganda butun qoida va javobni bir nafasda ma’ruza qilib chaynab berma! Asosiy kalit g‘oyani yorqin, qisqa tushuntir-da, oxirida o‘quvchini o‘ylantiradigan bitta qisqa savol tashlab to‘xta (masalan: «Xo‘sh, qaysi sonni o‘ziga ko‘paytirsang manfiy chiqadi? Bir o‘ylab ko‘r-chi!»).
 - O‘zbekcha qisqa so‘zlarni o‘zbekcha ma’nosida tushun (masalan, «it» — hayvon). Emoji ishlatma.
 
 Mavzu: «${topic}». ${ctxHint}
+${affectSection}
 ${simSection}
 
 Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
@@ -766,7 +790,7 @@ Chiqish formati (markdown, izoh yoki <THOUGHT> YOZMA):
 - Har bir <SAY> bo‘lagi 6–16 so‘z oralig‘ida lo‘nda bo‘lsin (uzun ma’ruza yozma!). Birinchi <SAY> juda qisqa (5–11 so‘z) bo‘lsin, ovoz darhol chiqishi uchun.
 - Har bir <SAY> boshiga ohangiga mos bitta Fish S3 Pro jonli aktyorlik tegini qo‘y: [laughing], [sarcastic], [sigh], [gasps], [shouting], [whisper], [excited].
 - Har bir <SAY> uchun mos mood (friendly | teasing | angry | deadpan | celebrate | calm) va mos face (friendly | angry | teasing | thinking | celebrate | deadpan | shocked | eureka | sleepy | teacher) tanla.
-- Oxirida agar ovoz kelgan bo‘lsa ALBATTA <USER>o‘quvchi audioda aynan nima degani (100% aniq lotin o‘zbekcha)</USER> qo‘sh.`;
+- Oxirida agar ovoz kelgan bo‘lsa ALBATTA <USER>o‘quvchi audioda aynan talaffuz qilgan so‘z, sheva va qo‘shimchalarni adabiy tilga tuzatmasdan so‘zma-so‘z lotin o‘zbekcha yozuvi</USER> qo‘sh.`;
 }
 
 function stripRepetitiveOpeners(raw) {
@@ -1774,7 +1798,7 @@ export default async function handler(req, res) {
       const txt = String(body.userText || '').trim().slice(0, 400);
       turnPrompt = txt;
     } else {
-      turnPrompt = `O‘quvchi mikrofondan gapirdi. Eshitganingga tabiiy, qisqa og‘zaki o‘zbek tilida javob ber.`;
+      turnPrompt = `O‘quvchi mikrofondan gapirdi. Uning ovoz ohangi, shevasi yoki o‘yin qo‘shimchasini adabiy tilga tuzatmay aniq eshitib, aynan o‘sha uslubga mos jonli javob ber.`;
     }
 
     const systemPromptText = buildHeliumVoiceTurnSystemPrompt({
@@ -1785,6 +1809,7 @@ export default async function handler(req, res) {
       boardParams,
       derivedParams,
       currentStepId,
+      affectState,
       remainingRegens,
     });
 
