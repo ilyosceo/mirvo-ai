@@ -32,12 +32,18 @@ import {
 } from 'firebase/firestore';
 import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 
+const RESOLVED_AUTH_DOMAIN =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'mirvo.uz' || window.location.hostname === 'www.mirvo.uz')
+    ? window.location.hostname
+    : 'mirvo-uz.firebaseapp.com';
+
 const MIRVO_FIREBASE_CONFIG = {
   projectId: 'mirvo-uz',
   appId: '1:760578373782:web:0ec3aa9a84722ce1cf6ab7',
   storageBucket: 'mirvo-uz.firebasestorage.app',
   apiKey: 'AIzaSyDvRK1vG3xdzlQ6gKrQzIozDr4CurUypE4',
-  authDomain: 'mirvo-uz.firebaseapp.com',
+  authDomain: RESOLVED_AUTH_DOMAIN,
   messagingSenderId: '760578373782',
 };
 
