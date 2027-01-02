@@ -376,21 +376,21 @@ async function readServerGuestTrial(req, nowMs) {
   const cookieRec = verifyGuestTrialCookieToken(cookies[GUEST_TRIAL_COOKIE_NAME]);
   const ipHash = getClientIpHash(req);
 
-  const [ipRaw, sidRaw] = await Promise.all([
-    kvGetJson(`gt:ip:${ipHash}`),
-    cookieRec?.sid ? kvGetJson(`gt:sid:${cookieRec.sid}`) : Promise.resolve(null),
-  ]);
+  // Strictly isolate guest trial to THIS browser's signed HttpOnly `sid` cookie.
+  // Never share guest cooldown across IP (CGNAT / Wi-Fi shares 1 IP across hundreds of users).
+  if (!cookieRec) {
+    return { record: null, ipHash, hadStaleCookie: Boolean(cookies[GUEST_TRIAL_COOKIE_NAME]) };
+  }
 
-  const candidates = [cookieRec, normalizeServerTrialRecord(ipRaw), normalizeServerTrialRecord(sidRaw)].filter(
+  const sidRaw = cookieRec.sid ? await kvGetJson(`gt:sid:${cookieRec.sid}`) : null;
+  const candidates = [cookieRec, normalizeServerTrialRecord(sidRaw)].filter(
     (item) => item && nowMs < item.resetAtMs
   );
 
   if (candidates.length === 0) {
-    return { record: null, ipHash, hadStaleCookie: Boolean(cookies[GUEST_TRIAL_COOKIE_NAME]) };
+    return { record: null, ipHash, hadStaleCookie: true };
   }
 
-  // Pick the strictest unexpired server record (latest resetAtMs, highest turnsUsed).
-  // NEVER stamps a new +5h on read!
   candidates.sort((a, b) => b.resetAtMs - a.resetAtMs);
   const winner = { ...candidates[0] };
   for (const c of candidates) {
@@ -401,12 +401,11 @@ async function readServerGuestTrial(req, nowMs) {
   return { record: winner, ipHash, hadStaleCookie: false };
 }
 
-async function persistServerGuestTrial(ipHash, rec, nowMs) {
+async function persistServerGuestTrial(_ipHash, rec, nowMs) {
   const ttlSec = Math.max(60, Math.ceil((rec.resetAtMs - nowMs) / 1000) + 120);
-  await Promise.all([
-    kvSetJson(`gt:ip:${ipHash}`, rec, ttlSec),
-    rec.sid ? kvSetJson(`gt:sid:${rec.sid}`, rec, ttlSec) : Promise.resolve(true),
-  ]);
+  if (rec.sid) {
+    await kvSetJson(`gt:sid:${rec.sid}`, rec, ttlSec);
+  }
 }
 
 /* ============================================================================
@@ -567,6 +566,8 @@ async function readAccountLessonSession(req, uid, plan, nowMs) {
   const cookieSess = verifyGenericCookieJson(cookies[ACCOUNT_SESSION_COOKIE_NAME]);
   const kvSess = await kvGetJson(`ls:uid:${uid}`);
 
+  // Strictly isolate logged-in account timers to this user's own Firebase UID.
+  // Never inherit a guest trial timer or another user's IP cooldown.
   const candidates = [];
   for (const src of [cookieSess, kvSess]) {
     if (
@@ -588,21 +589,6 @@ async function readAccountLessonSession(req, uid, plan, nowMs) {
     }
   }
 
-  // For Free accounts, also honor an active/exhausted same-IP guest trial cooldown
-  // so creating throwaway Free accounts on the same IP cannot bypass the 5-hour limit.
-  if (plan === 'free') {
-    const { record: ipTrial } = await readServerGuestTrial(req, nowMs);
-    if (ipTrial && nowMs < ipTrial.resetAtMs) {
-      candidates.push({
-        uid,
-        plan: 'free',
-        startedAtMs: ipTrial.startedAtMs,
-        expiresAtMs: ipTrial.expiresAtMs,
-        resetAtMs: ipTrial.resetAtMs,
-      });
-    }
-  }
-
   if (candidates.length === 0) return null;
   candidates.sort((a, b) => b.resetAtMs - a.resetAtMs);
   const winner = { ...candidates[0] };
@@ -612,26 +598,10 @@ async function readAccountLessonSession(req, uid, plan, nowMs) {
   return winner;
 }
 
-async function persistAccountLessonSession(req, res, uid, plan, sessionRec, nowMs) {
+async function persistAccountLessonSession(req, res, uid, _plan, sessionRec, nowMs) {
   const ttlSec = Math.max(60, Math.ceil((sessionRec.resetAtMs - nowMs) / 1000) + 120);
   await kvSetJson(`ls:uid:${uid}`, sessionRec, ttlSec);
   setSignedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME, sessionRec, ttlSec);
-  if (plan === 'free') {
-    const ipHash = getClientIpHash(req);
-    await persistServerGuestTrial(
-      ipHash,
-      {
-        sid: `u-${uid.slice(0, 12)}`,
-        slug: 'free-account',
-        title: 'Bepul dars',
-        startedAtMs: sessionRec.startedAtMs,
-        expiresAtMs: sessionRec.expiresAtMs,
-        resetAtMs: sessionRec.resetAtMs,
-        turnsUsed: 0,
-      },
-      nowMs
-    );
-  }
 }
 
 function parseUzBankCreditSms(rawText) {

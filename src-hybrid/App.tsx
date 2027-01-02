@@ -7,19 +7,19 @@ import {
   ArrowUp,
   Atom,
   Calculator,
+  Check,
   ChevronDown,
   Compass,
+  Copy,
   Cpu,
   Droplets,
   History,
   Leaf,
-  Lock,
   LogOut,
   Maximize2,
   Mic,
   Minimize2,
   RefreshCw,
-  Sparkles,
   Wind,
   X,
   Zap,
@@ -54,9 +54,17 @@ import {
 import type { MirvikMood } from './types/board';
 import { MirvikGlassAuth } from './components/MirvikGlassAuth';
 import { MirvikMascot } from './components/MirvikMascot';
-import { MirvoProModal, type MirvoPaymentDisplayConfig } from './components/MirvoProModal';
 
 type MirvoStageState = 'ENTRY' | 'LIVE_BRIDGE' | 'LIVE_SIM';
+
+interface MirvoPaymentDisplayConfig {
+  priceUzs: number;
+  cardNumber: string;
+  cardHolder: string;
+  cardType: string;
+  isSampleCard: boolean;
+  requiresBankSms?: boolean;
+}
 
 interface AccountLessonSession {
   plan: 'free' | 'pro';
@@ -66,6 +74,334 @@ interface AccountLessonSession {
   remainingSec: number;
   exhausted: boolean;
 }
+
+function formatPriceUzs(amount: number): string {
+  return `${Math.round(amount)
+    .toString()
+    .replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} so‘m`;
+}
+
+function readFileAsBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      resolve({
+        base64: commaIdx >= 0 ? result.slice(commaIdx + 1) : result,
+        mimeType: file.type || 'image/jpeg',
+      });
+    };
+    reader.onerror = () => reject(new Error('Rasmni o‘qib bo‘lmadi'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const QuietProCheckoutModal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  plan: 'free' | 'pro';
+  proUntilMs: number | null;
+  payment: MirvoPaymentDisplayConfig | null;
+  reasonUz?: string;
+  onProActivated: (proUntilMs: number, serverNowMs?: number) => void;
+}> = ({ open, onClose, plan, proUntilMs, payment, reasonUz = '', onProActivated }) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [copiedCard, setCopiedCard] = useState<boolean>(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [errorUz, setErrorUz] = useState<string>('');
+  const [successUz, setSuccessUz] = useState<string>('');
+
+  useEffect(() => {
+    if (!open) {
+      setErrorUz('');
+      setSuccessUz('');
+      setSubmitting(false);
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, open, submitting]);
+
+  if (!open) return null;
+
+  const cfg: MirvoPaymentDisplayConfig = payment || {
+    priceUzs: 99000,
+    cardNumber: '9860 0000 0000 0000',
+    cardHolder: 'MIRVO AI (NAMUNA KARTA)',
+    cardType: 'Humo',
+    isSampleCard: true,
+  };
+
+  const remainingProDays =
+    plan === 'pro' && proUntilMs ? Math.max(1, Math.ceil((proUntilMs - Date.now()) / 86400000)) : 0;
+
+  const handleCopyCard = async () => {
+    try {
+      await navigator.clipboard.writeText(cfg.cardNumber.replace(/\s+/g, ''));
+      setCopiedCard(true);
+      window.setTimeout(() => setCopiedCard(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handlePickFile = (file: File | null | undefined) => {
+    if (!file) return;
+    setErrorUz('');
+    setSuccessUz('');
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())) {
+      setErrorUz('Faqat JPG, PNG yoki WebP rasm yuklang.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setErrorUz('Rasm hajmi 4 MB dan oshmasin.');
+      return;
+    }
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setSelectedFile(file);
+    setPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleSubmitReceipt = async () => {
+    if (!selectedFile || submitting) return;
+    setErrorUz('');
+    setSuccessUz('');
+    setSubmitting(true);
+    try {
+      const idToken = await mirvoAuth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) {
+        setErrorUz('Avval hisobingizga kiring.');
+        setSubmitting(false);
+        return;
+      }
+      const { base64, mimeType } = await readFileAsBase64(selectedFile);
+      const resp = await fetch('/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          mode: 'verify_pro_receipt',
+          imageBase64: base64,
+          mimeType,
+        }),
+      });
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        proUntilMs?: number;
+        serverNowMs?: number;
+        messageUz?: string;
+        error?: string;
+      };
+      if (!resp.ok || !data?.ok) {
+        setErrorUz(data?.error || 'Chek tasdiqlanmadi. Qayta urinib ko‘ring.');
+        setSubmitting(false);
+        return;
+      }
+      setSuccessUz(data.messageUz || 'Mirvo Pro faollashtirildi.');
+      if (data.proUntilMs) {
+        onProActivated(data.proUntilMs, data.serverNowMs);
+      }
+      window.setTimeout(onClose, 1300);
+    } catch {
+      setErrorUz('Internet aloqasini tekshiring.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Mirvo Pro"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-[#18181B]/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div className="mirvo-composer-scroll w-full sm:max-w-[428px] max-h-[92dvh] overflow-y-auto rounded-t-[20px] sm:rounded-[20px] bg-white border border-[#E7E3DB] text-[#18181B]">
+        <div className="px-6 pt-5 pb-4 flex items-start justify-between gap-4 border-b border-[#F1EFEA]">
+          <div>
+            <h2 className="text-[19px] font-extrabold tracking-[-0.025em] text-[#18181B]">
+              Mirvo Pro
+            </h2>
+            <p className="mt-0.5 text-[14px] font-semibold text-[#52525B] tabular-nums">
+              {formatPriceUzs(cfg.priceUzs)} / oy
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Yopish"
+            className="w-8 h-8 -mr-1 rounded-full hover:bg-[#F5F2EC] text-[#71717A] hover:text-[#18181B] flex items-center justify-center cursor-pointer transition-colors"
+          >
+            <X className="w-[18px] h-[18px]" />
+          </button>
+        </div>
+
+        <div
+          className="px-6 pt-4 pb-6 space-y-5"
+          style={{ paddingBottom: 'max(22px, env(safe-area-inset-bottom))' }}
+        >
+          {reasonUz && plan !== 'pro' && (
+            <p className="text-[13.5px] leading-relaxed text-[#3F3F46] font-medium">
+              {reasonUz}
+            </p>
+          )}
+
+          <ul className="space-y-2 text-[13.5px] text-[#3F3F46]">
+            <li className="flex items-start gap-2.5">
+              <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5 stroke-[2.4]" />
+              <span>Istalgan o‘z mavzungizda jonli simulyatsiya yaratish</span>
+            </li>
+            <li className="flex items-start gap-2.5">
+              <Check className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5 stroke-[2.4]" />
+              <span>Har 45 daqiqada 10 daqiqalik to‘liq jonli dars</span>
+            </li>
+          </ul>
+
+          {plan === 'pro' ? (
+            <div className="pt-2 border-t border-[#F1EFEA] text-[13.5px] text-[#3F3F46]">
+              Obuna faol — yana <strong className="text-[#18181B]">{remainingProDays} kun</strong>{' '}
+              qoldi.
+            </div>
+          ) : (
+            <div className="pt-4 border-t border-[#F1EFEA] space-y-4">
+              {/* Quiet, clean bank transfer details */}
+              <div className="rounded-[14px] bg-[#FAF8F5] border border-[#ECE8E0] p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-medium text-[#71717A]">
+                      {cfg.cardType} karta raqami{cfg.isSampleCard ? ' · namuna' : ''}
+                    </div>
+                    <div
+                      className="mt-0.5 text-[16px] font-bold tracking-[0.03em] text-[#18181B] tabular-nums select-all"
+                      style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                    >
+                      {cfg.cardNumber}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCard()}
+                    className="h-8 px-3 rounded-full bg-white hover:bg-[#F5F2EC] border border-[#DDD8CE] text-[12px] font-semibold text-[#18181B] inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                  >
+                    {copiedCard ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#059669]" />
+                        <span>Nusxalandi</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-[#71717A]" />
+                        <span>Nusxalash</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="pt-2.5 border-t border-[#ECE8E0] flex items-center justify-between gap-3 text-[13px]">
+                  <span className="text-[#71717A]">Oluvchi</span>
+                  <span className="font-semibold text-[#18181B] text-right">{cfg.cardHolder}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-[13px]">
+                  <span className="text-[#71717A]">Summa</span>
+                  <span className="font-bold text-[#18181B] tabular-nums">
+                    {formatPriceUzs(cfg.priceUzs)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Quiet receipt upload */}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => handlePickFile(e.target.files?.[0])}
+              />
+
+              {!selectedFile ? (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full h-12 rounded-[12px] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#DDD8CE] text-[14px] font-semibold text-[#18181B] flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  To‘lov cheki rasmini yuklash
+                </button>
+              ) : (
+                <div className="rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0] p-2.5 flex items-center gap-3">
+                  {previewUrl && (
+                    <img
+                      src={previewUrl}
+                      alt="Chek"
+                      className="w-11 h-12 rounded-[8px] object-cover border border-[#E7E3DB] bg-white shrink-0"
+                    />
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[13px] font-semibold text-[#18181B] truncate">
+                      {selectedFile.name}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-[12px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                    >
+                      Boshqa rasm tanlash
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {errorUz && (
+                <p className="text-[13px] font-medium text-[#DC2626] leading-snug">{errorUz}</p>
+              )}
+              {successUz && (
+                <p className="text-[13px] font-semibold text-[#059669] leading-snug">{successUz}</p>
+              )}
+
+              <button
+                type="button"
+                disabled={!selectedFile || submitting}
+                onClick={() => void handleSubmitReceipt()}
+                className="w-full h-12 rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+              >
+                {submitting ? (
+                  <>
+                    <span className="w-4 h-4 rounded-full border-2 border-white/35 border-t-white animate-spin" />
+                    <span>Tekshirilmoqda...</span>
+                  </>
+                ) : (
+                  <span>Tasdiqlash</span>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 interface SessionSimulationItem {
   id: string;
@@ -1705,13 +2041,25 @@ export const App: React.FC = () => {
           }
           if (data?.code === 'lesson_cooldown') {
             if (data.plan !== 'pro') {
+              const leftHms = data.session?.resetAtMs
+                ? formatCooldownHms(
+                    data.session.resetAtMs - (Date.now() + serverClockOffsetRef.current)
+                  )
+                : '';
               setProModalReasonUz(
-                'Bepul 1 daqiqalik limit tugadi — 5 soat kutmasdan 10 daqiqalik darslarga o‘tish uchun Mirvo Pro oling.'
+                leftHms
+                  ? `Keyingi bepul sinov ${leftHms} dan keyin ochiladi. Kutmasdan davom etish uchun Mirvo Pro’ga o‘ting.`
+                  : 'Bepul 1 daqiqalik limit tugadi — kutmasdan davom etish uchun Mirvo Pro’ga o‘ting.'
               );
               setProModalOpen(true);
             } else {
+              const leftHms = data.session?.resetAtMs
+                ? formatCooldownHms(
+                    data.session.resetAtMs - (Date.now() + serverClockOffsetRef.current)
+                  )
+                : '45:00';
               setCooldownBannerUz(
-                '10 daqiqalik dars yakunlandi — keyingi dars 45 daqiqalik tanaffus tugashi bilan ochiladi.'
+                `10 daqiqalik dars yakunlandi — keyingi dars ${leftHms} dan keyin ochiladi.`
               );
             }
             return null;
@@ -2191,23 +2539,23 @@ export const App: React.FC = () => {
 
     return (
       <main className="mirvo-root mirvo-entry-shell relative w-full flex flex-col overflow-x-hidden">
-        {/* Clean Full-Width Electric STEM Top Navigation Bar (M+V Cobalt Logo Left + Compact Profile Right) */}
+        {/* Minimal Quiet Top Bar */}
         <header
-          className="relative z-20 w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/88 backdrop-blur-md"
+          className="relative z-20 w-full border-b border-[#ECE8E0] bg-[#FAF8F5]/90 backdrop-blur-md"
           style={{
-            paddingTop: 'max(10px, env(safe-area-inset-top))',
+            paddingTop: 'max(4px, env(safe-area-inset-top))',
           }}
         >
-          <div className="w-full max-w-[1160px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
+          <div className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-13 sm:h-14 flex items-center justify-between gap-3">
             {/* Brand Lockup (Left) */}
             <div className="flex items-center gap-2 shrink-0">
-              <MirvoBrandMark size={30} />
-              <span className="text-[19px] sm:text-[21px] font-extrabold tracking-[-0.025em] text-[#0F172A]">
+              <MirvoBrandMark size={28} />
+              <span className="text-[19px] sm:text-[20px] font-extrabold tracking-[-0.025em] text-[#18181B]">
                 Mirvo
               </span>
             </div>
 
-            {/* Clean Pro + Profile Controls (Right) */}
+            {/* Quiet Pro + Profile Controls (Right) */}
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
@@ -2216,14 +2564,13 @@ export const App: React.FC = () => {
                   setProModalOpen(true);
                   void syncAccountPlanFromServer();
                 }}
-                className={`h-10 px-3.5 sm:px-4 rounded-full text-[13px] font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0 ${
+                className={`h-9 px-3.5 rounded-full text-[13px] font-semibold inline-flex items-center transition-colors cursor-pointer shrink-0 ${
                   accountPlan === 'pro'
                     ? 'bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE]'
-                    : 'bg-[#1E3A8A] hover:bg-[#172554] text-white shadow-[0_6px_16px_-6px_rgba(30,58,138,0.45)]'
+                    : 'bg-white hover:bg-[#F5F2EC] text-[#18181B] border border-[#DDD8CE]'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>{accountPlan === 'pro' ? 'Pro' : 'Mirvo Pro'}</span>
+                {accountPlan === 'pro' ? 'Pro · faol' : 'Pro'}
               </button>
 
               {authUser.isAnonymous && (
@@ -2231,7 +2578,7 @@ export const App: React.FC = () => {
                   type="button"
                   disabled={googleLinking}
                   onClick={handleLinkGuestToGoogle}
-                  className="h-10 px-3 sm:px-4 rounded-full bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] text-[12.5px] sm:text-[13px] font-bold text-[#0F172A] shadow-[0_4px_12px_rgba(15,23,42,0.04)] flex items-center gap-2 active:scale-95 transition-all cursor-pointer disabled:opacity-60 shrink-0"
+                  className="h-9 px-3 sm:px-3.5 rounded-full bg-white hover:bg-[#F5F2EC] border border-[#DDD8CE] text-[12.5px] font-semibold text-[#18181B] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-60 shrink-0"
                 >
                   <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                     <path
@@ -2258,7 +2605,7 @@ export const App: React.FC = () => {
                 </button>
               )}
 
-              <div className="h-10 pl-1.5 pr-1 rounded-full bg-white border border-[#E2E8F0] shadow-[0_4px_14px_rgba(15,23,42,0.04)] flex items-center gap-1.5 sm:gap-2 min-w-0">
+              <div className="h-9 pl-1 pr-1 rounded-full bg-white border border-[#DDD8CE] flex items-center gap-1.5 sm:gap-2 min-w-0">
                 {authUser.photoURL ? (
                   <img
                     src={authUser.photoURL}
@@ -2267,11 +2614,11 @@ export const App: React.FC = () => {
                     className="w-7 h-7 rounded-full object-cover shrink-0"
                   />
                 ) : (
-                  <span className="w-7 h-7 rounded-full bg-[#2563EB] text-white text-[12px] font-extrabold flex items-center justify-center shrink-0">
+                  <span className="w-7 h-7 rounded-full bg-[#2563EB] text-white text-[12px] font-bold flex items-center justify-center shrink-0">
                     {learnerFirstName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <span className="hidden sm:inline text-[13.5px] font-bold text-[#0F172A] max-w-[116px] truncate">
+                <span className="hidden sm:inline text-[13px] font-semibold text-[#18181B] max-w-[116px] truncate">
                   {learnerFirstName}
                 </span>
                 <button
@@ -2279,31 +2626,26 @@ export const App: React.FC = () => {
                   onClick={handleSignOut}
                   aria-label="Hisobdan chiqish"
                   title="Chiqish"
-                  className="w-8 h-8 rounded-full hover:bg-[#EFF6FF] flex items-center justify-center text-[#64748B] hover:text-[#0F172A] cursor-pointer transition-colors shrink-0"
+                  className="w-7 h-7 rounded-full hover:bg-[#F5F2EC] flex items-center justify-center text-[#71717A] hover:text-[#18181B] cursor-pointer transition-colors shrink-0"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
           </div>
         </header>
 
-        {/* Open Airy Electric STEM Hero Workspace (100% Original Mirvik!) */}
-        <section className="relative z-10 flex-1 w-full max-w-[820px] mx-auto px-4 sm:px-6 pt-5 sm:pt-10 pb-8 flex flex-col items-center justify-center">
-          {/* 100% Original 3D Mirvik Mascot (`public/mirvik/friendly.webp`) — Compact 96px Mobile / 132px Desktop */}
-          <div className="relative flex flex-col items-center text-center mb-5 sm:mb-6">
-            <div className="relative mb-2 sm:mb-3 select-none">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-1/2 -bottom-1 -translate-x-1/2 w-[78px] sm:w-[104px] h-4 rounded-full blur-md bg-[#2563EB]/20"
-              />
+        {/* Compact 1-Screen Editorial Workspace (All 4 Cards Visible Above the Fold on Desktop & Mobile) */}
+        <section className="relative z-10 flex-1 w-full max-w-[1040px] mx-auto px-4 sm:px-8 pt-3 sm:pt-5 pb-6 flex flex-col items-center justify-start sm:justify-center">
+          <div className="relative flex flex-col items-center text-center mb-3.5 sm:mb-4">
+            <div className="relative mb-1.5 sm:mb-2 select-none">
               <div className="mirvo-idle-breathe sm:hidden">
                 <MirvikMascot
                   mood="friendly"
                   reactionNonce={1}
                   isSpeaking={false}
                   mouthLevel={0}
-                  size={96}
+                  size={72}
                 />
               </div>
               <div className="mirvo-idle-breathe hidden sm:block">
@@ -2312,31 +2654,31 @@ export const App: React.FC = () => {
                   reactionNonce={1}
                   isSpeaking={false}
                   mouthLevel={0}
-                  size={132}
+                  size={88}
                 />
               </div>
             </div>
 
-            <h1 className="text-[24px] sm:text-[36px] leading-[1.16] font-extrabold tracking-[-0.03em] text-[#0F172A] max-w-[540px]">
+            <h1
+              className="font-extrabold tracking-[-0.03em] text-[#18181B] leading-[1.12] text-balance"
+              style={{ fontSize: 'clamp(1.45rem, 2.9vw, 2.2rem)' }}
+            >
               Bugun nimani jonli sinab ko‘ramiz?
             </h1>
-            <p className="mt-2 text-[13.5px] sm:text-[15.5px] text-[#475569] font-medium max-w-[490px]">
-              Istalgan mavzuni yoz — Mirvik darhol interaktiv simulyatsiya quradi
-            </p>
             {googleLinkNotice && (
-              <p className="mt-2.5 text-[12.5px] font-semibold text-[#DC2626] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3.5 py-1.5">
+              <p className="mt-2 text-[12.5px] font-semibold text-[#DC2626]">
                 {googleLinkNotice}
               </p>
             )}
           </div>
 
-          {/* Unified Gemini-Grade Full-Width Prompt Composer (Desktop & Mobile) */}
-          <form onSubmit={handleSubmit} className="w-full max-w-[680px] mb-7 sm:mb-9">
+          {/* Pure, Uncluttered Full-Width Prompt Composer */}
+          <form onSubmit={handleSubmit} className="w-full max-w-[660px] mb-5 sm:mb-6">
             {(() => {
               const showExpandToggle =
                 composerExpanded || inputValue.length > 130 || inputValue.includes('\n');
               return (
-                <div className="relative w-full flex flex-col rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] transition-all">
+                <div className="relative w-full flex flex-col rounded-[22px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.07] transition-all">
                   {showExpandToggle && (
                     <button
                       type="button"
@@ -2346,7 +2688,7 @@ export const App: React.FC = () => {
                       }}
                       aria-label={composerExpanded ? 'Oynani kichraytirish' : 'Oynani kengaytirish'}
                       title={composerExpanded ? 'Kichraytirish' : 'Kengaytirish'}
-                      className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                      className="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
                     >
                       {composerExpanded ? (
                         <Minimize2 className="w-4 h-4 stroke-[2.1]" />
@@ -2358,7 +2700,7 @@ export const App: React.FC = () => {
 
                   <textarea
                     ref={textareaRef}
-                    rows={2}
+                    rows={1}
                     maxLength={MAX_TOPIC_INPUT_CHARS}
                     value={inputValue}
                     onChange={(e) => handleInputChange(e.target.value)}
@@ -2367,49 +2709,33 @@ export const App: React.FC = () => {
                         e.preventDefault();
                         if (inputValue.trim()) {
                           setComposerExpanded(false);
-                          launchTopicPrompt(inputValue);
+                          void launchTopicPrompt(inputValue);
                         }
                       }
                     }}
                     placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
                     autoComplete="off"
                     enterKeyHint="send"
-                    className={`mirvo-composer-scroll w-full min-h-[56px] pt-4 pb-2 pl-4 sm:pl-5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.55] text-[#18181B] placeholder:text-[#9CA3AF] focus:outline-none resize-none overflow-y-auto break-words ${
-                      showExpandToggle ? 'pr-12 sm:pr-13' : 'pr-4 sm:pr-5'
+                    className={`mirvo-composer-scroll w-full min-h-[44px] pt-3.5 pb-1.5 pl-4 sm:pl-5 bg-transparent text-[15px] sm:text-[15.5px] leading-[1.5] text-[#18181B] placeholder:text-[#9CA3AF] focus:outline-none resize-none overflow-y-auto break-words ${
+                      showExpandToggle ? 'pr-12' : 'pr-4 sm:pr-5'
                     }`}
                   />
 
-                  <div className="px-3.5 sm:px-4 pb-3 pt-1 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex items-center gap-2 text-[11.5px] font-medium text-[#71717A]">
-                      {accountPlan !== 'pro' ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProModalReasonUz(
-                              'O‘z mavzungizni yozib jonli simulyatsiya yaratish faqat Mirvo Pro tarifida ochiq.'
-                            );
-                            setProModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[11.5px] font-bold text-[#1E3A8A] cursor-pointer transition-colors"
-                        >
-                          <Lock className="w-3 h-3 text-[#2563EB] shrink-0" />
-                          <span>O‘z mavzungiz · Pro</span>
-                        </button>
-                      ) : (
-                        inputValue.length > 120 && (
-                          <>
-                            <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
-                            <span
-                              className={`tabular-nums font-semibold ${
-                                inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80
-                                  ? 'text-[#DC2626]'
-                                  : 'text-[#71717A]'
-                              }`}
-                            >
-                              {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
-                            </span>
-                          </>
-                        )
+                  <div className="px-3.5 sm:px-4 pb-2.5 pt-1 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex items-center gap-2.5 text-[11.5px] font-medium text-[#71717A]">
+                      {inputValue.length > 120 && (
+                        <>
+                          <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
+                          <span
+                            className={`tabular-nums font-semibold ${
+                              inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80
+                                ? 'text-[#DC2626]'
+                                : 'text-[#71717A]'
+                            }`}
+                          >
+                            {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
+                          </span>
+                        </>
                       )}
                     </div>
 
@@ -2424,7 +2750,7 @@ export const App: React.FC = () => {
                           }}
                           aria-label="Matnni tozalash"
                           title="Tozalash"
-                          className="w-9 h-9 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                          className="w-8 h-8 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
                         >
                           <X className="w-4 h-4 stroke-[2.2]" />
                         </button>
@@ -2434,9 +2760,9 @@ export const App: React.FC = () => {
                         type="submit"
                         disabled={!inputValue.trim()}
                         aria-label="Boshlash"
-                        className="w-10 h-10 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(37,99,235,0.32)] disabled:shadow-none active:scale-95 transition-all cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                        className="w-9 h-9 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white flex items-center justify-center active:scale-95 transition-all cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
                       >
-                        <ArrowUp className="w-[18px] h-[18px] stroke-[2.5]" />
+                        <ArrowUp className="w-[17px] h-[17px] stroke-[2.5]" />
                       </button>
                     </div>
                   </div>
@@ -2445,62 +2771,29 @@ export const App: React.FC = () => {
             })()}
           </form>
 
-          {/* Server-Synced Cooldown Pill (Free 5h or Pro 45m) */}
-          {accountSession?.exhausted &&
-            accountSession.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
-              <div className="-mt-3 mb-6 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#EFF6FF] border border-[#BFDBFE]">
-                <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
-                <span className="text-[12.5px] font-bold text-[#1E3A8A]">
-                  {accountPlan === 'pro' ? 'Keyingi 10 daqiqalik dars:' : 'Keyingi bepul sinov:'}{' '}
-                  <span
-                    className="tabular-nums font-extrabold text-[#2563EB]"
-                    style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-                  >
-                    {formatCooldownHms(
-                      accountSession.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
-                    )}
-                  </span>{' '}
-                  dan keyin
-                </span>
-                {accountPlan !== 'pro' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProModalReasonUz(
-                        '5 soat kutmasdan har 45 daqiqada 10 daqiqalik dars olish uchun Mirvo Pro’ga o‘ting.'
-                      );
-                      setProModalOpen(true);
-                    }}
-                    className="ml-1 px-2.5 py-0.5 rounded-full bg-[#1E3A8A] text-white text-[11.5px] font-bold cursor-pointer hover:bg-[#172554] transition-colors"
-                  >
-                    Pro olish
-                  </button>
-                )}
+          {cooldownBannerUz && (
+            <p className="-mt-2 mb-4 text-[13px] font-medium text-[#3F3F46] text-center">
+              {cooldownBannerUz}
+            </p>
+          )}
+
+          {/* Simulations Grid — Fits Cleanly Above the Fold on Desktop & Mobile */}
+          <div className="w-full">
+            {hasSavedLessons && (
+              <div className="flex items-center gap-1.5 px-0.5 mb-2.5 text-[12px] font-semibold text-[#71717A]">
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span>Saqlangan simulyatsiyalar</span>
               </div>
             )}
 
-          {cooldownBannerUz &&
-            !(accountSession?.exhausted && accountSession.resetAtMs > cooldownNowMs + serverClockOffsetMs) && (
-              <p className="-mt-3 mb-5 text-[12.5px] font-semibold text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2 text-center">
-                {cooldownBannerUz}
-              </p>
-            )}
-
-          {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) with Live 1st-Frame Visual Previews */}
-          <div className="w-full max-w-[880px]">
-            <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#2563EB]">
-              <History className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-              <span>{hasSavedLessons ? 'Saqlangan simulyatsiyalar' : 'Tez boshlash uchun mavzular'}</span>
-            </div>
-
             {hasSavedLessons ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                 {recentLessons.slice(0, 8).map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => void handleOpenSavedLessonWithGate(item)}
-                    className="group text-left p-2.5 sm:p-3 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/45 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_14px_30px_rgba(37,99,235,0.11)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
+                    className="group text-left p-2 sm:p-2.5 rounded-[16px] bg-white hover:bg-[#FCFDFE] border border-[#ECE8E0] hover:border-[#2563EB]/45 active:scale-[0.985] transition-all cursor-pointer flex flex-col justify-between"
                   >
                     <div className="w-full">
                       <SavedSimulationThumbnail
@@ -2508,11 +2801,11 @@ export const App: React.FC = () => {
                         manifest={item.manifest}
                         title={item.title}
                       />
-                      <h2 className="px-0.5 text-[13.5px] sm:text-[14.5px] font-extrabold text-[#0F172A] leading-[1.28] line-clamp-2 break-words">
+                      <h2 className="px-0.5 text-[13px] sm:text-[14px] font-bold text-[#18181B] leading-[1.28] line-clamp-2 break-words">
                         {item.title}
                       </h2>
                     </div>
-                    <div className="mt-2.5 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
+                    <div className="mt-2 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-semibold text-[#2563EB]">
                       <span>Davom etish</span>
                       <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                     </div>
@@ -2520,7 +2813,7 @@ export const App: React.FC = () => {
                 ))}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                 {STARTER_TOPICS.map((starter) => {
                   const preview = starterDemoPreviews[starter.demoSlug];
                   const cardTitle = preview?.title || starter.title;
@@ -2529,10 +2822,9 @@ export const App: React.FC = () => {
                       key={starter.id}
                       type="button"
                       onClick={() => {
-                        setInputValue(starter.prompt);
                         void handleOpenPrebuiltStarter(starter.demoSlug, starter.prompt);
                       }}
-                      className="group text-left p-2.5 sm:p-3 rounded-[20px] sm:rounded-[22px] bg-white hover:bg-[#FCFDFE] border border-[#ECE8E0] hover:border-[#2563EB]/45 shadow-[0_6px_18px_rgba(24,24,27,0.04)] hover:shadow-[0_12px_28px_rgba(37,99,235,0.12)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
+                      className="group text-left p-2 sm:p-2.5 rounded-[16px] bg-white hover:bg-[#FCFDFE] border border-[#ECE8E0] hover:border-[#2563EB]/45 active:scale-[0.985] transition-all cursor-pointer flex flex-col justify-between"
                     >
                       <div className="w-full">
                         {preview ? (
@@ -2542,15 +2834,15 @@ export const App: React.FC = () => {
                             title={cardTitle}
                           />
                         ) : (
-                          <div className="w-full aspect-[12/7] rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0] flex items-center justify-center mb-3">
+                          <div className="w-full aspect-[12/7] rounded-[11px] bg-[#FAF8F5] border border-[#ECE8E0] flex items-center justify-center mb-2.5">
                             {renderTopicCategoryIcon(cardTitle)}
                           </div>
                         )}
-                        <h2 className="px-0.5 text-[13.5px] sm:text-[14.5px] font-extrabold text-[#18181B] leading-[1.28] line-clamp-2 break-words">
+                        <h2 className="px-0.5 text-[13px] sm:text-[14px] font-bold text-[#18181B] leading-[1.28] line-clamp-2 break-words">
                           {cardTitle}
                         </h2>
                       </div>
-                      <div className="mt-2.5 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-bold text-[#2563EB]">
+                      <div className="mt-2 px-0.5 pb-0.5 inline-flex items-center gap-1 text-[11.5px] sm:text-[12px] font-semibold text-[#2563EB]">
                         <span>Sinab ko‘rish</span>
                         <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                       </div>
@@ -2561,7 +2853,7 @@ export const App: React.FC = () => {
             )}
           </div>
       </section>
-      <MirvoProModal
+      <QuietProCheckoutModal
         open={proModalOpen}
         onClose={() => setProModalOpen(false)}
         plan={accountPlan}
@@ -2983,10 +3275,9 @@ export const App: React.FC = () => {
                     );
                     setProModalOpen(true);
                   }}
-                  className="mt-5 min-h-[50px] w-full rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_-8px_rgba(30,58,138,0.45)] transition-colors cursor-pointer"
+                  className="mt-5 min-h-[48px] w-full rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-[14.5px] font-bold inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4" />
-                  <span>Mirvo Pro olish · 99 000 so‘m</span>
+                  <span>Mirvo Pro · 99 000 so‘m</span>
                 </button>
               )}
 
