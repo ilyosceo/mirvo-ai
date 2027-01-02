@@ -2713,12 +2713,12 @@ export const App: React.FC = () => {
                         }
                       }
                     }}
-                    placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
+                    placeholder="Mavzuni yozing — masalan, hosila yoki Arximed kuchi..."
                     autoComplete="off"
                     enterKeyHint="send"
-                    className={`mirvo-composer-scroll w-full min-h-[44px] pt-3.5 pb-1.5 pl-4 sm:pl-5 bg-transparent text-[15px] sm:text-[15.5px] leading-[1.5] text-[#18181B] placeholder:text-[#9CA3AF] focus:outline-none resize-none overflow-y-auto break-words ${
-                      showExpandToggle ? 'pr-12' : 'pr-4 sm:pr-5'
-                    }`}
+                    className={`mirvo-composer-scroll w-full min-h-[48px] pt-3.5 pb-1.5 pl-4 sm:pl-5 bg-transparent text-[15px] sm:text-[15.5px] leading-[1.5] text-[#18181B] placeholder:text-[#9CA3AF] focus:outline-none resize-none break-words ${
+                      inputValue ? 'overflow-y-auto' : 'overflow-hidden'
+                    } ${showExpandToggle ? 'pr-12' : 'pr-4 sm:pr-5'}`}
                   />
 
                   <div className="px-3.5 sm:px-4 pb-2.5 pt-1 flex items-center justify-between gap-3">

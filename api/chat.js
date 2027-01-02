@@ -13,9 +13,9 @@ export const maxDuration = 300;
 const FIREBASE_PROJECT_ID = 'mirvo-uz';
 const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const GUEST_TRIAL_COOKIE_NAME = 'mirvo_gt_sig';
+const GUEST_TRIAL_COOKIE_NAME = 'mirvo_gt_v2';
 const PRO_PLAN_COOKIE_NAME = 'mirvo_pro_sig';
-const ACCOUNT_SESSION_COOKIE_NAME = 'mirvo_ls_sig';
+const ACCOUNT_SESSION_COOKIE_NAME = 'mirvo_ls_v2';
 const GUEST_TRIAL_DURATION_MS = 60 * 1000;
 const GUEST_TRIAL_COOLDOWN_MS = 5 * 60 * 60 * 1000;
 const PRO_LESSON_DURATION_MS = 10 * 60 * 1000;
