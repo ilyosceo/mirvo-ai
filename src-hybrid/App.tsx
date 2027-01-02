@@ -100,12 +100,24 @@ function readFileAsBase64(file: File): Promise<{ base64: string; mimeType: strin
 const QuietProCheckoutModal: React.FC<{
   open: boolean;
   onClose: () => void;
+  isAuthenticated: boolean;
   plan: 'free' | 'pro';
   proUntilMs: number | null;
   payment: MirvoPaymentDisplayConfig | null;
   reasonUz?: string;
+  onRequireAuthForPro?: () => void;
   onProActivated: (proUntilMs: number, serverNowMs?: number) => void;
-}> = ({ open, onClose, plan, proUntilMs, payment, reasonUz = '', onProActivated }) => {
+}> = ({
+  open,
+  onClose,
+  isAuthenticated,
+  plan,
+  proUntilMs,
+  payment,
+  reasonUz = '',
+  onRequireAuthForPro,
+  onProActivated,
+}) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedCard, setCopiedCard] = useState<boolean>(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -331,70 +343,91 @@ const QuietProCheckoutModal: React.FC<{
                 </div>
               </div>
 
-              {/* Quiet receipt upload */}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => handlePickFile(e.target.files?.[0])}
-              />
-
-              {!selectedFile ? (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full h-12 rounded-[12px] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#DDD8CE] text-[14px] font-semibold text-[#18181B] flex items-center justify-center cursor-pointer transition-colors"
-                >
-                  To‘lov cheki rasmini yuklash
-                </button>
+              {/* Quiet receipt upload (or seamless Sign-In -> Auto-Return to Receipt Upload for visitors) */}
+              {!isAuthenticated ? (
+                <div className="space-y-3">
+                  <p className="text-[13px] leading-relaxed text-[#52525B]">
+                    To‘lov qilib chekni yuklash uchun avval hisobingizga kiring — kirishingiz bilan
+                    shu oyna avtomatik ochiladi.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onRequireAuthForPro?.()}
+                    className="w-full h-12 rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <span>Kirish va chek yuklash</span>
+                    <ArrowRight className="w-4 h-4 stroke-[2.3]" aria-hidden="true" />
+                  </button>
+                </div>
               ) : (
-                <div className="rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0] p-2.5 flex items-center gap-3">
-                  {previewUrl && (
-                    <img
-                      src={previewUrl}
-                      alt="Chek"
-                      className="w-11 h-12 rounded-[8px] object-cover border border-[#E7E3DB] bg-white shrink-0"
-                    />
-                  )}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] font-semibold text-[#18181B] truncate">
-                      {selectedFile.name}
-                    </p>
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => handlePickFile(e.target.files?.[0])}
+                  />
+
+                  {!selectedFile ? (
                     <button
                       type="button"
-                      disabled={submitting}
                       onClick={() => fileInputRef.current?.click()}
-                      className="text-[12px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                      className="w-full h-12 rounded-[12px] bg-[#FAF8F5] hover:bg-[#F3EFE8] border border-[#DDD8CE] text-[14px] font-semibold text-[#18181B] flex items-center justify-center cursor-pointer transition-colors"
                     >
-                      Boshqa rasm tanlash
+                      To‘lov cheki rasmini yuklash
                     </button>
-                  </div>
-                </div>
-              )}
+                  ) : (
+                    <div className="rounded-[12px] bg-[#FAF8F5] border border-[#ECE8E0] p-2.5 flex items-center gap-3">
+                      {previewUrl && (
+                        <img
+                          src={previewUrl}
+                          alt="Chek"
+                          className="w-11 h-12 rounded-[8px] object-cover border border-[#E7E3DB] bg-white shrink-0"
+                        />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[13px] font-semibold text-[#18181B] truncate">
+                          {selectedFile.name}
+                        </p>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => fileInputRef.current?.click()}
+                          className="text-[12px] font-semibold text-[#2563EB] hover:underline cursor-pointer"
+                        >
+                          Boshqa rasm tanlash
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-              {errorUz && (
-                <p className="text-[13px] font-medium text-[#DC2626] leading-snug">{errorUz}</p>
-              )}
-              {successUz && (
-                <p className="text-[13px] font-semibold text-[#059669] leading-snug">{successUz}</p>
-              )}
+                  {errorUz && (
+                    <p className="text-[13px] font-medium text-[#DC2626] leading-snug">{errorUz}</p>
+                  )}
+                  {successUz && (
+                    <p className="text-[13px] font-semibold text-[#059669] leading-snug">
+                      {successUz}
+                    </p>
+                  )}
 
-              <button
-                type="button"
-                disabled={!selectedFile || submitting}
-                onClick={() => void handleSubmitReceipt()}
-                className="w-full h-12 rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
-              >
-                {submitting ? (
-                  <>
-                    <span className="w-4 h-4 rounded-full border-2 border-white/35 border-t-white animate-spin" />
-                    <span>Tekshirilmoqda...</span>
-                  </>
-                ) : (
-                  <span>Tasdiqlash</span>
-                )}
-              </button>
+                  <button
+                    type="button"
+                    disabled={!selectedFile || submitting}
+                    onClick={() => void handleSubmitReceipt()}
+                    className="w-full h-12 rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white text-[14.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                  >
+                    {submitting ? (
+                      <>
+                        <span className="w-4 h-4 rounded-full border-2 border-white/35 border-t-white animate-spin" />
+                        <span>Tekshirilmoqda...</span>
+                      </>
+                    ) : (
+                      <span>Tasdiqlash</span>
+                    )}
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -964,6 +997,7 @@ export const App: React.FC = () => {
   const [proModalOpen, setProModalOpen] = useState<boolean>(false);
   const [proModalReasonUz, setProModalReasonUz] = useState<string>('');
   const [cooldownBannerUz, setCooldownBannerUz] = useState<string>('');
+  const pendingProCheckoutRef = useRef<boolean>(false);
   const authInitializedRef = useRef<boolean>(false);
 
   const iframeElsRef = useRef<Map<string, HTMLIFrameElement>>(new Map());
@@ -1194,6 +1228,11 @@ export const App: React.FC = () => {
         setIsGuestTrial(false);
         setAuthInitialView('landing');
         setAuthInitialNotice('');
+        if (pendingProCheckoutRef.current) {
+          pendingProCheckoutRef.current = false;
+          setProModalReasonUz('');
+          setProModalOpen(true);
+        }
         void syncMirvoUserProfile(nextUser).then((prof) => {
           if (prof) setUserProfile(prof);
         });
@@ -1223,9 +1262,9 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [authGateOpen, authUser, stage, syncGuestTrialFromServer]);
 
-  // Hydrate server-verified Free/Pro plan & 5h/45m cooldown for authenticated users
+  // Hydrate server-verified payment card config & Free/Pro plan on ENTRY (both visitors & signed-in users)
   useEffect(() => {
-    if (!authUser || authGateOpen || stage !== 'ENTRY') return;
+    if (stage !== 'ENTRY') return;
     void syncAccountPlanFromServer();
     const onVis = () => {
       if (document.visibilityState === 'visible') {
@@ -2361,12 +2400,14 @@ export const App: React.FC = () => {
           setAuthInitialNotice(
             `1 daqiqalik sinov faqat 1 ta dars («${serverTrial.title}») uchun beriladi — qolgan darslar uchun hisobga kir.`
           );
+          setAuthInitialView('auth');
         } else {
-          setAuthInitialNotice(
-            '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
+          setProModalReasonUz(
+            '1 daqiqalik sinov tugadi — 5 soat kutmasdan davom etish va o‘z mavzungizni yozish uchun Mirvo Pro’ga o‘ting.'
           );
+          setProModalOpen(true);
+          void syncAccountPlanFromServer();
         }
-        setAuthInitialView('auth');
         return;
       }
 
@@ -2394,12 +2435,24 @@ export const App: React.FC = () => {
     teardownActiveSession();
     setAuthCarriedTopic(topicToCarry);
     setAuthInitialNotice(
-      '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
+      '1 daqiqalik sinov tugadi — Mirvo Pro bilan kutmasdan davom etish uchun hisobga kiring.'
     );
     setAuthInitialView('auth');
     setAuthGateOpen(true);
     void syncGuestTrialFromServer();
   }, [activeTopic, guestTrialRecord?.title, syncGuestTrialFromServer, teardownActiveSession]);
+
+  const handleOpenProFromExpiredTrial = useCallback(() => {
+    teardownActiveSession();
+    setAuthInitialView('landing');
+    setAuthInitialNotice('');
+    setProModalReasonUz(
+      '1 daqiqalik sinov tugadi — 5 soat kutmasdan davom etish va o‘z mavzungizni yozish uchun Mirvo Pro’ga o‘ting.'
+    );
+    setProModalOpen(true);
+    void syncAccountPlanFromServer();
+    void syncGuestTrialFromServer();
+  }, [syncAccountPlanFromServer, syncGuestTrialFromServer, teardownActiveSession]);
 
   const handleOpenSavedLessonWithGate = useCallback(
     async (saved: SavedMirvoLesson) => {
@@ -2494,37 +2547,78 @@ export const App: React.FC = () => {
 
     if (!authUser || authGateOpen || needsEmailVerification) {
       return (
-        <MirvikGlassAuth
-          pendingVerificationUser={needsEmailVerification ? authUser : null}
-          guestTrialStatus={guestTrialRecord}
-          serverClockOffsetMs={serverClockOffsetMs}
-          initialView={authInitialView}
-          initialNoticeUz={authInitialNotice}
-          initialCarriedTopic={authCarriedTopic}
-          onClearInitialAuth={() => {
-            setAuthInitialView('landing');
-            setAuthInitialNotice('');
-          }}
-          onStartGuestTrial={(demo) => void handleStartGuestTrialDemo(demo)}
-          onAuthenticated={(loggedInUser, initialTopic) => {
-            setAuthUser(loggedInUser);
-            setAuthGateOpen(false);
-            setIsGuestTrial(false);
-            setAuthInitialView('landing');
-            setAuthInitialNotice('');
-            if (initialTopic && initialTopic.trim()) {
-              setInputValue(initialTopic.trim().slice(0, MAX_TOPIC_INPUT_CHARS));
-            }
-            if (loggedInUser.isAnonymous || isMirvoEmailVerified(loggedInUser)) {
-              void syncMirvoUserProfile(loggedInUser).then((prof) => {
-                if (prof) setUserProfile(prof);
-              });
-              void fetchRecentMirvoLessons(loggedInUser, 12).then((items) => {
-                setRecentLessons(dedupeRecentLessonsByTopic(items));
-              });
-            }
-          }}
-        />
+        <>
+          <MirvikGlassAuth
+            pendingVerificationUser={needsEmailVerification ? authUser : null}
+            guestTrialStatus={guestTrialRecord}
+            serverClockOffsetMs={serverClockOffsetMs}
+            initialView={authInitialView}
+            initialNoticeUz={authInitialNotice}
+            initialCarriedTopic={authCarriedTopic}
+            onClearInitialAuth={() => {
+              setAuthInitialView('landing');
+              setAuthInitialNotice('');
+            }}
+            onOpenProModal={(reasonUz) => {
+              setProModalReasonUz(reasonUz || '');
+              setProModalOpen(true);
+              void syncAccountPlanFromServer();
+            }}
+            onStartGuestTrial={(demo) => void handleStartGuestTrialDemo(demo)}
+            onAuthenticated={(loggedInUser, initialTopic) => {
+              setAuthUser(loggedInUser);
+              setAuthGateOpen(false);
+              setIsGuestTrial(false);
+              setAuthInitialView('landing');
+              setAuthInitialNotice('');
+              if (pendingProCheckoutRef.current) {
+                pendingProCheckoutRef.current = false;
+                setProModalReasonUz('');
+                setProModalOpen(true);
+              }
+              if (initialTopic && initialTopic.trim()) {
+                setInputValue(initialTopic.trim().slice(0, MAX_TOPIC_INPUT_CHARS));
+              }
+              if (loggedInUser.isAnonymous || isMirvoEmailVerified(loggedInUser)) {
+                void syncMirvoUserProfile(loggedInUser).then((prof) => {
+                  if (prof) setUserProfile(prof);
+                });
+                void fetchRecentMirvoLessons(loggedInUser, 12).then((items) => {
+                  setRecentLessons(dedupeRecentLessonsByTopic(items));
+                });
+              }
+            }}
+          />
+          <QuietProCheckoutModal
+            open={proModalOpen}
+            onClose={() => setProModalOpen(false)}
+            isAuthenticated={false}
+            plan="free"
+            proUntilMs={null}
+            payment={paymentConfig}
+            reasonUz={proModalReasonUz}
+            onRequireAuthForPro={() => {
+              pendingProCheckoutRef.current = true;
+              setProModalOpen(false);
+              setAuthInitialNotice(
+                'Hisobingizga kiring — darhol Mirvo Pro chek yuklash oynasi ochiladi.'
+              );
+              setAuthInitialView('auth');
+              setAuthGateOpen(true);
+            }}
+            onProActivated={(nextProUntilMs, serverNowMs) => {
+              setAccountPlan('pro');
+              setProUntilMs(nextProUntilMs);
+              setAccountSession(null);
+              setCooldownBannerUz('');
+              if (typeof serverNowMs === 'number') {
+                serverClockOffsetRef.current = serverNowMs - Date.now();
+                setServerClockOffsetMs(serverClockOffsetRef.current);
+              }
+              void syncAccountPlanFromServer();
+            }}
+          />
+        </>
       );
     }
 
@@ -2856,6 +2950,7 @@ export const App: React.FC = () => {
       <QuietProCheckoutModal
         open={proModalOpen}
         onClose={() => setProModalOpen(false)}
+        isAuthenticated={true}
         plan={accountPlan}
         proUntilMs={proUntilMs}
         payment={paymentConfig}
@@ -3334,23 +3429,32 @@ export const App: React.FC = () => {
                 1 daqiqalik jonli sinov tugadi!
               </h2>
               <p className="mt-2 text-[14px] leading-relaxed text-[#52525B] font-medium">
-                5 soat kutmasdan hoziroq davom etish va istalgan mavzuda Mirvik bilan cheklovsiz
-                ishlash uchun bepul hisobga kir.
+                5 soat kutmasdan o‘z mavzungizni yozish va har 45 daqiqada 10 daqiqalik dars olish
+                uchun Mirvo Pro’ga o‘ting.
               </p>
 
               <button
                 type="button"
-                onClick={handleOpenAuthFromExpiredTrial}
-                className="mt-5 min-h-[50px] w-full rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_-8px_rgba(30,58,138,0.45)] transition-colors cursor-pointer"
+                onClick={handleOpenProFromExpiredTrial}
+                className="mt-5 min-h-[48px] w-full rounded-[12px] bg-[#1E3A8A] hover:bg-[#172554] text-white text-[14.5px] font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
-                <span>Boshlash</span>
-                <ArrowRight className="w-[18px] h-[18px] stroke-[2.4]" aria-hidden="true" />
+                <span>
+                  Mirvo Pro · {formatPriceUzs(paymentConfig?.priceUzs || 99000)}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenAuthFromExpiredTrial}
+                className="mt-2.5 min-h-[44px] w-full rounded-[12px] bg-white hover:bg-[#FAF8F5] border border-[#DDD8CE] text-[#18181B] text-[14px] font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <span>Hisobga kirish</span>
               </button>
 
               <button
                 type="button"
                 onClick={teardownActiveSession}
-                className="mt-2.5 min-h-[42px] px-4 rounded-full text-[13.5px] font-semibold text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
+                className="mt-2 min-h-[38px] px-4 rounded-full text-[13px] font-semibold text-[#71717A] hover:text-[#18181B] transition-colors cursor-pointer"
               >
                 Bosh sahifaga qaytish
               </button>

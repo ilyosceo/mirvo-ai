@@ -65,6 +65,7 @@ interface MirvikGlassAuthProps {
   initialCarriedTopic?: string;
   onClearInitialAuth?: () => void;
   onStartGuestTrial?: (demo: PrebuiltDemoBundle) => void;
+  onOpenProModal?: (reasonUz?: string) => void;
 }
 
 type LandingViewMode = 'landing' | 'auth' | 'verify';
@@ -181,6 +182,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   initialCarriedTopic = '',
   onClearInitialAuth,
   onStartGuestTrial,
+  onOpenProModal,
 }) => {
   const [view, setView] = useState<LandingViewMode>(
     pendingVerificationUser ? 'verify' : initialView === 'auth' ? 'auth' : 'landing'
@@ -362,11 +364,17 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
 
       if (!isResetDue) {
         if (guestTrialStatus.exhausted || guestTrialStatus.remainingSec <= 0) {
-          openAuthView(
-            'signup',
-            fallbackTitle,
-            '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
-          );
+          if (onOpenProModal) {
+            onOpenProModal(
+              '1 daqiqalik sinov tugadi — 5 soat kutmasdan davom etish va o‘z mavzungizni yozish uchun Mirvo Pro’ga o‘ting.'
+            );
+          } else {
+            openAuthView(
+              'signup',
+              fallbackTitle,
+              '1 daqiqalik sinov tugadi — Mirvo Pro bilan kutmasdan davom etish uchun hisobga kiring.'
+            );
+          }
           return;
         }
         if (guestTrialStatus.slug !== slug) {
@@ -728,13 +736,25 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               </span>
             </a>
 
-            <button
-              type="button"
-              onClick={() => openAuthView('signin', '')}
-              className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] sm:text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-            >
-              Boshlash
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenProModal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenProModal('')}
+                  className="h-9 sm:h-10 px-3.5 sm:px-4 rounded-full bg-white hover:bg-[#F5F2EC] text-[#18181B] border border-[#DDD8CE] text-[13px] sm:text-[13.5px] font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                >
+                  Pro
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openAuthView('signin', '')}
+                className="h-9 sm:h-10 px-4 sm:px-5 rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[13.5px] sm:text-[14px] font-bold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              >
+                Boshlash
+              </button>
+            </div>
           </div>
         </header>
 
@@ -1090,26 +1110,43 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           <span>Orqaga</span>
         </button>
 
-        <div className="flex items-center gap-2">
-          <img src="/icon.svg?v=5" alt="Mirvo" className="w-7 h-7 shrink-0" />
-          <span className="text-[18px] font-extrabold tracking-[-0.025em] text-[#18181B]">
-            Mirvo
-          </span>
+        <div className="flex items-center gap-2.5">
+          {onOpenProModal && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenProModal(
+                  guestTrialStatus?.exhausted
+                    ? '1 daqiqalik sinov tugadi — 5 soat kutmasdan davom etish va o‘z mavzungizni yozish uchun Mirvo Pro’ga o‘ting.'
+                    : ''
+                )
+              }
+              className="h-9 px-3.5 rounded-full bg-white hover:bg-[#F5F2EC] text-[#18181B] border border-[#DDD8CE] text-[13px] font-semibold transition-colors cursor-pointer"
+            >
+              Pro
+            </button>
+          )}
+          <div className="flex items-center gap-2">
+            <img src="/icon.svg?v=5" alt="Mirvo" className="w-7 h-7 shrink-0" />
+            <span className="text-[18px] font-extrabold tracking-[-0.025em] text-[#18181B]">
+              Mirvo
+            </span>
+          </div>
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-5 sm:px-6 py-2 sm:py-4">
+      <main className="flex-1 flex items-center justify-center px-5 sm:px-6 py-1.5 sm:py-3">
         <div
-          className={`w-full max-w-[420px] sm:rounded-[24px] px-0 py-2 sm:px-8 sm:py-6 sm:bg-white sm:border sm:border-[#E7E3DB] sm:shadow-[0_14px_38px_-16px_rgba(24,24,27,0.09)] transition-transform duration-300 ${
+          className={`w-full max-w-[420px] sm:rounded-[24px] px-0 py-1.5 sm:px-8 sm:py-5 sm:bg-white sm:border sm:border-[#E7E3DB] sm:shadow-[0_14px_38px_-16px_rgba(24,24,27,0.09)] transition-transform duration-300 ${
             status === 'success' ? 'scale-[0.985]' : 'scale-100'
           }`}
         >
           {/* Compact Centered Mirvik + Heading (Guaranteed single-screen fit on Laptop & Mobile) */}
-          <div className="flex flex-col items-center text-center mb-4">
+          <div className="flex flex-col items-center text-center mb-3">
             {guestTrialStatus?.exhausted &&
               guestTrialStatus.resetAtMs &&
               guestTrialStatus.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-2.5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-2">
                   <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
                   <span className="text-[11.5px] font-bold text-[#1E3A8A]">
                     Keyingi bepul sinov:{' '}
@@ -1124,17 +1161,17 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                   </span>
                 </div>
               )}
-            <div className="mb-1.5">
+            <div className="mb-1">
               <MirvikMascot
                 mood={mood}
                 reactionNonce={reactionNonce}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={68}
+                size={60}
               />
             </div>
 
-            <h1 className="text-[22px] sm:text-[23px] font-extrabold tracking-[-0.025em] text-[#18181B] leading-tight">
+            <h1 className="text-[21px] sm:text-[22px] font-extrabold tracking-[-0.025em] text-[#18181B] leading-tight">
               {mode === 'signup' ? 'Hisob yaratish' : 'Mirvo’ga kirish'}
             </h1>
             <p
@@ -1196,14 +1233,14 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </button>
           </div>
 
-          <div className="my-3.5 flex items-center gap-3">
+          <div className="my-3 flex items-center gap-3">
             <div className="h-px flex-1 bg-[#E7E3DB]" />
             <span className="text-[12px] font-medium text-[#71717A]">yoki email orqali</span>
             <div className="h-px flex-1 bg-[#E7E3DB]" />
           </div>
 
           {/* Email/Password Form */}
-          <form onSubmit={handleFormSubmit} className="space-y-3">
+          <form onSubmit={handleFormSubmit} className="space-y-2.5">
             {mode === 'signup' && (
               <div>
                 <label
@@ -1399,7 +1436,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             )}
           </form>
 
-          <div className="mt-4 pt-3 border-t border-[#ECE8E0] flex items-center justify-center gap-1.5 text-[13.5px]">
+          <div className="mt-3 pt-2.5 border-t border-[#ECE8E0] flex items-center justify-center gap-1.5 text-[13.5px]">
             <span className="text-[#71717A] font-medium">
               {mode === 'signin' ? 'Hisobing yo‘qmi?' : 'Allaqachon hisobing bormi?'}
             </span>
