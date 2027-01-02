@@ -494,16 +494,37 @@ function isConfiguredAdminProEmail(email) {
 
 async function readAccountPlan(req, authedUser, nowMs) {
   if (!authedUser?.uid) {
-    return { plan: 'free', proUntilMs: null };
+    return { plan: 'free', proUntilMs: null, activatedAtMs: 0, revoked: false, receiptBanned: false };
   }
   if (isConfiguredAdminProEmail(authedUser.email)) {
-    return { plan: 'pro', proUntilMs: nowMs + PRO_SUBSCRIPTION_DURATION_MS };
+    return {
+      plan: 'pro',
+      proUntilMs: nowMs + PRO_SUBSCRIPTION_DURATION_MS,
+      activatedAtMs: nowMs,
+      revoked: false,
+      receiptBanned: false,
+    };
   }
   const cookies = parseCookies(req);
   const cookiePro = verifyGenericCookieJson(cookies[PRO_PLAN_COOKIE_NAME]);
   const kvPro = await kvGetJson(`sub:uid:${authedUser.uid}`);
 
+  if (kvPro && kvPro.uid === authedUser.uid && kvPro.plan === 'revoked') {
+    const revokedAt = Number(kvPro.revokedAtMs || 0);
+    const cookieActivatedAt = Number(cookiePro?.activatedAtMs || 0);
+    if (!cookiePro || cookieActivatedAt <= revokedAt) {
+      return {
+        plan: 'free',
+        proUntilMs: null,
+        activatedAtMs: 0,
+        revoked: true,
+        receiptBanned: Boolean(kvPro.receiptBanned),
+      };
+    }
+  }
+
   let bestProUntil = 0;
+  let bestActivatedAt = 0;
   for (const src of [cookiePro, kvPro]) {
     if (
       src &&
@@ -512,20 +533,38 @@ async function readAccountPlan(req, authedUser, nowMs) {
       Number.isFinite(Number(src.proUntilMs)) &&
       Number(src.proUntilMs) > nowMs
     ) {
-      bestProUntil = Math.max(bestProUntil, Number(src.proUntilMs));
+      if (Number(src.proUntilMs) >= bestProUntil) {
+        bestProUntil = Number(src.proUntilMs);
+        bestActivatedAt = Math.max(bestActivatedAt, Number(src.activatedAtMs || 0));
+      }
     }
   }
 
   if (bestProUntil > nowMs) {
-    return { plan: 'pro', proUntilMs: bestProUntil };
+    return {
+      plan: 'pro',
+      proUntilMs: bestProUntil,
+      activatedAtMs: bestActivatedAt || nowMs,
+      revoked: false,
+      receiptBanned: Boolean(kvPro?.receiptBanned),
+    };
   }
-  return { plan: 'free', proUntilMs: null };
+  return {
+    plan: 'free',
+    proUntilMs: null,
+    activatedAtMs: 0,
+    revoked: false,
+    receiptBanned: Boolean(kvPro?.receiptBanned),
+  };
 }
 
 async function activateAccountProPlan(req, res, uid, nowMs, meta = {}) {
   const existing = await kvGetJson(`sub:uid:${uid}`);
   const baseStart =
-    existing && Number.isFinite(Number(existing.proUntilMs)) && Number(existing.proUntilMs) > nowMs
+    existing &&
+    existing.plan === 'pro' &&
+    Number.isFinite(Number(existing.proUntilMs)) &&
+    Number(existing.proUntilMs) > nowMs
       ? Number(existing.proUntilMs)
       : nowMs;
   const proUntilMs = baseStart + PRO_SUBSCRIPTION_DURATION_MS;
@@ -535,15 +574,147 @@ async function activateAccountProPlan(req, res, uid, nowMs, meta = {}) {
     plan: 'pro',
     proUntilMs,
     activatedAtMs: nowMs,
+    receiptBanned: false,
     receiptId: String(meta.receiptId || '').slice(0, 80),
   };
   const ttlSec = Math.ceil((proUntilMs - nowMs) / 1000) + 86400;
   await kvSetJson(`sub:uid:${uid}`, record, ttlSec);
   // Clear any active Free 5-hour cooldown so newly upgraded Pro user can start immediately!
   await kvSetJson(`ls:uid:${uid}`, { clearedAtMs: nowMs, resetAtMs: 0 }, 60);
-  setSignedHttpOnlyCookie(req, res, PRO_PLAN_COOKIE_NAME, { v: 1, uid, plan: 'pro', proUntilMs }, ttlSec);
+  setSignedHttpOnlyCookie(
+    req,
+    res,
+    PRO_PLAN_COOKIE_NAME,
+    { v: 1, uid, plan: 'pro', proUntilMs, activatedAtMs: nowMs },
+    ttlSec
+  );
   clearNamedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME);
   return { plan: 'pro', proUntilMs };
+}
+
+async function revokeAccountProPlan(uid, nowMs) {
+  const safeUid = String(uid || '').trim();
+  if (!safeUid) return false;
+  const record = {
+    v: 1,
+    uid: safeUid,
+    plan: 'revoked',
+    proUntilMs: 0,
+    revokedAtMs: nowMs,
+    receiptBanned: true,
+  };
+  await kvSetJson(`sub:uid:${safeUid}`, record, 45 * 24 * 60 * 60);
+  await kvSetJson(`ls:uid:${safeUid}`, { clearedAtMs: nowMs, resetAtMs: 0 }, 60);
+  return true;
+}
+
+async function restoreAccountProPlan(uid, nowMs) {
+  const safeUid = String(uid || '').trim();
+  if (!safeUid) return null;
+  const proUntilMs = nowMs + PRO_SUBSCRIPTION_DURATION_MS;
+  const record = {
+    v: 1,
+    uid: safeUid,
+    plan: 'pro',
+    proUntilMs,
+    activatedAtMs: nowMs,
+    receiptBanned: false,
+    restoredByAdmin: true,
+  };
+  const ttlSec = Math.ceil((proUntilMs - nowMs) / 1000) + 86400;
+  await kvSetJson(`sub:uid:${safeUid}`, record, ttlSec);
+  return { plan: 'pro', proUntilMs };
+}
+
+function getTelegramAdminConfig() {
+  const botToken = String(process.env.MIRVO_TG_BOT_TOKEN || '').trim();
+  const adminChatId = String(process.env.MIRVO_TG_ADMIN_CHAT_ID || '').trim();
+  const webhookSecret = String(process.env.MIRVO_TG_WEBHOOK_SECRET || '').trim();
+  return { botToken, adminChatId, webhookSecret };
+}
+
+async function callTelegramApi(botToken, method, jsonPayload, timeoutMs = 5500) {
+  const resp = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(jsonPayload),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return resp.ok;
+}
+
+async function sendTelegramAdminReceiptAlert({
+  imgBuf,
+  mimeType,
+  uid,
+  email,
+  amountUzs,
+  receiptId,
+  dateTimeText,
+  cardLast4,
+  cardHolder,
+}) {
+  const { botToken, adminChatId } = getTelegramAdminConfig();
+  if (!botToken || !adminChatId) return;
+
+  const safeUid = String(uid || '').trim();
+  const formattedAmount = Number(amountUzs || 0).toLocaleString('ru-RU');
+  const caption = [
+    "Yangi Mirvo Pro to'lovi (30 kun)",
+    '',
+    `Email: ${String(email || "Noma'lum").slice(0, 120)}`,
+    `Summa: ${formattedAmount} so'm`,
+    `Karta: *${String(cardLast4 || '').slice(-4)} (${String(cardHolder || 'MIRVO').slice(0, 60)})`,
+    `Chek ID: ${String(receiptId || '—').slice(0, 80)}`,
+    `Sana: ${String(dateTimeText || '—').slice(0, 60)}`,
+    `UID: ${safeUid}`,
+    '',
+    "Pul tushgan bo'lsa — hech narsa qilmang.",
+    "Soxta bo'lsa — pastdagi tugmani bosing:",
+  ]
+    .join('\n')
+    .slice(0, 1000);
+
+  const replyMarkup =
+    safeUid && safeUid.length <= 50
+      ? {
+          inline_keyboard: [
+            [
+              {
+                text: "❌ Soxta chek — Pro'ni bekor qilish",
+                callback_data: `revoke:${safeUid}`,
+              },
+            ],
+          ],
+        }
+      : undefined;
+
+  try {
+    if (imgBuf && imgBuf.byteLength > 0) {
+      const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+      const fd = new FormData();
+      fd.append('chat_id', adminChatId);
+      fd.append('caption', caption);
+      if (replyMarkup) {
+        fd.append('reply_markup', JSON.stringify(replyMarkup));
+      }
+      fd.append('photo', new Blob([imgBuf], { type: mimeType || 'image/jpeg' }), `receipt.${ext}`);
+
+      const photoResp = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+        method: 'POST',
+        body: fd,
+        signal: AbortSignal.timeout(6500),
+      });
+      if (photoResp.ok) return;
+    }
+    await callTelegramApi(botToken, 'sendMessage', {
+      chat_id: adminChatId,
+      text: caption,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  } catch (err) {
+    console.warn('Telegram admin alert failed:', err?.message || err);
+  }
 }
 
 function serializeAccountSession(rec, nowMs) {
@@ -2396,6 +2567,7 @@ export default async function handler(req, res) {
   const isQueryLessonPrepare = /[?&]mode=lesson_prepare\b/i.test(urlStr);
   const isQueryGuestTrialStatus = /[?&]mode=guest_trial_status\b/i.test(urlStr);
   const isQueryAccountPlanStatus = /[?&]mode=account_plan_status\b/i.test(urlStr);
+  const isQueryTgAdminWebhook = /[?&]mode=tg_admin_webhook\b/i.test(urlStr);
 
   if (
     req.method !== 'POST' &&
@@ -2430,15 +2602,17 @@ export default async function handler(req, res) {
   body = body || {};
 
   const nowMs = Date.now();
-  const reqMode = isQueryGuestTrialStatus
-    ? 'guest_trial_status'
-    : isQueryAccountPlanStatus
-      ? 'account_plan_status'
-      : isQueryLessonPrepare
-        ? 'lesson_prepare'
-        : isQueryLiveToken
-          ? 'live_token'
-          : String(body.mode || 'default');
+  const reqMode = isQueryTgAdminWebhook
+    ? 'tg_admin_webhook'
+    : isQueryGuestTrialStatus
+      ? 'guest_trial_status'
+      : isQueryAccountPlanStatus
+        ? 'account_plan_status'
+        : isQueryLessonPrepare
+          ? 'lesson_prepare'
+          : isQueryLiveToken
+            ? 'live_token'
+            : String(body.mode || 'default');
 
   // Hard-disable ALL ElevenLabs endpoints permanently ($0 ElevenLabs guarantee)
   if (
@@ -2500,6 +2674,131 @@ export default async function handler(req, res) {
   }
 
   /* ==========================================================================
+     MODE P0B: TELEGRAM ADMIN WEBHOOK (`tg_admin_webhook`)
+     Strictly locked to X-Telegram-Bot-Api-Secret-Token + single owner chat_id.
+     Strangers receive total silence; owner gets 1-tap Revoke / Restore Pro.
+     ========================================================================== */
+  if (reqMode === 'tg_admin_webhook') {
+    const { botToken, adminChatId, webhookSecret } = getTelegramAdminConfig();
+    const providedTgSecret = String(req.headers?.['x-telegram-bot-api-secret-token'] || '').trim();
+    if (!botToken || !adminChatId || !webhookSecret || !providedTgSecret) {
+      res.status(401).json({ ok: false, error: 'Unauthorized Telegram webhook' });
+      return;
+    }
+    const a = Buffer.from(providedTgSecret, 'utf8');
+    const b = Buffer.from(webhookSecret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized Telegram webhook' });
+      return;
+    }
+
+    const cb = body.callback_query;
+    const msg = body.message;
+    const senderId = String(
+      cb?.from?.id || msg?.from?.id || cb?.message?.chat?.id || msg?.chat?.id || ''
+    ).trim();
+
+    // Ignore ALL non-owner users silently (zero reply, zero leak)
+    if (senderId !== adminChatId) {
+      res.status(200).json({ ok: true, ignored: true });
+      return;
+    }
+
+    if (cb && typeof cb.data === 'string') {
+      const data = cb.data.trim();
+      const chatId = cb.message?.chat?.id || adminChatId;
+      const messageId = cb.message?.message_id;
+
+      if (data.startsWith('revoke:')) {
+        const targetUid = data.slice('revoke:'.length).trim();
+        if (targetUid) {
+          await revokeAccountProPlan(targetUid, nowMs);
+          await Promise.allSettled([
+            callTelegramApi(botToken, 'answerCallbackQuery', {
+              callback_query_id: cb.id,
+              text: "Pro bekor qilindi va chek yuklash bloklandi.",
+              show_alert: false,
+            }),
+            messageId
+              ? callTelegramApi(botToken, 'editMessageReplyMarkup', {
+                  chat_id: chatId,
+                  message_id: messageId,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [
+                        {
+                          text: "↩️ Adashdim — Pro'ni qayta tiklash",
+                          callback_data: `restore:${targetUid}`,
+                        },
+                      ],
+                    ],
+                  },
+                })
+              : Promise.resolve(),
+            callTelegramApi(botToken, 'sendMessage', {
+              chat_id: chatId,
+              ...(messageId ? { reply_to_message_id: messageId } : {}),
+              text: `❌ Pro bekor qilindi (UID: ${targetUid}). Bu hisob qayta chek yuklay olmaydi.`,
+            }),
+          ]);
+        }
+      } else if (data.startsWith('restore:')) {
+        const targetUid = data.slice('restore:'.length).trim();
+        if (targetUid) {
+          await restoreAccountProPlan(targetUid, nowMs);
+          await Promise.allSettled([
+            callTelegramApi(botToken, 'answerCallbackQuery', {
+              callback_query_id: cb.id,
+              text: 'Mirvo Pro (30 kun) qayta tiklandi.',
+              show_alert: false,
+            }),
+            messageId
+              ? callTelegramApi(botToken, 'editMessageReplyMarkup', {
+                  chat_id: chatId,
+                  message_id: messageId,
+                  reply_markup: {
+                    inline_keyboard: [
+                      [
+                        {
+                          text: "❌ Soxta chek — Pro'ni bekor qilish",
+                          callback_data: `revoke:${targetUid}`,
+                        },
+                      ],
+                    ],
+                  },
+                })
+              : Promise.resolve(),
+            callTelegramApi(botToken, 'sendMessage', {
+              chat_id: chatId,
+              ...(messageId ? { reply_to_message_id: messageId } : {}),
+              text: `✅ Mirvo Pro (30 kun) qayta tiklandi (UID: ${targetUid}).`,
+            }),
+          ]);
+        }
+      }
+      res.status(200).json({ ok: true });
+      return;
+    }
+
+    if (msg && typeof msg.text === 'string' && /^\/(start|status)\b/i.test(msg.text.trim())) {
+      const pay = getPaymentConfig();
+      await callTelegramApi(botToken, 'sendMessage', {
+        chat_id: adminChatId,
+        text: [
+          'Mirvo Admin nazorat boti faol (faqat sizning ID uchun qulflangan).',
+          `Karta: ${pay.cardNumber} (${pay.cardHolder})`,
+          `Tarif: ${pay.priceUzs.toLocaleString('ru-RU')} so'm / oy`,
+          '',
+          "Har bir yangi to'lov cheki avtomatik shu yerga tushadi.",
+        ].join('\n'),
+      });
+    }
+
+    res.status(200).json({ ok: true });
+    return;
+  }
+
+  /* ==========================================================================
      MODE P1: ACCOUNT PLAN & COOLDOWN STATUS (`account_plan_status`)
      Returns server-verified plan (`free` vs `pro`), 1m/5h or 10m/45m session,
      and safe public payment card display (never exposes raw server secrets).
@@ -2541,13 +2840,21 @@ export default async function handler(req, res) {
     }
 
     const planInfo = await readAccountPlan(req, user, nowMs);
-    if (planInfo.plan === 'pro' && planInfo.proUntilMs) {
+    if (planInfo.revoked) {
+      clearNamedHttpOnlyCookie(req, res, PRO_PLAN_COOKIE_NAME);
+    } else if (planInfo.plan === 'pro' && planInfo.proUntilMs) {
       const ttlSec = Math.max(60, Math.ceil((planInfo.proUntilMs - nowMs) / 1000) + 3600);
       setSignedHttpOnlyCookie(
         req,
         res,
         PRO_PLAN_COOKIE_NAME,
-        { v: 1, uid: user.uid, plan: 'pro', proUntilMs: planInfo.proUntilMs },
+        {
+          v: 1,
+          uid: user.uid,
+          plan: 'pro',
+          proUntilMs: planInfo.proUntilMs,
+          activatedAtMs: planInfo.activatedAtMs || nowMs,
+        },
         ttlSec
       );
     }
@@ -2835,6 +3142,14 @@ export default async function handler(req, res) {
        SHA-256 duplicate block + optional Bank-SMS webhook match -> 30d Pro!
        ======================================================================== */
     if (reqMode === 'verify_pro_receipt') {
+      if (planInfo.receiptBanned) {
+        res.status(403).json({
+          ok: false,
+          code: 'receipt_banned',
+          error: 'Bu hisobda chek yuklash cheklangan. Savollar uchun adminga murojaat qiling.',
+        });
+        return;
+      }
       const rcptRl = await checkDistributedRateLimit(`rcpt-h:${authedUser.uid}`, 6, 3600);
       if (!rcptRl.allowed) {
         res.setHeader('Retry-After', String(rcptRl.retryAfterSec));
@@ -2996,6 +3311,18 @@ export default async function handler(req, res) {
 
       const activated = await activateAccountProPlan(req, res, authedUser.uid, nowMs, {
         receiptId: rawReceiptId,
+      });
+
+      await sendTelegramAdminReceiptAlert({
+        imgBuf,
+        mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+        uid: authedUser.uid,
+        email: authedUser.email || '',
+        amountUzs,
+        receiptId: rawReceiptId,
+        dateTimeText: String(p.dateTimeText || '').trim(),
+        cardLast4: payment.cardLast4,
+        cardHolder: payment.cardHolder,
       });
 
       res.setHeader('Cache-Control', 'no-store');
