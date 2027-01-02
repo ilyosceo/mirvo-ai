@@ -31,6 +31,8 @@ export interface GuestTrialStatusProp {
   title: string;
   remainingSec: number;
   exhausted: boolean;
+  startedAtMs?: number;
+  expiresAtMs?: number;
   resetAtMs?: number;
 }
 
@@ -46,6 +48,7 @@ interface MirvikGlassAuthProps {
   onAuthenticated: (user: User, initialTopic?: string) => void;
   pendingVerificationUser?: User | null;
   guestTrialStatus?: GuestTrialStatusProp | null;
+  serverClockOffsetMs?: number;
   initialView?: 'landing' | 'auth';
   initialNoticeUz?: string;
   initialCarriedTopic?: string;
@@ -161,6 +164,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   onAuthenticated,
   pendingVerificationUser = null,
   guestTrialStatus = null,
+  serverClockOffsetMs = 0,
   initialView = 'landing',
   initialNoticeUz = '',
   initialCarriedTopic = '',
@@ -315,22 +319,21 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const handleCardClick = async (slug: string, fallbackTitle: string) => {
     if (loadingCardSlug) return;
 
-    // Enforce 1-demo × 1-minute trial strictly before even fetching (resets automatically after 5 hours)
+    const effectiveNowMs = Date.now() + serverClockOffsetMs;
+
+    // Enforce 1-demo × 1-minute trial strictly before even fetching (resets automatically after server 5 hours)
     if (guestTrialStatus) {
       const isResetDue =
         Boolean(guestTrialStatus.exhausted) &&
         Boolean(guestTrialStatus.resetAtMs) &&
-        Date.now() >= (guestTrialStatus.resetAtMs || 0);
+        effectiveNowMs >= (guestTrialStatus.resetAtMs || 0);
 
       if (!isResetDue) {
         if (guestTrialStatus.exhausted || guestTrialStatus.remainingSec <= 0) {
-          const leftHms = guestTrialStatus.resetAtMs
-            ? formatTrialCooldownHms(guestTrialStatus.resetAtMs - Date.now())
-            : '05:00:00';
           openAuthView(
             'signup',
             fallbackTitle,
-            `Keyingi bepul sinov ${leftHms} dan keyin yangilanadi — kutmasdan davom etish uchun hisobga kir.`
+            '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
           );
           return;
         }
@@ -766,6 +769,27 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </div>
           </form>
 
+          {/* Live Server-Synced 5-Hour Cooldown Indicator on Landing Page */}
+          {guestTrialStatus?.exhausted &&
+            guestTrialStatus.resetAtMs &&
+            guestTrialStatus.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
+              <div className="mt-5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE]">
+                <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+                <span className="text-[12.5px] font-bold text-[#1E3A8A]">
+                  Keyingi bepul sinov:{' '}
+                  <span
+                    className="tabular-nums font-extrabold text-[#2563EB]"
+                    style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                  >
+                    {formatTrialCooldownHms(
+                      guestTrialStatus.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
+                    )}
+                  </span>{' '}
+                  dan keyin
+                </span>
+              </div>
+            )}
+
           {/* 4 Live 1st-Frame Visual Preview Cards (Pick 1 for a live 1-minute Mirvik voice lesson!) */}
           <section
             aria-label="Tayyor jonli simulyatsiya namunalari"
@@ -1015,7 +1039,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
           <div className="flex flex-col items-center text-center mb-6">
             {guestTrialStatus?.exhausted &&
               guestTrialStatus.resetAtMs &&
-              guestTrialStatus.resetAtMs > cooldownNowMs && (
+              guestTrialStatus.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-3.5">
                   <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
                   <span className="text-[11.5px] font-bold text-[#1E3A8A]">
@@ -1024,7 +1048,9 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                       className="tabular-nums font-extrabold text-[#2563EB]"
                       style={{ fontFamily: "'IBM Plex Mono', monospace" }}
                     >
-                      {formatTrialCooldownHms(guestTrialStatus.resetAtMs - cooldownNowMs)}
+                      {formatTrialCooldownHms(
+                        guestTrialStatus.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
+                      )}
                     </span>
                   </span>
                 </div>

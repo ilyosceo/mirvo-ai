@@ -1,4 +1,518 @@
+import crypto from 'node:crypto';
+import { getCache } from '@vercel/functions';
+
 export const maxDuration = 300;
+
+/* ============================================================================
+   PRODUCTION SECURITY LAYER:
+   - Persistent Backend Store: Upstash Redis REST (if configured) -> Vercel Runtime Cache (`sin1`) -> bounded Map
+   - Cryptographic Firebase ID Token verification (Google Public JWKS + Node RSA-SHA256)
+   - Server-Signed HttpOnly Cookie (`mirvo_gt_sig`) + IP Hash 1-minute/5-hour Guest Trial Engine
+   - Distributed IP & per-UID Rate Limiting + Strict Origin Guard
+   ============================================================================ */
+const FIREBASE_PROJECT_ID = 'mirvo-uz';
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const GUEST_TRIAL_COOKIE_NAME = 'mirvo_gt_sig';
+const GUEST_TRIAL_DURATION_MS = 60 * 1000;
+const GUEST_TRIAL_COOLDOWN_MS = 5 * 60 * 60 * 1000;
+const GUEST_TRIAL_TTL_SEC = Math.ceil((GUEST_TRIAL_DURATION_MS + GUEST_TRIAL_COOLDOWN_MS) / 1000) + 120;
+const GUEST_TRIAL_VOICE_GRACE_MS = 4500;
+const GUEST_TRIAL_MAX_VOICE_TURNS = 10;
+const ALLOWED_GUEST_TRIAL_SLUGS = new Set([
+  'hosila-integral',
+  'arximed-kuchi',
+  'galiley-erkin-tushish',
+  'trigonometriya-sodda',
+]);
+const ALLOWED_ORIGINS_RE =
+  /^https?:\/\/(?:(?:www\.)?mirvo\.uz|mirvo-ai(?:-[a-z0-9-]+)?\.vercel\.app|localhost(?::\d+)?|127\.0\.0\.1(?::\d+)?)$/i;
+
+const localKvFallback = new Map();
+let cachedFirebaseJwks = null;
+let cachedFirebaseJwksExpiryMs = 0;
+
+function getServerSigningSecret() {
+  const seed =
+    String(process.env.MIRVO_INTERNAL_SECRET || '').trim() ||
+    String(process.env.GEMINI_API_KEY_1 || '').trim() ||
+    String(process.env.GEMINI_API_KEYS || '').trim() ||
+    'mirvo-ephemeral-signing-key-v1';
+  return crypto.createHash('sha256').update(`mirvo-hmac-v1:${seed}`).digest();
+}
+
+function getUpstashRestConfig() {
+  const url = String(
+    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const token = String(
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || ''
+  ).trim();
+  if (!url || !token) return null;
+  return { url, token };
+}
+
+function getVercelRuntimeCacheSafe() {
+  try {
+    return getCache({ namespace: 'mirvo-sec-v1' });
+  } catch {
+    return null;
+  }
+}
+
+function pruneLocalKvFallback(nowMs) {
+  if (localKvFallback.size <= 3500) return;
+  for (const [k, entry] of localKvFallback.entries()) {
+    if (!entry || entry.expiresAtMs <= nowMs) {
+      localKvFallback.delete(k);
+    }
+  }
+}
+
+async function kvGetJson(key) {
+  const upstash = getUpstashRestConfig();
+  if (upstash) {
+    try {
+      const resp = await fetch(`${upstash.url}/get/${encodeURIComponent(key)}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${upstash.token}` },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (typeof data?.result === 'string' && data.result) {
+          return JSON.parse(data.result);
+        }
+        return null;
+      }
+    } catch {
+      // fall through cleanly to Vercel Runtime Cache
+    }
+  }
+
+  const runtimeCache = getVercelRuntimeCacheSafe();
+  if (runtimeCache) {
+    try {
+      const val = await runtimeCache.get(key);
+      if (val && typeof val === 'object') return val;
+      if (typeof val === 'string' && val) return JSON.parse(val);
+    } catch {
+      // fall through to bounded local fallback
+    }
+  }
+
+  const nowMs = Date.now();
+  const local = localKvFallback.get(key);
+  if (!local) return null;
+  if (local.expiresAtMs <= nowMs) {
+    localKvFallback.delete(key);
+    return null;
+  }
+  return local.value;
+}
+
+async function kvSetJson(key, value, ttlSec) {
+  const safeTtl = Math.max(5, Math.floor(Number(ttlSec) || 60));
+  const upstash = getUpstashRestConfig();
+  if (upstash) {
+    try {
+      const payload = JSON.stringify(['SET', key, JSON.stringify(value), 'EX', String(safeTtl)]);
+      const resp = await fetch(upstash.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: payload,
+      });
+      if (resp.ok) {
+        return true;
+      }
+    } catch {
+      // fall through cleanly to Vercel Runtime Cache
+    }
+  }
+
+  const runtimeCache = getVercelRuntimeCacheSafe();
+  if (runtimeCache) {
+    try {
+      await runtimeCache.set(key, value, { ttl: safeTtl });
+      return true;
+    } catch {
+      // fall through to bounded local fallback
+    }
+  }
+
+  const nowMs = Date.now();
+  pruneLocalKvFallback(nowMs);
+  localKvFallback.set(key, { value, expiresAtMs: nowMs + safeTtl * 1000 });
+  return true;
+}
+
+async function checkDistributedRateLimit(bucketKey, maxRequests, windowSec) {
+  const nowMs = Date.now();
+  const safeWindowSec = Math.max(10, Math.floor(windowSec));
+  const windowId = Math.floor(nowMs / (safeWindowSec * 1000));
+  const fullKey = `rl:${bucketKey}:${windowId}`;
+  const resetAtMs = (windowId + 1) * safeWindowSec * 1000;
+  const retryAfterSec = Math.max(1, Math.ceil((resetAtMs - nowMs) / 1000));
+
+  const upstash = getUpstashRestConfig();
+  if (upstash) {
+    try {
+      const resp = await fetch(`${upstash.url}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${upstash.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['INCR', fullKey],
+          ['EXPIRE', fullKey, String(safeWindowSec + 5)],
+        ]),
+      });
+      if (resp.ok) {
+        const arr = await resp.json();
+        const count = Number(arr?.[0]?.result || 1);
+        return {
+          allowed: count <= maxRequests,
+          remaining: Math.max(0, maxRequests - count),
+          retryAfterSec,
+        };
+      }
+    } catch {
+      // fall through to Runtime Cache
+    }
+  }
+
+  const existing = await kvGetJson(fullKey);
+  const nextCount = (Number(existing?.count) || 0) + 1;
+  await kvSetJson(fullKey, { count: nextCount }, safeWindowSec + 5);
+  return {
+    allowed: nextCount <= maxRequests,
+    remaining: Math.max(0, maxRequests - nextCount),
+    retryAfterSec,
+  };
+}
+
+function getTrustedClientIp(req) {
+  const vff = req.headers?.['x-vercel-forwarded-for'];
+  if (typeof vff === 'string' && vff.trim()) {
+    return vff.split(',')[0].trim();
+  }
+  const realIp = req.headers?.['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim();
+  }
+  const xff = req.headers?.['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function getClientIpHash(req) {
+  const ip = getTrustedClientIp(req);
+  return crypto
+    .createHmac('sha256', getServerSigningSecret())
+    .update(`ip:${ip}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = String(req.headers?.cookie || '');
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) out[k] = v;
+  }
+  return out;
+}
+
+function signGuestTrialCookiePayload(rec) {
+  const compact = {
+    v: 1,
+    sid: rec.sid,
+    slug: rec.slug,
+    title: String(rec.title || rec.slug).slice(0, 80),
+    s: rec.startedAtMs,
+    e: rec.expiresAtMs,
+    r: rec.resetAtMs,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(compact), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getServerSigningSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+function verifyGuestTrialCookieToken(rawToken) {
+  if (typeof rawToken !== 'string' || !rawToken.includes('.')) return null;
+  const [payloadB64, sigB64] = rawToken.split('.');
+  if (!payloadB64 || !sigB64) return null;
+  try {
+    const expected = crypto
+      .createHmac('sha256', getServerSigningSecret())
+      .update(payloadB64)
+      .digest('base64url');
+    const a = Buffer.from(sigB64, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      typeof parsed.sid !== 'string' ||
+      typeof parsed.slug !== 'string' ||
+      !Number.isFinite(Number(parsed.s)) ||
+      !Number.isFinite(Number(parsed.e)) ||
+      !Number.isFinite(Number(parsed.r))
+    ) {
+      return null;
+    }
+    return {
+      sid: parsed.sid,
+      slug: parsed.slug,
+      title: String(parsed.title || parsed.slug).slice(0, 80),
+      startedAtMs: Number(parsed.s),
+      expiresAtMs: Number(parsed.e),
+      resetAtMs: Number(parsed.r),
+      turnsUsed: 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function appendSetCookieHeader(res, cookieStr) {
+  const existing = res.getHeader?.('Set-Cookie');
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookieStr);
+  } else if (Array.isArray(existing)) {
+    res.setHeader('Set-Cookie', [...existing, cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', [String(existing), cookieStr]);
+  }
+}
+
+function isSecureRequest(req) {
+  const proto = String(req.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production') return true;
+  return false;
+}
+
+function setGuestTrialCookie(req, res, rec, nowMs) {
+  const token = signGuestTrialCookiePayload(rec);
+  const maxAgeSec = Math.max(60, Math.ceil((rec.resetAtMs - nowMs) / 1000) + 120);
+  const secureFlag = isSecureRequest(req) ? '; Secure' : '';
+  appendSetCookieHeader(
+    res,
+    `${GUEST_TRIAL_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}${secureFlag}`
+  );
+}
+
+function clearGuestTrialCookie(req, res) {
+  const secureFlag = isSecureRequest(req) ? '; Secure' : '';
+  appendSetCookieHeader(
+    res,
+    `${GUEST_TRIAL_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`
+  );
+}
+
+function normalizeServerTrialRecord(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const startedAtMs = Number(raw.startedAtMs);
+  const expiresAtMs = Number(raw.expiresAtMs);
+  const resetAtMs = Number(raw.resetAtMs);
+  if (
+    typeof raw.slug !== 'string' ||
+    !Number.isFinite(startedAtMs) ||
+    !Number.isFinite(expiresAtMs) ||
+    !Number.isFinite(resetAtMs)
+  ) {
+    return null;
+  }
+  return {
+    sid: typeof raw.sid === 'string' && raw.sid ? raw.sid : 'ip',
+    slug: raw.slug,
+    title: typeof raw.title === 'string' && raw.title ? raw.title : raw.slug,
+    startedAtMs,
+    expiresAtMs,
+    resetAtMs,
+    turnsUsed: Math.max(0, Math.floor(Number(raw.turnsUsed) || 0)),
+  };
+}
+
+function serializeGuestTrialForClient(rec, nowMs) {
+  if (!rec) return null;
+  const remainingSec = Math.max(0, Math.ceil((rec.expiresAtMs - nowMs) / 1000));
+  const exhausted = nowMs >= rec.expiresAtMs || remainingSec <= 0;
+  return {
+    slug: rec.slug,
+    title: rec.title,
+    startedAtMs: rec.startedAtMs,
+    expiresAtMs: rec.expiresAtMs,
+    resetAtMs: rec.resetAtMs,
+    remainingSec: exhausted ? 0 : remainingSec,
+    exhausted,
+  };
+}
+
+async function readServerGuestTrial(req, nowMs) {
+  const cookies = parseCookies(req);
+  const cookieRec = verifyGuestTrialCookieToken(cookies[GUEST_TRIAL_COOKIE_NAME]);
+  const ipHash = getClientIpHash(req);
+
+  const [ipRaw, sidRaw] = await Promise.all([
+    kvGetJson(`gt:ip:${ipHash}`),
+    cookieRec?.sid ? kvGetJson(`gt:sid:${cookieRec.sid}`) : Promise.resolve(null),
+  ]);
+
+  const candidates = [cookieRec, normalizeServerTrialRecord(ipRaw), normalizeServerTrialRecord(sidRaw)].filter(
+    (item) => item && nowMs < item.resetAtMs
+  );
+
+  if (candidates.length === 0) {
+    return { record: null, ipHash, hadStaleCookie: Boolean(cookies[GUEST_TRIAL_COOKIE_NAME]) };
+  }
+
+  // Pick the strictest unexpired server record (latest resetAtMs, highest turnsUsed).
+  // NEVER stamps a new +5h on read!
+  candidates.sort((a, b) => b.resetAtMs - a.resetAtMs);
+  const winner = { ...candidates[0] };
+  for (const c of candidates) {
+    if (c.turnsUsed > winner.turnsUsed) winner.turnsUsed = c.turnsUsed;
+    if (c.expiresAtMs < winner.expiresAtMs) winner.expiresAtMs = c.expiresAtMs;
+  }
+
+  return { record: winner, ipHash, hadStaleCookie: false };
+}
+
+async function persistServerGuestTrial(ipHash, rec, nowMs) {
+  const ttlSec = Math.max(60, Math.ceil((rec.resetAtMs - nowMs) / 1000) + 120);
+  await Promise.all([
+    kvSetJson(`gt:ip:${ipHash}`, rec, ttlSec),
+    rec.sid ? kvSetJson(`gt:sid:${rec.sid}`, rec, ttlSec) : Promise.resolve(true),
+  ]);
+}
+
+async function getFirebasePublicJwks(forceRefresh = false) {
+  const nowMs = Date.now();
+  if (!forceRefresh && cachedFirebaseJwks && nowMs < cachedFirebaseJwksExpiryMs) {
+    return cachedFirebaseJwks;
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 5000);
+  try {
+    const resp = await fetch(FIREBASE_JWKS_URL, { signal: ac.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return cachedFirebaseJwks || [];
+    const data = await resp.json();
+    const keys = Array.isArray(data?.keys) ? data.keys : [];
+    if (keys.length > 0) {
+      cachedFirebaseJwks = keys;
+      cachedFirebaseJwksExpiryMs = nowMs + 60 * 60 * 1000;
+    }
+    return cachedFirebaseJwks || [];
+  } catch {
+    clearTimeout(timer);
+    return cachedFirebaseJwks || [];
+  }
+}
+
+async function verifyFirebaseIdToken(req) {
+  const authHeader = String(req.headers?.authorization || '').trim();
+  if (!authHeader.startsWith('Bearer ')) {
+    return { status: 'missing', user: null };
+  }
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { status: 'invalid', user: null };
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return { status: 'invalid', user: null };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`;
+  if (
+    header?.alg !== 'RS256' ||
+    typeof header?.kid !== 'string' ||
+    !header.kid ||
+    payload?.aud !== FIREBASE_PROJECT_ID ||
+    payload?.iss !== expectedIssuer ||
+    typeof payload?.sub !== 'string' ||
+    !payload.sub ||
+    !Number.isFinite(Number(payload?.exp)) ||
+    Number(payload.exp) <= nowSec - 30 ||
+    !Number.isFinite(Number(payload?.iat)) ||
+    Number(payload.iat) > nowSec + 300
+  ) {
+    return { status: 'invalid', user: null };
+  }
+
+  let keys = await getFirebasePublicJwks(false);
+  let jwk = keys.find((k) => k?.kid === header.kid);
+  if (!jwk) {
+    keys = await getFirebasePublicJwks(true);
+    jwk = keys.find((k) => k?.kid === header.kid);
+  }
+  if (!jwk) {
+    return { status: 'invalid', user: null };
+  }
+
+  try {
+    const pubKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    const verified = crypto.verify(
+      'RSA-SHA256',
+      Buffer.from(`${headerB64}.${payloadB64}`, 'utf8'),
+      pubKey,
+      Buffer.from(sigB64, 'base64url')
+    );
+    if (!verified) {
+      return { status: 'invalid', user: null };
+    }
+  } catch {
+    return { status: 'invalid', user: null };
+  }
+
+  const provider = String(payload?.firebase?.sign_in_provider || '');
+  const isEmailVerified =
+    payload?.email_verified === true || provider === 'google.com' || provider === 'anonymous';
+  if (!isEmailVerified) {
+    return { status: 'email_unverified', user: null };
+  }
+
+  return {
+    status: 'ok',
+    user: {
+      uid: payload.sub,
+      email: typeof payload.email === 'string' ? payload.email : null,
+      provider,
+    },
+  };
+}
+
+function isAllowedOrigin(req) {
+  const origin = String(req.headers?.origin || '').trim();
+  if (!origin) return true; // Same-origin navigations or direct requests without Origin
+  return ALLOWED_ORIGINS_RE.test(origin);
+}
 
 function normalizeLessonTopicKey(topic) {
   return String(topic || '')
@@ -1572,12 +2086,24 @@ export default async function handler(req, res) {
   const urlStr = String(req.url || '');
   const isQueryLiveToken = /[?&]mode=live_token\b/i.test(urlStr);
   const isQueryLessonPrepare = /[?&]mode=lesson_prepare\b/i.test(urlStr);
+  const isQueryGuestTrialStatus = /[?&]mode=guest_trial_status\b/i.test(urlStr);
 
-  if (req.method !== 'POST' && !(req.method === 'GET' && isQueryLiveToken)) {
+  if (
+    req.method !== 'POST' &&
+    !(req.method === 'GET' && (isQueryLiveToken || isQueryGuestTrialStatus))
+  ) {
     res.status(405).json({
       error: true,
       studentMessage: 'Noto‘g‘ri so‘rov turi yuborildi.',
       devMessage: 'Method Not Allowed (use POST /api/chat).',
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && !isAllowedOrigin(req)) {
+    res.status(403).json({
+      ok: false,
+      error: 'Forbidden origin.',
     });
     return;
   }
@@ -1593,6 +2119,236 @@ export default async function handler(req, res) {
     }
   }
   body = body || {};
+
+  const nowMs = Date.now();
+  const reqMode = isQueryGuestTrialStatus
+    ? 'guest_trial_status'
+    : isQueryLessonPrepare
+      ? 'lesson_prepare'
+      : isQueryLiveToken
+        ? 'live_token'
+        : String(body.mode || 'default');
+
+  // Hard-disable ALL ElevenLabs endpoints permanently ($0 ElevenLabs guarantee)
+  if (
+    reqMode === 'elevenlabs_tts' ||
+    reqMode === 'scribe_token' ||
+    reqMode === 'stt_elevenlabs'
+  ) {
+    res.status(410).json({
+      ok: false,
+      code: 'provider_disabled',
+      error: 'ElevenLabs endpoints are permanently disabled.',
+    });
+    return;
+  }
+
+  const clientIpHash = getClientIpHash(req);
+
+  /* ==========================================================================
+     MODE T1: SERVER-AUTHORITATIVE GUEST TRIAL STATUS (`guest_trial_status`)
+     Reads true 5-hour backend cooldown from Redis / Vercel Runtime Cache +
+     HttpOnly signed cookie. NEVER resets `resetAtMs` on revisit!
+     ========================================================================== */
+  if (reqMode === 'guest_trial_status') {
+    const rl = await checkDistributedRateLimit(`gt-status:${clientIpHash}`, 40, 60);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({ ok: false, error: 'Too many requests' });
+      return;
+    }
+
+    const { record, hadStaleCookie } = await readServerGuestTrial(req, nowMs);
+    if (record) {
+      setGuestTrialCookie(req, res, record, nowMs);
+    } else if (hadStaleCookie) {
+      clearGuestTrialCookie(req, res);
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      serverNowMs: nowMs,
+      trial: serializeGuestTrialForClient(record, nowMs),
+    });
+    return;
+  }
+
+  /* ==========================================================================
+     MODE T2: SERVER-AUTHORITATIVE GUEST TRIAL START (`guest_trial_start`)
+     Locks 1 of 4 prebuilt demos for exactly 60s + 5-hour backend cooldown.
+     ========================================================================== */
+  if (reqMode === 'guest_trial_start') {
+    const rl = await checkDistributedRateLimit(`gt-start:${clientIpHash}`, 15, 60);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({ ok: false, error: 'Too many requests' });
+      return;
+    }
+
+    const slug = String(body.slug || '').trim().toLowerCase();
+    const title = String(body.title || slug).trim().slice(0, 80);
+    if (!ALLOWED_GUEST_TRIAL_SLUGS.has(slug)) {
+      res.status(400).json({ ok: false, error: 'Invalid demo slug' });
+      return;
+    }
+
+    const { record: existing, ipHash } = await readServerGuestTrial(req, nowMs);
+    if (existing) {
+      setGuestTrialCookie(req, res, existing, nowMs);
+      const clientView = serializeGuestTrialForClient(existing, nowMs);
+      if (clientView.exhausted) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'trial_cooldown',
+          serverNowMs: nowMs,
+          trial: clientView,
+        });
+        return;
+      }
+      if (existing.slug !== slug) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'trial_locked_to_slug',
+          serverNowMs: nowMs,
+          trial: clientView,
+        });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        serverNowMs: nowMs,
+        trial: clientView,
+      });
+      return;
+    }
+
+    const freshRecord = {
+      sid: crypto.randomBytes(12).toString('hex'),
+      slug,
+      title,
+      startedAtMs: nowMs,
+      expiresAtMs: nowMs + GUEST_TRIAL_DURATION_MS,
+      resetAtMs: nowMs + GUEST_TRIAL_DURATION_MS + GUEST_TRIAL_COOLDOWN_MS,
+      turnsUsed: 0,
+    };
+
+    await persistServerGuestTrial(ipHash, freshRecord, nowMs);
+    setGuestTrialCookie(req, res, freshRecord, nowMs);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      serverNowMs: nowMs,
+      trial: serializeGuestTrialForClient(freshRecord, nowMs),
+    });
+    return;
+  }
+
+  // Global IP burst guard across all AI/voice compute modes
+  const ipBurst = await checkDistributedRateLimit(`api-ip:${clientIpHash}`, 45, 60);
+  if (!ipBurst.allowed) {
+    res.setHeader('Retry-After', String(ipBurst.retryAfterSec));
+    res.status(429).json({
+      ok: false,
+      code: 'rate_limited',
+      error: 'Juda ko‘p so‘rov yuborildi. Biroz kutib qayta urinib ko‘ring.',
+    });
+    return;
+  }
+
+  // Verify Firebase Auth JWT (all AI generation requires verified auth;
+  // only `helium_voice_turn` and `omnivoice_tts` may run under an active 60s server guest trial).
+  const authCheck = await verifyFirebaseIdToken(req);
+  const authedUser = authCheck.status === 'ok' ? authCheck.user : null;
+
+  if (authCheck.status === 'email_unverified') {
+    res.status(403).json({
+      ok: false,
+      code: 'email_unverified',
+      error: 'Davom etish uchun avval emailingizni tasdiqlang.',
+    });
+    return;
+  }
+
+  const allowsGuestTrial = reqMode === 'helium_voice_turn' || reqMode === 'omnivoice_tts';
+  if (!authedUser) {
+    if (!allowsGuestTrial) {
+      res.status(401).json({
+        ok: false,
+        code: 'auth_required',
+        error: 'Davom etish uchun hisobingizga kiring.',
+      });
+      return;
+    }
+
+    const { record: trialRec, ipHash } = await readServerGuestTrial(req, nowMs);
+    if (!trialRec) {
+      res.status(401).json({
+        ok: false,
+        code: 'auth_required',
+        error: 'Sinovni boshlash uchun tayyor darslardan birini tanlang yoki hisobga kiring.',
+      });
+      return;
+    }
+
+    setGuestTrialCookie(req, res, trialRec, nowMs);
+    const trialClient = serializeGuestTrialForClient(trialRec, nowMs);
+    const withinVoiceWindow =
+      nowMs <= trialRec.expiresAtMs + GUEST_TRIAL_VOICE_GRACE_MS &&
+      trialRec.turnsUsed < GUEST_TRIAL_MAX_VOICE_TURNS;
+
+    if (!withinVoiceWindow) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({
+        ok: false,
+        code: 'trial_expired',
+        serverNowMs: nowMs,
+        trial: trialClient,
+        error: '1 daqiqalik jonli sinov tugadi — davom etish uchun bepul hisobga kiring.',
+      });
+      return;
+    }
+
+    if (reqMode === 'helium_voice_turn') {
+      trialRec.turnsUsed += 1;
+      await persistServerGuestTrial(ipHash, trialRec, nowMs);
+    }
+  } else {
+    // Per-UID rate limits (protects Gemini + Fish Audio billing against single-account abuse)
+    if (reqMode === 'lesson_prepare') {
+      const [minRl, dayRl] = await Promise.all([
+        checkDistributedRateLimit(`prep-m:${authedUser.uid}`, 6, 60),
+        checkDistributedRateLimit(`prep-d:${authedUser.uid}`, 30, 86400),
+      ]);
+      if (!minRl.allowed || !dayRl.allowed) {
+        const waitSec = !minRl.allowed ? minRl.retryAfterSec : dayRl.retryAfterSec;
+        res.setHeader('Retry-After', String(waitSec));
+        res.status(429).json({
+          ok: false,
+          code: 'rate_limited',
+          error: !minRl.allowed
+            ? 'Bir daqiqada juda ko‘p simulyatsiya so‘raldi. Biroz kutib qayta urining.'
+            : 'Kunlik simulyatsiya limiti to‘ldi. Ertaga qayta urinib ko‘ring.',
+        });
+        return;
+      }
+    } else {
+      const uidRl = await checkDistributedRateLimit(`uid-m:${authedUser.uid}`, 35, 60);
+      if (!uidRl.allowed) {
+        res.setHeader('Retry-After', String(uidRl.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          code: 'rate_limited',
+          error: 'Juda ko‘p so‘rov yuborildi. Biroz kutib qayta urinib ko‘ring.',
+        });
+        return;
+      }
+    }
+  }
 
   /* ==========================================================================
      MODE F: 100% FRESH FROM-SCRATCH VISUAL PIPELINE (`POST /api/lesson/prepare`)

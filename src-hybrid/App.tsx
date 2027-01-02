@@ -79,6 +79,8 @@ interface GuestTrialRecord {
   title: string;
   remainingSec: number;
   exhausted: boolean;
+  startedAtMs?: number;
+  expiresAtMs?: number;
   resetAtMs?: number;
 }
 
@@ -106,25 +108,35 @@ function clearGuestTrialRecord(): void {
 
 function parseGuestTrialObject(parsed: Partial<GuestTrialRecord>): GuestTrialRecord | null {
   if (!parsed || typeof parsed.slug !== 'string') return null;
+  const startedAtMs =
+    typeof parsed.startedAtMs === 'number' && Number.isFinite(parsed.startedAtMs)
+      ? parsed.startedAtMs
+      : undefined;
+  const expiresAtMs =
+    typeof parsed.expiresAtMs === 'number' && Number.isFinite(parsed.expiresAtMs)
+      ? parsed.expiresAtMs
+      : undefined;
+  const resetAtMs =
+    typeof parsed.resetAtMs === 'number' && Number.isFinite(parsed.resetAtMs)
+      ? parsed.resetAtMs
+      : undefined;
   const remainingSec = Math.max(
     0,
     Math.min(GUEST_TRIAL_DURATION_SEC, Math.floor(Number(parsed.remainingSec ?? 0)))
   );
   const exhausted = Boolean(parsed.exhausted) || remainingSec <= 0;
-  const resetAtMs =
-    typeof parsed.resetAtMs === 'number' && Number.isFinite(parsed.resetAtMs)
-      ? parsed.resetAtMs
-      : undefined;
   return {
     slug: parsed.slug,
     title: typeof parsed.title === 'string' ? parsed.title : parsed.slug,
     remainingSec,
     exhausted,
+    startedAtMs,
+    expiresAtMs,
     resetAtMs,
   };
 }
 
-function readGuestTrialRecord(): GuestTrialRecord | null {
+function readGuestTrialRecord(nowMs = Date.now()): GuestTrialRecord | null {
   if (typeof window === 'undefined') return null;
   let fromLs: GuestTrialRecord | null = null;
   let fromCookie: GuestTrialRecord | null = null;
@@ -153,11 +165,17 @@ function readGuestTrialRecord(): GuestTrialRecord | null {
   if (fromLs && fromCookie) {
     const minRem = Math.min(fromLs.remainingSec, fromCookie.remainingSec);
     const maxReset = Math.max(fromLs.resetAtMs || 0, fromCookie.resetAtMs || 0) || undefined;
+    const minExpires =
+      fromLs.expiresAtMs && fromCookie.expiresAtMs
+        ? Math.min(fromLs.expiresAtMs, fromCookie.expiresAtMs)
+        : fromLs.expiresAtMs || fromCookie.expiresAtMs;
     resolved = {
       slug: fromLs.slug || fromCookie.slug,
       title: fromLs.title || fromCookie.title,
       remainingSec: minRem,
       exhausted: fromLs.exhausted || fromCookie.exhausted || minRem <= 0,
+      startedAtMs: fromLs.startedAtMs || fromCookie.startedAtMs,
+      expiresAtMs: minExpires,
       resetAtMs: maxReset,
     };
   } else {
@@ -166,19 +184,26 @@ function readGuestTrialRecord(): GuestTrialRecord | null {
 
   if (!resolved) return null;
 
-  // Genuine 5-hour cooldown reset: once 5 hours have elapsed, grant a fresh 1-minute trial!
-  if (resolved.exhausted && resolved.resetAtMs && Date.now() >= resolved.resetAtMs) {
+  // Discard stale legacy records lacking an authoritative server resetAtMs instead of stamping a fresh +5h!
+  if (!resolved.resetAtMs) {
     clearGuestTrialRecord();
     return null;
   }
 
-  if (resolved.exhausted && !resolved.resetAtMs) {
-    const stamped: GuestTrialRecord = {
+  // Genuine 5-hour cooldown reset: once 5 hours have elapsed, grant a fresh 1-minute trial!
+  if (nowMs >= resolved.resetAtMs) {
+    clearGuestTrialRecord();
+    return null;
+  }
+
+  if (resolved.expiresAtMs) {
+    const liveRem = Math.max(0, Math.ceil((resolved.expiresAtMs - nowMs) / 1000));
+    const isNowExhausted = nowMs >= resolved.expiresAtMs || liveRem <= 0;
+    return {
       ...resolved,
-      resetAtMs: Date.now() + GUEST_TRIAL_COOLDOWN_MS,
+      remainingSec: isNowExhausted ? 0 : liveRem,
+      exhausted: isNowExhausted,
     };
-    writeGuestTrialRecord(stamped);
-    return stamped;
   }
 
   return resolved;
@@ -191,15 +216,16 @@ function writeGuestTrialRecord(rec: GuestTrialRecord): void {
   const clean: GuestTrialRecord = {
     slug: rec.slug,
     title: rec.title,
-    remainingSec,
+    remainingSec: exhausted ? 0 : remainingSec,
     exhausted,
-    ...(exhausted
-      ? {
-          resetAtMs:
-            typeof rec.resetAtMs === 'number' && Number.isFinite(rec.resetAtMs)
-              ? rec.resetAtMs
-              : Date.now() + GUEST_TRIAL_COOLDOWN_MS,
-        }
+    ...(typeof rec.startedAtMs === 'number' && Number.isFinite(rec.startedAtMs)
+      ? { startedAtMs: rec.startedAtMs }
+      : {}),
+    ...(typeof rec.expiresAtMs === 'number' && Number.isFinite(rec.expiresAtMs)
+      ? { expiresAtMs: rec.expiresAtMs }
+      : {}),
+    ...(typeof rec.resetAtMs === 'number' && Number.isFinite(rec.resetAtMs)
+      ? { resetAtMs: rec.resetAtMs }
       : {}),
   };
   const json = JSON.stringify(clean);
@@ -209,7 +235,7 @@ function writeGuestTrialRecord(rec: GuestTrialRecord): void {
     // ignore
   }
   try {
-    document.cookie = `${GUEST_TRIAL_COOKIE_KEY}=${encodeURIComponent(json)}; path=/; max-age=2592000; SameSite=Lax`;
+    document.cookie = `${GUEST_TRIAL_COOKIE_KEY}=${encodeURIComponent(json)}; path=/; max-age=21600; SameSite=Lax`;
   } catch {
     // ignore
   }
@@ -567,6 +593,8 @@ export const App: React.FC = () => {
   const [guestTrialRecord, setGuestTrialRecord] = useState<GuestTrialRecord | null>(() =>
     readGuestTrialRecord()
   );
+  const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
+  const serverClockOffsetRef = useRef<number>(0);
   const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
   const [authInitialView, setAuthInitialView] = useState<'landing' | 'auth'>('landing');
   const [authInitialNotice, setAuthInitialNotice] = useState<string>('');
@@ -601,12 +629,54 @@ export const App: React.FC = () => {
   const activeHoldPointerIdRef = useRef<number | null>(null);
   const spaceHoldActiveRef = useRef<boolean>(false);
 
-  // 15:00 (900s) active lesson timer + non-stop GPU keep-alive during the 15-minute window
+  // 15:00 (900s) active lesson timer (Modal GPU keep-alive removed — Fish Audio inline PCM is primary!)
   const LESSON_DURATION_SEC = 15 * 60;
-  const GPU_KEEPALIVE_INTERVAL_MS = 18_000; // < 30s Modal scaledown_window -> GPU never sleeps mid-lesson
   const [lessonSecondsLeft, setLessonSecondsLeft] = useState<number>(LESSON_DURATION_SEC);
   const [lessonExpired, setLessonExpired] = useState<boolean>(false);
   const lessonDeadlineRef = useRef<number>(0);
+
+  const applyServerTrialSnapshot = useCallback(
+    (trial: GuestTrialRecord | null, serverNowMs?: number) => {
+      let nextOffset = serverClockOffsetRef.current;
+      if (typeof serverNowMs === 'number' && Number.isFinite(serverNowMs)) {
+        nextOffset = serverNowMs - Date.now();
+        serverClockOffsetRef.current = nextOffset;
+        setServerClockOffsetMs(nextOffset);
+      }
+      const effectiveNow = Date.now() + nextOffset;
+      setCooldownNowMs(Date.now());
+      if (!trial || (trial.resetAtMs && effectiveNow >= trial.resetAtMs)) {
+        clearGuestTrialRecord();
+        setGuestTrialRecord(null);
+        return null;
+      }
+      writeGuestTrialRecord(trial);
+      setGuestTrialRecord(trial);
+      return trial;
+    },
+    []
+  );
+
+  const syncGuestTrialFromServer = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/chat?mode=guest_trial_status', {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        serverNowMs?: number;
+        trial?: GuestTrialRecord | null;
+      };
+      if (data?.ok) {
+        applyServerTrialSnapshot(data.trial ?? null, data.serverNowMs);
+      }
+    } catch {
+      // Keep local mirror when offline; next foreground check re-syncs with server
+    }
+  }, [applyServerTrialSnapshot]);
 
   simulationsRef.current = simulations;
   activeTopicRef.current = activeTopic;
@@ -739,20 +809,35 @@ export const App: React.FC = () => {
     return () => unsubAuth();
   }, []);
 
-  // Live 1s ticker while 5-hour guest trial cooldown is active; auto-unlocks once 5 hours pass
+  // Hydrate true backend 5-hour guest trial state on load, returning to ENTRY, and tab focus
+  useEffect(() => {
+    if (authUser && !authGateOpen) return;
+    if (stage !== 'ENTRY') return;
+    void syncGuestTrialFromServer();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void syncGuestTrialFromServer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [authGateOpen, authUser, stage, syncGuestTrialFromServer]);
+
+  // Live 1s ticker while 5-hour guest trial cooldown is active; auto-unlocks once true server 5 hours pass
   useEffect(() => {
     if (!guestTrialRecord?.exhausted || !guestTrialRecord.resetAtMs) return;
     const resetTarget = guestTrialRecord.resetAtMs;
     const id = window.setInterval(() => {
       const now = Date.now();
       setCooldownNowMs(now);
-      if (now >= resetTarget) {
+      if (now + serverClockOffsetRef.current >= resetTarget) {
         clearGuestTrialRecord();
         setGuestTrialRecord(null);
+        void syncGuestTrialFromServer();
       }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [guestTrialRecord?.exhausted, guestTrialRecord?.resetAtMs]);
+  }, [guestTrialRecord?.exhausted, guestTrialRecord?.resetAtMs, syncGuestTrialFromServer]);
 
   // Preload 1st-frame visual previews for the 4 flagship starter simulations
   useEffect(() => {
@@ -788,44 +873,26 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Strict 15-minute lesson countdown + continuous GPU keep-alive (`18s` < `30s` Modal scaledown_window):
-  // - Keeps L4 GPU 100% hot & ready throughout the entire 15:00 lesson even if the user sits silently;
-  // - The exact instant 15:00 expires (or user exits to ENTRY), stops all heartbeats & disconnects voice
-  //   so Modal shuts down the L4 GPU within 30 seconds!
+  // Strict active lesson / 1-minute guest trial countdown (zero background Modal GPU warmup!)
   useEffect(() => {
     if (stage === 'ENTRY' || lessonExpired) return;
     if (lessonDeadlineRef.current <= 0) {
       lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
     }
 
-    void geminiLiveController.prewarmToken(12_000);
-
-    const keepAliveId = window.setInterval(() => {
-      if (Date.now() < lessonDeadlineRef.current) {
-        void geminiLiveController.prewarmToken(12_000);
-      }
-    }, GPU_KEEPALIVE_INTERVAL_MS);
-
     const tickTimer = () => {
       const rem = Math.max(0, Math.ceil((lessonDeadlineRef.current - Date.now()) / 1000));
       setLessonSecondsLeft(rem);
 
       if (isGuestTrial) {
-        const currentRec = readGuestTrialRecord();
+        const effectiveNow = Date.now() + serverClockOffsetRef.current;
+        const currentRec = readGuestTrialRecord(effectiveNow);
         if (currentRec) {
           const isNowExhausted = rem <= 0;
           const updated: GuestTrialRecord = {
             ...currentRec,
-            remainingSec: rem,
+            remainingSec: isNowExhausted ? 0 : rem,
             exhausted: isNowExhausted,
-            ...(isNowExhausted
-              ? {
-                  resetAtMs:
-                    currentRec.resetAtMs && currentRec.resetAtMs > Date.now()
-                      ? currentRec.resetAtMs
-                      : Date.now() + GUEST_TRIAL_COOLDOWN_MS,
-                }
-              : {}),
           };
           writeGuestTrialRecord(updated);
           setGuestTrialRecord(updated);
@@ -837,7 +904,6 @@ export const App: React.FC = () => {
 
       if (rem <= 0) {
         window.clearInterval(countdownId);
-        window.clearInterval(keepAliveId);
         clearUserTouchTimer();
         activeHoldPointerIdRef.current = null;
         spaceHoldActiveRef.current = false;
@@ -856,6 +922,9 @@ export const App: React.FC = () => {
         setAudioLevel(0);
         setMicLevel(0);
         setLessonExpired(true);
+        if (isGuestTrial) {
+          void syncGuestTrialFromServer();
+        }
       }
     };
 
@@ -864,15 +933,14 @@ export const App: React.FC = () => {
 
     return () => {
       window.clearInterval(countdownId);
-      window.clearInterval(keepAliveId);
     };
   }, [
-    GPU_KEEPALIVE_INTERVAL_MS,
     LESSON_DURATION_SEC,
     clearUserTouchTimer,
     isGuestTrial,
     lessonExpired,
     stage,
+    syncGuestTrialFromServer,
   ]);
 
   // Subscribe to 60fps AnalyserNode speaking energy, live mic level & mood cues from Gemini 4 Live
@@ -1199,18 +1267,8 @@ export const App: React.FC = () => {
     };
   }, [lessonExpired, stage]);
 
-  // Wake Modal L4 GPU ONLY when the user types the first words of a topic into the chat box (zero idle wakeup on page open!)
   const handleInputChange = useCallback((val: string) => {
     setInputValue(val);
-    const clean = val.trim();
-    if (clean.length >= 2) {
-      const now = Date.now();
-      if (!prewarmTriggeredRef.current || now - lastTypingWarmupRef.current > 22_000) {
-        prewarmTriggeredRef.current = true;
-        lastTypingWarmupRef.current = now;
-        void geminiLiveController.prewarmToken(15_000);
-      }
-    }
   }, []);
 
   const launchSimulationPrepare = useCallback((runId: number, topic: string, userContext: string) => {
@@ -1226,9 +1284,14 @@ export const App: React.FC = () => {
       for (let attempt = 0; attempt <= PREPARE_RETRY_DELAYS_MS.length; attempt++) {
         if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
         try {
+          const idToken = await mirvoAuth.currentUser?.getIdToken().catch(() => null);
           const resp = await fetch('/api/lesson/prepare', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            },
+            credentials: 'same-origin',
             body: JSON.stringify({ topic, userContext }),
             signal: ac.signal,
           });
@@ -1373,9 +1436,14 @@ export const App: React.FC = () => {
         for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
           if (ac.signal.aborted || activeRunIdRef.current !== runId) return;
           try {
+            const idToken = await mirvoAuth.currentUser?.getIdToken().catch(() => null);
             const resp = await fetch('/api/lesson/prepare', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+              },
+              credentials: 'same-origin',
               body: JSON.stringify({
                 topic,
                 userContext: cleanAnalogy,
@@ -1672,11 +1740,25 @@ export const App: React.FC = () => {
         runtimeRouter: router,
         preloadedManifest: saved.manifest,
         isGuestTrial: isTrial,
+        onTrialExpired: isTrial
+          ? (serverTrial, serverNowMs) => {
+              applyServerTrialSnapshot(serverTrial, serverNowMs);
+              lessonDeadlineRef.current = Date.now();
+              setLessonSecondsLeft(0);
+              geminiLiveController.disconnect();
+              setIsMicMuted(true);
+              setIsSpeaking(false);
+              setAudioLevel(0);
+              setMicLevel(0);
+              setLessonExpired(true);
+            }
+          : undefined,
         onRegenerateSimulation: isTrial ? undefined : handleVoiceRegenerateSimulation,
       });
     },
     [
       LESSON_DURATION_SEC,
+      applyServerTrialSnapshot,
       clearAllReadyTimers,
       clearUserTouchTimer,
       destroyAllControllers,
@@ -1686,7 +1768,7 @@ export const App: React.FC = () => {
   );
 
   const handleStartGuestTrialDemo = useCallback(
-    (demo: {
+    async (demo: {
       slug: string;
       topic: string;
       userContext: string;
@@ -1694,53 +1776,63 @@ export const App: React.FC = () => {
       manifest: MirvoBundleManifest;
       html: string;
     }) => {
-      const existing = readGuestTrialRecord();
-      if (existing) {
-        if (existing.exhausted || existing.remainingSec <= 0) {
-          setGuestTrialRecord(existing);
-          setCooldownNowMs(Date.now());
-          const leftHms = existing.resetAtMs
-            ? formatCooldownHms(existing.resetAtMs - Date.now())
-            : '05:00:00';
-          setAuthCarriedTopic(demo.topic);
-          setAuthInitialNotice(
-            `Keyingi bepul sinov ${leftHms} dan keyin yangilanadi — kutmasdan davom etish uchun hisobga kir.`
-          );
-          setAuthInitialView('auth');
-          return;
-        }
-        if (existing.slug !== demo.slug) {
-          setGuestTrialRecord(existing);
-          setAuthCarriedTopic(demo.topic);
-          setAuthInitialNotice(
-            `1 daqiqalik sinov faqat 1 ta dars («${existing.title}») uchun beriladi — qolgan darslar uchun hisobga kir.`
-          );
-          setAuthInitialView('auth');
-          return;
-        }
-        handleOpenSavedLesson(
-          {
-            id: `trial-${demo.slug}`,
-            topic: demo.topic,
-            userContext: demo.userContext || '',
+      // Unlock WebAudio synchronously inside the click gesture before awaiting backend check
+      geminiLiveController.unlockPlaybackAudio();
+
+      let serverTrial: GuestTrialRecord | null = null;
+      let serverStatus = 200;
+      let serverCode = '';
+      let serverNowMs: number | undefined;
+
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            mode: 'guest_trial_start',
+            slug: demo.slug,
             title: demo.title || demo.topic,
-            html: demo.html,
-            manifest: demo.manifest,
-            createdAtMs: Date.now(),
-          },
-          { guestTrialSlug: demo.slug, durationSec: existing.remainingSec }
-        );
-        return;
+          }),
+        });
+        serverStatus = resp.status;
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          code?: string;
+          serverNowMs?: number;
+          trial?: GuestTrialRecord | null;
+        };
+        serverCode = String(data?.code || '');
+        serverNowMs = typeof data?.serverNowMs === 'number' ? data.serverNowMs : undefined;
+        serverTrial = applyServerTrialSnapshot(data?.trial ?? null, serverNowMs);
+      } catch {
+        const localRec = readGuestTrialRecord(Date.now() + serverClockOffsetRef.current);
+        if (localRec && (localRec.exhausted || localRec.remainingSec <= 0)) {
+          serverStatus = 403;
+          serverCode = 'trial_cooldown';
+          serverTrial = localRec;
+        } else {
+          setAuthCarriedTopic(demo.topic);
+          setAuthInitialNotice('Internet aloqasini tekshir yoki davom etish uchun hisobga kir.');
+          setAuthInitialView('auth');
+          return;
+        }
       }
 
-      const fresh: GuestTrialRecord = {
-        slug: demo.slug,
-        title: demo.title || demo.topic,
-        remainingSec: GUEST_TRIAL_DURATION_SEC,
-        exhausted: false,
-      };
-      writeGuestTrialRecord(fresh);
-      setGuestTrialRecord(fresh);
+      if (serverStatus === 403 || !serverTrial || serverTrial.exhausted || serverTrial.remainingSec <= 0) {
+        setAuthCarriedTopic(demo.topic);
+        if (serverCode === 'trial_locked_to_slug' && serverTrial) {
+          setAuthInitialNotice(
+            `1 daqiqalik sinov faqat 1 ta dars («${serverTrial.title}») uchun beriladi — qolgan darslar uchun hisobga kir.`
+          );
+        } else {
+          setAuthInitialNotice(
+            '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
+          );
+        }
+        setAuthInitialView('auth');
+        return;
+      }
 
       handleOpenSavedLesson(
         {
@@ -1752,28 +1844,26 @@ export const App: React.FC = () => {
           manifest: demo.manifest,
           createdAtMs: Date.now(),
         },
-        { guestTrialSlug: demo.slug, durationSec: GUEST_TRIAL_DURATION_SEC }
+        { guestTrialSlug: demo.slug, durationSec: serverTrial.remainingSec }
       );
+      if (serverTrial.expiresAtMs) {
+        lessonDeadlineRef.current = serverTrial.expiresAtMs - serverClockOffsetRef.current;
+      }
     },
-    [handleOpenSavedLesson]
+    [applyServerTrialSnapshot, handleOpenSavedLesson]
   );
 
   const handleOpenAuthFromExpiredTrial = useCallback(() => {
     const topicToCarry = activeTopic || guestTrialRecord?.title || '';
-    const latestRec = readGuestTrialRecord();
-    const leftHms = latestRec?.resetAtMs
-      ? formatCooldownHms(latestRec.resetAtMs - Date.now())
-      : '05:00:00';
     teardownActiveSession();
     setAuthCarriedTopic(topicToCarry);
     setAuthInitialNotice(
-      latestRec?.exhausted
-        ? `Keyingi bepul sinov ${leftHms} dan keyin yangilanadi — kutmasdan davom etish uchun hisobga kir.`
-        : '1 daqiqalik jonli sinov tugadi — davom etish uchun bepul hisobga kir.'
+      '1 daqiqalik jonli sinov tugadi — kutmasdan davom etish uchun bepul hisobga kir.'
     );
     setAuthInitialView('auth');
     setAuthGateOpen(true);
-  }, [activeTopic, guestTrialRecord?.title, teardownActiveSession]);
+    void syncGuestTrialFromServer();
+  }, [activeTopic, guestTrialRecord?.title, syncGuestTrialFromServer, teardownActiveSession]);
 
   const handleOpenPrebuiltStarter = useCallback(
     async (demoSlug: string, fallbackPrompt: string) => {
@@ -1853,6 +1943,7 @@ export const App: React.FC = () => {
         <MirvikGlassAuth
           pendingVerificationUser={needsEmailVerification ? authUser : null}
           guestTrialStatus={guestTrialRecord}
+          serverClockOffsetMs={serverClockOffsetMs}
           initialView={authInitialView}
           initialNoticeUz={authInitialNotice}
           initialCarriedTopic={authCarriedTopic}
@@ -1860,7 +1951,7 @@ export const App: React.FC = () => {
             setAuthInitialView('landing');
             setAuthInitialNotice('');
           }}
-          onStartGuestTrial={handleStartGuestTrialDemo}
+          onStartGuestTrial={(demo) => void handleStartGuestTrialDemo(demo)}
           onAuthenticated={(loggedInUser, initialTopic) => {
             setAuthUser(loggedInUser);
             setAuthGateOpen(false);
@@ -2511,23 +2602,25 @@ export const App: React.FC = () => {
             className="absolute inset-0 z-50 bg-[#FAF8F5]/82 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
           >
             <div className="w-full max-w-[408px] rounded-[24px] bg-white border border-[#E7E3DB] shadow-[0_24px_60px_-18px_rgba(24,24,27,0.22)] p-6 sm:p-7 text-center">
-              {/* Top 5-Hour Live Reset Countdown Pill */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-4">
-                <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
-                <span className="text-[12px] font-bold text-[#1E3A8A]">
-                  Keyingi bepul sinov:{' '}
-                  <span
-                    className="tabular-nums font-extrabold text-[#2563EB]"
-                    style={{ fontFamily: "'IBM Plex Mono', monospace" }}
-                  >
-                    {formatCooldownHms(
-                      (guestTrialRecord?.resetAtMs ?? cooldownNowMs + GUEST_TRIAL_COOLDOWN_MS) -
-                        cooldownNowMs
-                    )}
-                  </span>{' '}
-                  dan keyin
-                </span>
-              </div>
+              {/* Top 5-Hour Live Server-Synced Reset Countdown Pill */}
+              {guestTrialRecord?.resetAtMs &&
+                guestTrialRecord.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-4">
+                    <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+                    <span className="text-[12px] font-bold text-[#1E3A8A]">
+                      Keyingi bepul sinov:{' '}
+                      <span
+                        className="tabular-nums font-extrabold text-[#2563EB]"
+                        style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                      >
+                        {formatCooldownHms(
+                          guestTrialRecord.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
+                        )}
+                      </span>{' '}
+                      dan keyin
+                    </span>
+                  </div>
+                )}
 
               <div className="flex justify-center mb-3">
                 <MirvikMascot

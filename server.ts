@@ -32,10 +32,7 @@ import { generateQwenOmni3DLesson } from './lib/qwenOmni3DDirector.js';
 import { streamQwenHtmlLesson } from './lib/qwenHtmlGenerator.js';
 import { adaptMirvoSceneWithQwen } from './lib/qwenSceneAdapter.js';
 import { runMirvikTurn, type MirvikTurnRequest } from './lib/mirvikTutorEngine.js';
-import mirvikMafsApp from './api/tutor/mirvik-mafs.js';
-import ttsProxyApp from './api/speech/tts.js';
 import chatProxyHandler from './api/chat.js';
-import speakProxyHandler from './api/speak.js';
 import {
   applyRateLimitHeaders,
   checkIpRateLimit,
@@ -295,25 +292,13 @@ async function startServer() {
     }
   });
 
-  app.post('/api/chat', (req, res) => {
+  app.all('/api/chat', (req, res) => {
     void chatProxyHandler(req, res);
   });
   app.post('/api/lesson/prepare', (req, res) => {
     req.body = { ...(req.body || {}), mode: 'lesson_prepare' };
     void chatProxyHandler(req, res);
   });
-  app.all('/api/live-token', (req, res) => {
-    req.body = { ...(req.body || {}), mode: 'live_token' };
-    void chatProxyHandler(req, res);
-  });
-  app.post('/api/speak', (req, res) => {
-    void speakProxyHandler(req, res);
-  });
-  app.use('/api/tutor/mirvik-mafs', mirvikMafsApp);
-  app.use('/api/speech/tts', ttsProxyApp);
-  app.use('/api/tts', ttsProxyApp);
-  app.use('/api/speak', ttsProxyApp);
-  app.use('/speak', ttsProxyApp);
 
   // Proxy RCSB PDB files for 3Dmol.js molecule viewer
   app.get('/api/chem/pdb/:id', async (req, res) => {

@@ -4,6 +4,33 @@ import {
 } from '../../src/connectors';
 import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import type { MirvikMood } from '../types/board';
+import { mirvoAuth } from './firebaseClient';
+
+export interface ServerGuestTrialSnapshot {
+  slug: string;
+  title: string;
+  remainingSec: number;
+  exhausted: boolean;
+  startedAtMs?: number;
+  expiresAtMs?: number;
+  resetAtMs?: number;
+}
+
+async function getMirvoAuthHeaders(): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  try {
+    const user = mirvoAuth.currentUser;
+    if (user) {
+      const token = await user.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch {
+    // Guest trial sessions authenticate via HttpOnly signed cookie + IP hash
+  }
+  return headers;
+}
 
 export type GeminiLiveConnectionState =
   | 'disconnected'
@@ -61,6 +88,7 @@ export interface LiveBridgeSessionConfig {
   runtimeRouter: MirvoRuntimeRouter;
   preloadedManifest?: MirvoBundleManifest;
   isGuestTrial?: boolean;
+  onTrialExpired?: (trial: ServerGuestTrialSnapshot | null, serverNowMs?: number) => void;
   onRegenerateSimulation?: (
     req: RegenerateSimulationRequest
   ) => { status: RegenerateSimulationAckStatus; remainingRegens?: number };
@@ -881,26 +909,11 @@ class GeminiFourLiveController {
   }
 
   /**
-   * Warms up the Modal L4/A10 `MirvikOmniVoice` GPU container ONLY when Fish Audio
-   * inline PCM has fallen back to Modal (avoids burning idle GPU cost during normal sessions).
+   * Modal GPU warmup is permanently disabled — Fish Audio inline PCM is primary,
+   * preventing idle L4 GPU spin-ups at scale.
    */
-  private elevenLabsDisabledForSession = false;
-
-  prewarmToken(minIntervalMs = 60000): Promise<void> {
-    if (!this.elevenLabsDisabledForSession) {
-      return Promise.resolve();
-    }
-    const now = Date.now();
-    if (now - this.lastWarmupAt < minIntervalMs) {
-      return Promise.resolve();
-    }
-    this.lastWarmupAt = now;
-    return fetch(`${MODAL_OMNIVOICE_BASE_URL}/warmup`, {
-      method: 'GET',
-      mode: 'cors',
-    })
-      .then(() => undefined)
-      .catch(() => undefined);
+  prewarmToken(_minIntervalMs = 60000): Promise<void> {
+    return Promise.resolve();
   }
 
   private clearBridgeQuietTimer() {
@@ -1143,9 +1156,11 @@ class GeminiFourLiveController {
       // Automatic server-proxy fallback if direct `*.modal.run` was blocked by client firewall
       if (!rawAudioBytes && !signal.aborted) {
         try {
+          const authHeaders = await getMirvoAuthHeaders();
           const fallbackResp = await fetch('/api/chat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: authHeaders,
+            credentials: 'same-origin',
             body: JSON.stringify({
               mode: 'omnivoice_tts',
               text: modalSafeText,
@@ -1564,10 +1579,6 @@ class GeminiFourLiveController {
       }
 
       if (ev.type === 'audio_fallback' && typeof ev.index === 'number') {
-        if (ev.disableEleven) {
-          this.elevenLabsDisabledForSession = true;
-          void this.prewarmToken(0);
-        }
         const pSlot = pcmStreamSlots.get(ev.index);
         if (pSlot) {
           pSlot.fallback = true;
@@ -1757,13 +1768,33 @@ class GeminiFourLiveController {
           });
           if (ac.signal.aborted || myTurnEpoch !== this.turnEpoch) return;
         }
+        const authHeaders = await getMirvoAuthHeaders();
         resp = await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders,
+          credentials: 'same-origin',
           body: payloadJson,
           signal: ac.signal,
         });
         if (resp.ok && resp.body) break;
+        if (resp.status === 403 && this.isGuestTrialSession) {
+          try {
+            const errJson = (await resp.clone().json()) as {
+              code?: string;
+              serverNowMs?: number;
+              trial?: ServerGuestTrialSnapshot | null;
+            };
+            if (errJson?.code === 'trial_expired') {
+              this.activeBridgeSession?.onTrialExpired?.(
+                errJson.trial ?? null,
+                typeof errJson.serverNowMs === 'number' ? errJson.serverNowMs : undefined
+              );
+              return;
+            }
+          } catch {
+            // ignore non-JSON 403
+          }
+        }
         if (resp.status !== 503 && resp.status !== 504 && resp.status !== 502) {
           break;
         }

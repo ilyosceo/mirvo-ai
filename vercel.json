@@ -9,7 +9,24 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" },
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), geolocation=(), payment=(), microphone=(self)" }
+      ]
+    },
+    {
+      "source": "/demos/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400, stale-while-revalidate=604800" }
+      ]
+    },
+    {
+      "source": "/mirvik/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=604800, immutable" }
       ]
     },
     {
@@ -41,10 +58,6 @@
       "destination": "https://mirvo-uz.firebaseapp.com/__/firebase/init.json"
     },
     {
-      "source": "/api/live-token",
-      "destination": "/api/chat?mode=live_token"
-    },
-    {
       "source": "/api/lesson/prepare",
       "destination": "/api/chat?mode=lesson_prepare"
     }
@@ -52,13 +65,6 @@
   "functions": {
     "api/chat.js": {
       "maxDuration": 300
-    },
-    "api/*.js": {
-      "maxDuration": 60
-    },
-    "api/**/*.ts": {
-      "maxDuration": 60,
-      "includeFiles": "public/models/*.html"
     }
   }
 }
