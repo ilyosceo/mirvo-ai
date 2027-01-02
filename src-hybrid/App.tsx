@@ -14,7 +14,9 @@ import {
   History,
   Leaf,
   LogOut,
+  Maximize2,
   Mic,
+  Minimize2,
   RefreshCw,
   Wind,
   X,
@@ -584,6 +586,7 @@ export const App: React.FC = () => {
   const [topicPopoverOpen, setTopicPopoverOpen] = useState<boolean>(false);
   const [activeUserContext, setActiveUserContext] = useState<string>('');
   const [simBuildFailed, setSimBuildFailed] = useState<boolean>(false);
+  const [composerExpanded, setComposerExpanded] = useState<boolean>(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -688,13 +691,20 @@ export const App: React.FC = () => {
     if (!el || stage !== 'ENTRY') return;
     if (!inputValue) {
       el.style.height = '';
+      if (composerExpanded) setComposerExpanded(false);
       return;
     }
     el.style.height = 'auto';
-    const maxHeight = typeof window !== 'undefined' && window.innerWidth < 640 ? 136 : 168;
-    const nextHeight = Math.min(el.scrollHeight, maxHeight);
-    el.style.height = `${Math.max(44, nextHeight)}px`;
-  }, [inputValue, stage]);
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+    const maxHeight = composerExpanded
+      ? Math.min(typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.44) : 340, 380)
+      : isMobile
+        ? 148
+        : 184;
+    const minHeight = composerExpanded ? (isMobile ? 210 : 260) : 52;
+    const nextHeight = Math.min(Math.max(el.scrollHeight, minHeight), maxHeight);
+    el.style.height = `${nextHeight}px`;
+  }, [composerExpanded, inputValue, stage]);
 
   const clearAllReadyTimers = useCallback(() => {
     readyTimersMapRef.current.forEach((timerId) => {
@@ -2107,73 +2117,103 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          {/* Signature Auto-Expanding Hero Command Bar (1 line short -> smooth 5-6 line scroll for long essays!) */}
-          <form onSubmit={handleSubmit} className="w-full max-w-[660px] mb-7 sm:mb-9">
-            <div
-              className="w-full flex flex-col p-1.5 sm:p-2 rounded-[20px] sm:rounded-[22px] bg-white border border-[#E2E8F0] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/10 transition-all"
-              style={{
-                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.06), 0 2px 6px rgba(15, 23, 42, 0.03)',
-              }}
-            >
-              <div className="w-full flex items-end gap-1.5 sm:gap-2">
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  maxLength={MAX_TOPIC_INPUT_CHARS}
-                  value={inputValue}
-                  onChange={(e) => handleInputChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      if (inputValue.trim()) {
-                        launchTopicPrompt(inputValue);
+          {/* Unified Gemini-Grade Full-Width Prompt Composer (Desktop & Mobile) */}
+          <form onSubmit={handleSubmit} className="w-full max-w-[680px] mb-7 sm:mb-9">
+            {(() => {
+              const showExpandToggle =
+                composerExpanded || inputValue.length > 130 || inputValue.includes('\n');
+              return (
+                <div className="relative w-full flex flex-col rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] transition-all">
+                  {showExpandToggle && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setComposerExpanded((v) => !v);
+                        textareaRef.current?.focus();
+                      }}
+                      aria-label={composerExpanded ? 'Oynani kichraytirish' : 'Oynani kengaytirish'}
+                      title={composerExpanded ? 'Kichraytirish' : 'Kengaytirish'}
+                      className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      {composerExpanded ? (
+                        <Minimize2 className="w-4 h-4 stroke-[2.1]" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4 stroke-[2.1]" />
+                      )}
+                    </button>
+                  )}
+
+                  <textarea
+                    ref={textareaRef}
+                    rows={2}
+                    maxLength={MAX_TOPIC_INPUT_CHARS}
+                    value={inputValue}
+                    onChange={(e) => handleInputChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        if (inputValue.trim()) {
+                          setComposerExpanded(false);
+                          launchTopicPrompt(inputValue);
+                        }
                       }
-                    }
-                  }}
-                  placeholder="Mavzu yoki savolingni yoz..."
-                  autoComplete="off"
-                  enterKeyHint="send"
-                  className="flex-1 min-w-0 h-11 sm:h-12 min-h-[44px] sm:min-h-[48px] max-h-[136px] sm:max-h-[168px] py-2.5 sm:py-3 px-3 sm:px-3.5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.45] text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none resize-none overflow-y-auto break-words"
-                />
-
-                {inputValue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setInputValue('');
-                      textareaRef.current?.focus();
                     }}
-                    aria-label="Matnni tozalash"
-                    title="Tozalash"
-                    className="w-9 h-9 mb-1 sm:mb-1.5 rounded-full text-[#94A3B8] hover:text-[#0F172A] hover:bg-[#EFF6FF] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                  >
-                    <X className="w-4 h-4 stroke-[2.25]" />
-                  </button>
-                )}
+                    placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
+                    autoComplete="off"
+                    enterKeyHint="send"
+                    className={`mirvo-composer-scroll w-full min-h-[56px] pt-4 pb-2 pl-4 sm:pl-5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.55] text-[#18181B] placeholder:text-[#9CA3AF] focus:outline-none resize-none overflow-y-auto break-words ${
+                      showExpandToggle ? 'pr-12 sm:pr-13' : 'pr-4 sm:pr-5'
+                    }`}
+                  />
 
-                <button
-                  type="submit"
-                  disabled={!inputValue.trim()}
-                  aria-label="Boshlash"
-                  className="mirvo-cta-3d w-11 h-11 sm:w-12 sm:h-12 rounded-[14px] sm:rounded-[16px] hover:brightness-105 active:scale-95 disabled:opacity-40 text-white flex items-center justify-center shrink-0 cursor-pointer transition-all"
-                >
-                  <ArrowUp className="w-5 h-5 stroke-[2.6]" />
-                </button>
-              </div>
+                  <div className="px-3.5 sm:px-4 pb-3 pt-1 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex items-center gap-2.5 text-[11.5px] font-medium text-[#71717A]">
+                      {inputValue.length > 120 && (
+                        <>
+                          <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
+                          <span
+                            className={`tabular-nums font-semibold ${
+                              inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80
+                                ? 'text-[#DC2626]'
+                                : 'text-[#71717A]'
+                            }`}
+                          >
+                            {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
+                          </span>
+                        </>
+                      )}
+                    </div>
 
-              {inputValue.length > 120 && (
-                <div className="flex items-center justify-between px-3 pt-1.5 pb-0.5 border-t border-[#0F172A]/[0.05] mt-1 text-[11px] font-semibold text-[#64748B]">
-                  <span>Shift + Enter — yangi qator</span>
-                  <span
-                    className={
-                      inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80 ? 'text-[#F04E37]' : ''
-                    }
-                  >
-                    {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
-                  </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {inputValue.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInputValue('');
+                            setComposerExpanded(false);
+                            textareaRef.current?.focus();
+                          }}
+                          aria-label="Matnni tozalash"
+                          title="Tozalash"
+                          className="w-9 h-9 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <X className="w-4 h-4 stroke-[2.2]" />
+                        </button>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={!inputValue.trim()}
+                        aria-label="Boshlash"
+                        className="w-10 h-10 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#E4E4E7] disabled:text-[#A1A1AA] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(37,99,235,0.32)] disabled:shadow-none active:scale-95 transition-all cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                      >
+                        <ArrowUp className="w-[18px] h-[18px] stroke-[2.5]" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
+              );
+            })()}
           </form>
 
           {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) with Live 1st-Frame Visual Previews */}

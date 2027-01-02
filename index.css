@@ -1716,3 +1716,42 @@
     top: 82px;
   }
 }
+
+/* Sleek Gemini/Claude-style composer scrollbar (no chunky Windows arrows) */
+.mirvo-composer-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.28) transparent;
+}
+.mirvo-composer-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.mirvo-composer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.mirvo-composer-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.mirvo-composer-scroll::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.26);
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+.mirvo-composer-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.48);
+  background-clip: content-box;
+}
+
+/* Neutralize Chrome/Edge blue autofill background on Mirvo Auth inputs */
+input.mirvo-auth-input:-webkit-autofill,
+input.mirvo-auth-input:-webkit-autofill:hover,
+input.mirvo-auth-input:-webkit-autofill:focus,
+input.mirvo-auth-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  -webkit-text-fill-color: #18181B !important;
+  caret-color: #18181B !important;
+  transition: background-color 9999s ease-in-out 0s;
+}

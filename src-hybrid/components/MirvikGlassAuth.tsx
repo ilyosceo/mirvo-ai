@@ -1,6 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ArrowLeft, ArrowRight, ArrowUp, Check, Eye, EyeOff, Mail } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Check,
+  Eye,
+  EyeOff,
+  Mail,
+  Maximize2,
+  Minimize2,
+  X,
+} from 'lucide-react';
 import type { MirvoBundleManifest } from '../mirvo-runtime/protocol';
 import { injectMirvoRuntimeSdk } from '../mirvo-runtime/runtimeSdkInline';
 import type { MirvikMood } from '../types/board';
@@ -176,6 +187,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   );
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [landingTopic, setLandingTopic] = useState<string>('');
+  const [landingExpanded, setLandingExpanded] = useState<boolean>(false);
+  const landingTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [pendingTopic, setPendingTopic] = useState<string>(initialCarriedTopic);
   const [trialNoticeUz, setTrialNoticeUz] = useState<string>(initialNoticeUz);
   const [displayName, setDisplayName] = useState<string>('');
@@ -201,6 +214,25 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   const [cooldownNowMs, setCooldownNowMs] = useState<number>(() => Date.now());
 
   const pwStrength = useMemo(() => computePasswordStrength(password), [password]);
+
+  useEffect(() => {
+    const el = landingTextareaRef.current;
+    if (!el || view !== 'landing') return;
+    if (!landingTopic) {
+      el.style.height = '';
+      if (landingExpanded) setLandingExpanded(false);
+      return;
+    }
+    el.style.height = 'auto';
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 640;
+    const maxHeight = landingExpanded
+      ? Math.min(typeof window !== 'undefined' ? Math.round(window.innerHeight * 0.42) : 340, 360)
+      : isMobile
+        ? 148
+        : 184;
+    const minHeight = landingExpanded ? (isMobile ? 200 : 250) : 56;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, minHeight), maxHeight)}px`;
+  }, [landingExpanded, landingTopic, view]);
 
   useEffect(() => {
     if (!guestTrialStatus?.exhausted || !guestTrialStatus.resetAtMs) return;
@@ -736,37 +768,95 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             Bugun nimani jonli tushunamiz?
           </h1>
 
-          {/* Tactile Pure-White Prompt Composer */}
-          <form onSubmit={handleLandingSubmit} className="mt-5 sm:mt-6 w-full max-w-[620px]">
-            <div className="w-full rounded-[22px] sm:rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] px-4 sm:px-5 pt-4 pb-3 flex flex-col justify-between min-h-[116px] sm:min-h-[124px] transition-all">
-              <label htmlFor="mirvo-landing-topic" className="sr-only">
-                Mavzuni yozing
-              </label>
-              <textarea
-                id="mirvo-landing-topic"
-                rows={2}
-                value={landingTopic}
-                onChange={(e) => setLandingTopic(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleLandingSubmit();
-                  }
-                }}
-                placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
-                className="w-full bg-transparent text-[15.5px] sm:text-[16px] leading-[1.55] text-[#18181B] placeholder:text-[#9CA3AF] font-normal resize-none focus:outline-none"
-              />
+          {/* Unified Gemini-Grade Full-Width Prompt Composer */}
+          <form onSubmit={handleLandingSubmit} className="mt-5 sm:mt-6 w-full max-w-[680px]">
+            {(() => {
+              const showExpandToggle =
+                landingExpanded || landingTopic.length > 130 || landingTopic.includes('\n');
+              return (
+                <div className="relative w-full rounded-[24px] bg-white border border-[#E7E3DB] focus-within:border-[#2563EB]/55 focus-within:ring-4 focus-within:ring-[#2563EB]/[0.08] shadow-[0_12px_32px_-12px_rgba(24,24,27,0.09),0_2px_6px_rgba(24,24,27,0.03)] flex flex-col transition-all">
+                  {showExpandToggle && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLandingExpanded((v) => !v);
+                        landingTextareaRef.current?.focus();
+                      }}
+                      aria-label={landingExpanded ? 'Oynani kichraytirish' : 'Oynani kengaytirish'}
+                      title={landingExpanded ? 'Kichraytirish' : 'Kengaytirish'}
+                      className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      {landingExpanded ? (
+                        <Minimize2 className="w-4 h-4 stroke-[2.1]" />
+                      ) : (
+                        <Maximize2 className="w-4 h-4 stroke-[2.1]" />
+                      )}
+                    </button>
+                  )}
 
-              <div className="pt-2 flex items-center justify-end">
-                <button
-                  type="submit"
-                  aria-label="Mavzuni boshlash"
-                  className="w-10 h-10 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(37,99,235,0.34)] active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                >
-                  <ArrowUp className="w-[18px] h-[18px] stroke-[2.5]" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
+                  <label htmlFor="mirvo-landing-topic" className="sr-only">
+                    Mavzuni yozing
+                  </label>
+                  <textarea
+                    ref={landingTextareaRef}
+                    id="mirvo-landing-topic"
+                    rows={2}
+                    maxLength={2000}
+                    value={landingTopic}
+                    onChange={(e) => setLandingTopic(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        handleLandingSubmit();
+                      }
+                    }}
+                    placeholder="Mavzuni yozing — masalan, hosila va integral yoki Arximed kuchi..."
+                    className={`mirvo-composer-scroll w-full min-h-[56px] pt-4 pb-2 pl-4 sm:pl-5 bg-transparent text-[15.5px] sm:text-[16px] leading-[1.55] text-[#18181B] placeholder:text-[#9CA3AF] font-normal resize-none overflow-y-auto break-words focus:outline-none ${
+                      showExpandToggle ? 'pr-12 sm:pr-13' : 'pr-4 sm:pr-5'
+                    }`}
+                  />
+
+                  <div className="px-3.5 sm:px-4 pb-3 pt-1 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex items-center gap-2.5 text-[11.5px] font-medium text-[#71717A]">
+                      {landingTopic.length > 120 && (
+                        <>
+                          <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
+                          <span className="tabular-nums font-semibold">
+                            {landingTopic.length} / 2000
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {landingTopic.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLandingTopic('');
+                            setLandingExpanded(false);
+                            landingTextareaRef.current?.focus();
+                          }}
+                          aria-label="Matnni tozalash"
+                          title="Tozalash"
+                          className="w-9 h-9 rounded-full text-[#71717A] hover:text-[#18181B] hover:bg-[#F5F2EC] flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <X className="w-4 h-4 stroke-[2.2]" />
+                        </button>
+                      )}
+
+                      <button
+                        type="submit"
+                        aria-label="Mavzuni boshlash"
+                        className="w-10 h-10 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white flex items-center justify-center shadow-[0_4px_12px_rgba(37,99,235,0.34)] active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                      >
+                        <ArrowUp className="w-[18px] h-[18px] stroke-[2.5]" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </form>
 
           {/* Live Server-Synced 5-Hour Cooldown Indicator on Landing Page */}
@@ -995,16 +1085,16 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
   }
 
   // =========================================================================
-  // VIEW 3: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN
+  // VIEW 3: DEDICATED DISTRACTION-FREE SIGN-IN / SIGN-UP SCREEN (1-SCREEN FIT)
   // =========================================================================
   return (
     <div
       className="w-full min-h-[100dvh] flex flex-col bg-[#FAF8F5] text-[#18181B] overflow-x-hidden"
-      style={{ paddingBottom: 'max(20px, env(safe-area-inset-bottom))' }}
+      style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
     >
       <header
-        className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between"
-        style={{ paddingTop: 'max(8px, env(safe-area-inset-top))' }}
+        className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 h-13 sm:h-15 flex items-center justify-between shrink-0"
+        style={{ paddingTop: 'max(6px, env(safe-area-inset-top))' }}
       >
         <button
           type="button"
@@ -1015,7 +1105,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               setView('landing');
             }
           }}
-          className="min-h-[44px] px-3 -ml-3 rounded-full inline-flex items-center gap-2 text-[14px] font-bold text-[#52525B] hover:text-[#18181B] hover:bg-[#EFECE6]/75 transition-colors cursor-pointer"
+          className="min-h-[40px] px-3 -ml-3 rounded-full inline-flex items-center gap-2 text-[14px] font-bold text-[#52525B] hover:text-[#18181B] hover:bg-[#EFECE6]/75 transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-[18px] h-[18px]" aria-hidden="true" />
           <span>Orqaga</span>
@@ -1029,18 +1119,18 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center px-4 sm:px-6 py-6">
+      <main className="flex-1 flex items-center justify-center px-5 sm:px-6 py-2 sm:py-4">
         <div
-          className={`w-full max-w-[392px] rounded-[20px] px-6 py-7 sm:px-8 sm:py-8 bg-white border border-[#E7E3DB] shadow-[0_12px_32px_-14px_rgba(24,24,27,0.08)] transition-transform duration-300 ${
+          className={`w-full max-w-[420px] sm:rounded-[24px] px-0 py-2 sm:px-8 sm:py-6 sm:bg-white sm:border sm:border-[#E7E3DB] sm:shadow-[0_14px_38px_-16px_rgba(24,24,27,0.09)] transition-transform duration-300 ${
             status === 'success' ? 'scale-[0.985]' : 'scale-100'
           }`}
         >
-          {/* Floating Original Mirvik + Crisp Heading */}
-          <div className="flex flex-col items-center text-center mb-6">
+          {/* Compact Centered Mirvik + Heading (Guaranteed single-screen fit on Laptop & Mobile) */}
+          <div className="flex flex-col items-center text-center mb-4">
             {guestTrialStatus?.exhausted &&
               guestTrialStatus.resetAtMs &&
               guestTrialStatus.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-3.5">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-2.5">
                   <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
                   <span className="text-[11.5px] font-bold text-[#1E3A8A]">
                     Keyingi bepul sinov:{' '}
@@ -1055,21 +1145,21 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                   </span>
                 </div>
               )}
-            <div className="mb-2">
+            <div className="mb-1.5">
               <MirvikMascot
                 mood={mood}
                 reactionNonce={reactionNonce}
                 isSpeaking={false}
                 mouthLevel={0}
-                size={84}
+                size={68}
               />
             </div>
 
-            <h1 className="text-[22px] sm:text-[24px] font-extrabold tracking-[-0.025em] text-[#18181B] leading-tight">
+            <h1 className="text-[22px] sm:text-[23px] font-extrabold tracking-[-0.025em] text-[#18181B] leading-tight">
               {mode === 'signup' ? 'Hisob yaratish' : 'Mirvo’ga kirish'}
             </h1>
             <p
-              className={`mt-1.5 text-[13.5px] leading-snug ${
+              className={`mt-1 text-[13.5px] leading-snug max-w-[330px] ${
                 errorUz
                   ? 'text-[#DC2626] font-semibold'
                   : resetNoticeUz
@@ -1087,12 +1177,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               type="button"
               disabled={status !== 'idle'}
               onClick={handleGoogleClick}
-              className={`min-h-[48px] flex items-center justify-center gap-2.5 font-semibold text-[15px] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+              className={`min-h-[46px] flex items-center justify-center gap-2.5 font-semibold text-[15px] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                 !isGoogleMorphing
-                  ? 'w-full rounded-[12px] bg-white hover:bg-[#FAF8F5] text-[#18181B] border border-[#DDD8CE] hover:border-[#A1A1AA]'
+                  ? 'w-full rounded-[12px] bg-white hover:bg-[#F5F2EC]/70 text-[#18181B] border border-[#DDD8CE] hover:border-[#A1A1AA] shadow-[0_1px_2px_rgba(24,24,27,0.03)]'
                   : status === 'loading'
-                    ? 'w-12 rounded-full bg-white border border-[#2563EB]'
-                    : 'w-12 rounded-full bg-[#2563EB] text-white'
+                    ? 'w-11 rounded-full bg-white border border-[#2563EB]'
+                    : 'w-11 rounded-full bg-[#2563EB] text-white'
               }`}
             >
               {!isGoogleMorphing && (
@@ -1127,19 +1217,19 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             </button>
           </div>
 
-          <div className="my-5 flex items-center gap-3">
-            <div className="h-px flex-1 bg-[#ECE8E0]" />
+          <div className="my-3.5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-[#E7E3DB]" />
             <span className="text-[12px] font-medium text-[#71717A]">yoki email orqali</span>
-            <div className="h-px flex-1 bg-[#ECE8E0]" />
+            <div className="h-px flex-1 bg-[#E7E3DB]" />
           </div>
 
           {/* Email/Password Form */}
-          <form onSubmit={handleFormSubmit} className="space-y-4">
+          <form onSubmit={handleFormSubmit} className="space-y-3">
             {mode === 'signup' && (
               <div>
                 <label
                   htmlFor="mirvo-auth-name"
-                  className="block text-[12.5px] font-semibold text-[#3F3F46] mb-1.5"
+                  className="block text-[12.5px] font-semibold text-[#3F3F46] mb-1"
                 >
                   Isming
                 </label>
@@ -1155,7 +1245,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                   onBlur={() => setFocusedField(null)}
                   placeholder="Masalan: Ilyos"
                   autoComplete="name"
-                  className="w-full h-11 px-3.5 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
+                  className="mirvo-auth-input w-full h-11 px-3.5 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
                 />
               </div>
             )}
@@ -1163,7 +1253,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             <div>
               <label
                 htmlFor="mirvo-auth-email"
-                className="block text-[12.5px] font-semibold text-[#3F3F46] mb-1.5"
+                className="block text-[12.5px] font-semibold text-[#3F3F46] mb-1"
               >
                 Email
               </label>
@@ -1184,12 +1274,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                 onBlur={() => setFocusedField(null)}
                 placeholder="ism@misol.uz"
                 autoComplete="email"
-                className="w-full h-11 px-3.5 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
+                className="mirvo-auth-input w-full h-11 px-3.5 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
               />
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center justify-between gap-2 mb-1">
                 <label
                   htmlFor="mirvo-auth-password"
                   className="block text-[12.5px] font-semibold text-[#3F3F46]"
@@ -1225,7 +1315,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                   onBlur={() => setFocusedField(null)}
                   placeholder="Kamida 6 ta belgi"
                   autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  className="w-full h-11 pl-3.5 pr-11 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
+                  className="mirvo-auth-input w-full h-11 pl-3.5 pr-11 rounded-[12px] bg-white border border-[#DDD8CE] focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 text-[15px] text-[#18181B] placeholder:text-[#A1A1AA] focus:outline-none transition-colors"
                 />
                 <button
                   type="button"
@@ -1262,8 +1352,8 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
               <button
                 type="submit"
                 disabled={status !== 'idle'}
-                className={`min-h-[48px] flex items-center justify-center font-bold text-[15px] text-white bg-[#2563EB] hover:bg-[#1D4ED8] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
-                  !isEmailMorphing ? 'w-full rounded-[12px]' : 'w-12 rounded-full'
+                className={`min-h-[46px] flex items-center justify-center font-bold text-[15px] text-white bg-[#2563EB] hover:bg-[#1D4ED8] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                  !isEmailMorphing ? 'w-full rounded-[12px]' : 'w-11 rounded-full'
                 }`}
               >
                 {!isEmailMorphing && (mode === 'signup' ? 'Hisob yaratish' : 'Kirish')}
@@ -1283,12 +1373,12 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                     type="button"
                     disabled={status !== 'idle'}
                     onClick={handleLinkPasswordToGoogle}
-                    className={`min-h-[46px] flex items-center justify-center gap-2 font-bold text-[13.5px] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                    className={`min-h-[44px] flex items-center justify-center gap-2 font-bold text-[13.5px] cursor-pointer transition-all duration-300 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                       !isLinkMorphing
                         ? 'w-full px-3.5 rounded-[12px] border border-[#2563EB]/35 bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8]'
                         : status === 'loading'
-                          ? 'w-12 rounded-full bg-[#EFF6FF] border border-[#2563EB]'
-                          : 'w-12 rounded-full bg-[#2563EB] text-white'
+                          ? 'w-11 rounded-full bg-[#EFF6FF] border border-[#2563EB]'
+                          : 'w-11 rounded-full bg-[#2563EB] text-white'
                     }`}
                   >
                     {!isLinkMorphing && (
@@ -1330,14 +1420,14 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
             )}
           </form>
 
-          <div className="mt-5 pt-4 border-t border-[#F1EFEA] flex items-center justify-center gap-1.5 text-[13.5px]">
+          <div className="mt-4 pt-3 border-t border-[#ECE8E0] flex items-center justify-center gap-1.5 text-[13.5px]">
             <span className="text-[#71717A] font-medium">
               {mode === 'signin' ? 'Hisobing yo‘qmi?' : 'Allaqachon hisobing bormi?'}
             </span>
             <button
               type="button"
               onClick={toggleMode}
-              className="min-h-[44px] px-1 inline-flex items-center font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer"
+              className="min-h-[38px] px-1 inline-flex items-center font-bold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer"
             >
               {mode === 'signin' ? 'Yangi hisob ochish' : 'Kirish'}
             </button>
