@@ -13,11 +13,13 @@ import {
   Droplets,
   History,
   Leaf,
+  Lock,
   LogOut,
   Maximize2,
   Mic,
   Minimize2,
   RefreshCw,
+  Sparkles,
   Wind,
   X,
   Zap,
@@ -52,8 +54,18 @@ import {
 import type { MirvikMood } from './types/board';
 import { MirvikGlassAuth } from './components/MirvikGlassAuth';
 import { MirvikMascot } from './components/MirvikMascot';
+import { MirvoProModal, type MirvoPaymentDisplayConfig } from './components/MirvoProModal';
 
 type MirvoStageState = 'ENTRY' | 'LIVE_BRIDGE' | 'LIVE_SIM';
+
+interface AccountLessonSession {
+  plan: 'free' | 'pro';
+  startedAtMs: number;
+  expiresAtMs: number;
+  resetAtMs: number;
+  remainingSec: number;
+  exhausted: boolean;
+}
 
 interface SessionSimulationItem {
   id: string;
@@ -609,6 +621,13 @@ export const App: React.FC = () => {
   >({});
   const [googleLinkNotice, setGoogleLinkNotice] = useState<string>('');
   const [googleLinking, setGoogleLinking] = useState<boolean>(false);
+  const [accountPlan, setAccountPlan] = useState<'free' | 'pro'>('free');
+  const [proUntilMs, setProUntilMs] = useState<number | null>(null);
+  const [accountSession, setAccountSession] = useState<AccountLessonSession | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<MirvoPaymentDisplayConfig | null>(null);
+  const [proModalOpen, setProModalOpen] = useState<boolean>(false);
+  const [proModalReasonUz, setProModalReasonUz] = useState<string>('');
+  const [cooldownBannerUz, setCooldownBannerUz] = useState<string>('');
   const authInitializedRef = useRef<boolean>(false);
 
   const iframeElsRef = useRef<Map<string, HTMLIFrameElement>>(new Map());
@@ -632,11 +651,46 @@ export const App: React.FC = () => {
   const activeHoldPointerIdRef = useRef<number | null>(null);
   const spaceHoldActiveRef = useRef<boolean>(false);
 
-  // 15:00 (900s) active lesson timer (Modal GPU keep-alive removed — Fish Audio inline PCM is primary!)
-  const LESSON_DURATION_SEC = 15 * 60;
-  const [lessonSecondsLeft, setLessonSecondsLeft] = useState<number>(LESSON_DURATION_SEC);
+  // Pro active lesson = 10:00 (600s) + 45m backend cooldown; Free = 01:00 (60s) + 5h backend cooldown
+  const PRO_LESSON_DURATION_SEC = 10 * 60;
+  const LESSON_DURATION_SEC = PRO_LESSON_DURATION_SEC;
+  const [lessonSecondsLeft, setLessonSecondsLeft] = useState<number>(PRO_LESSON_DURATION_SEC);
   const [lessonExpired, setLessonExpired] = useState<boolean>(false);
   const lessonDeadlineRef = useRef<number>(0);
+
+  const syncAccountPlanFromServer = useCallback(async () => {
+    try {
+      const idToken = await mirvoAuth.currentUser?.getIdToken().catch(() => null);
+      const resp = await fetch('/api/chat?mode=account_plan_status', {
+        method: 'GET',
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        serverNowMs?: number;
+        plan?: 'free' | 'pro';
+        proUntilMs?: number | null;
+        session?: AccountLessonSession | null;
+        payment?: MirvoPaymentDisplayConfig | null;
+      };
+      if (!data?.ok) return;
+      if (typeof data.serverNowMs === 'number' && Number.isFinite(data.serverNowMs)) {
+        const nextOffset = data.serverNowMs - Date.now();
+        serverClockOffsetRef.current = nextOffset;
+        setServerClockOffsetMs(nextOffset);
+        setCooldownNowMs(Date.now());
+      }
+      setAccountPlan(data.plan === 'pro' ? 'pro' : 'free');
+      setProUntilMs(typeof data.proUntilMs === 'number' ? data.proUntilMs : null);
+      setAccountSession(data.session ?? null);
+      if (data.payment) setPaymentConfig(data.payment);
+    } catch {
+      // Keep current state when offline; re-syncs automatically on focus
+    }
+  }, []);
 
   const applyServerTrialSnapshot = useCallback(
     (trial: GuestTrialRecord | null, serverNowMs?: number) => {
@@ -833,6 +887,35 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('visibilitychange', onVis);
   }, [authGateOpen, authUser, stage, syncGuestTrialFromServer]);
 
+  // Hydrate server-verified Free/Pro plan & 5h/45m cooldown for authenticated users
+  useEffect(() => {
+    if (!authUser || authGateOpen || stage !== 'ENTRY') return;
+    void syncAccountPlanFromServer();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        void syncAccountPlanFromServer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [authGateOpen, authUser, stage, syncAccountPlanFromServer]);
+
+  // Live 1s ticker for authenticated account cooldown (Free 5h or Pro 45m)
+  useEffect(() => {
+    if (!accountSession?.exhausted || !accountSession.resetAtMs) return;
+    const resetTarget = accountSession.resetAtMs;
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setCooldownNowMs(now);
+      if (now + serverClockOffsetRef.current >= resetTarget) {
+        setAccountSession(null);
+        setCooldownBannerUz('');
+        void syncAccountPlanFromServer();
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [accountSession?.exhausted, accountSession?.resetAtMs, syncAccountPlanFromServer]);
+
   // Live 1s ticker while 5-hour guest trial cooldown is active; auto-unlocks once true server 5 hours pass
   useEffect(() => {
     if (!guestTrialRecord?.exhausted || !guestTrialRecord.resetAtMs) return;
@@ -934,6 +1017,8 @@ export const App: React.FC = () => {
         setLessonExpired(true);
         if (isGuestTrial) {
           void syncGuestTrialFromServer();
+        } else {
+          void syncAccountPlanFromServer();
         }
       }
     };
@@ -950,6 +1035,7 @@ export const App: React.FC = () => {
     isGuestTrial,
     lessonExpired,
     stage,
+    syncAccountPlanFromServer,
     syncGuestTrialFromServer,
   ]);
 
@@ -1565,18 +1651,108 @@ export const App: React.FC = () => {
     launchSimulationPrepare(activeRunIdRef.current, activeTopic, activeUserContext);
   }, [activeTopic, activeUserContext, launchSimulationPrepare]);
 
+  const startAccountLessonOnServer = useCallback(
+    async (
+      isCustomTopic: boolean
+    ): Promise<{ durationSec: number; expiresAtMs: number } | null> => {
+      setCooldownBannerUz('');
+      const idToken = await mirvoAuth.currentUser?.getIdToken().catch(() => null);
+      if (!idToken) return null;
+
+      try {
+        const resp = await fetch('/api/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            mode: 'lesson_session_start',
+            isCustomTopic,
+          }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          code?: string;
+          plan?: 'free' | 'pro';
+          serverNowMs?: number;
+          session?: AccountLessonSession | null;
+          error?: string;
+        };
+
+        if (typeof data?.serverNowMs === 'number' && Number.isFinite(data.serverNowMs)) {
+          const nextOffset = data.serverNowMs - Date.now();
+          serverClockOffsetRef.current = nextOffset;
+          setServerClockOffsetMs(nextOffset);
+          setCooldownNowMs(Date.now());
+        }
+        if (data?.plan) {
+          setAccountPlan(data.plan);
+        }
+        if (data?.session !== undefined) {
+          setAccountSession(data.session ?? null);
+        }
+
+        if (!resp.ok || !data?.ok || !data.session) {
+          if (data?.code === 'pro_required') {
+            setProModalReasonUz(
+              data.error ||
+                'O‘z mavzungizni yozib simulyatsiya yaratish faqat Mirvo Pro tarifida ochiq.'
+            );
+            setProModalOpen(true);
+            return null;
+          }
+          if (data?.code === 'lesson_cooldown') {
+            if (data.plan !== 'pro') {
+              setProModalReasonUz(
+                'Bepul 1 daqiqalik limit tugadi — 5 soat kutmasdan 10 daqiqalik darslarga o‘tish uchun Mirvo Pro oling.'
+              );
+              setProModalOpen(true);
+            } else {
+              setCooldownBannerUz(
+                '10 daqiqalik dars yakunlandi — keyingi dars 45 daqiqalik tanaffus tugashi bilan ochiladi.'
+              );
+            }
+            return null;
+          }
+          setCooldownBannerUz(data?.error || 'Darsni boshlashda xatolik bo‘ldi. Qayta urinib ko‘ring.');
+          return null;
+        }
+
+        return {
+          durationSec: Math.max(1, data.session.remainingSec),
+          expiresAtMs: data.session.expiresAtMs,
+        };
+      } catch {
+        setCooldownBannerUz('Internet aloqasini tekshirib qayta urinib ko‘ring.');
+        return null;
+      }
+    },
+    []
+  );
+
   /**
    * Launches State 2 (`LIVE_BRIDGE`) with completely decoupled parallel Flow A + Flow B:
-   * - Synchronously unlocks mobile Web Audio + Mic inside the Submit click gesture;
-   * - Flow A: `models/gemini-4-live` voice dialogue (< 2s) with centered audio-reactive Mirvik;
-   * - Flow B: `/api/lesson/prepare` (`gemini-4-hydrogen` MEDIUM, zero fallback models) in background.
+   * - Custom topics are strictly Pro-only (`99,000 so‘m/oy`) with 10m active / 45m cooldown!
    */
   const launchTopicPrompt = useCallback(
-    (rawPrompt: string) => {
+    async (rawPrompt: string) => {
       const trimmed = rawPrompt.trim();
       if (!trimmed) return;
 
+      if (accountPlan !== 'pro') {
+        setProModalReasonUz(
+          'O‘z mavzungizni yozib jonli simulyatsiya yaratish faqat Mirvo Pro (99,000 so‘m/oy) tarifida ochiq.'
+        );
+        setProModalOpen(true);
+        return;
+      }
+
       geminiLiveController.unlockPlaybackAudio();
+      const started = await startAccountLessonOnServer(true);
+      if (!started) return;
+
       void geminiLiveController.startMicrophoneInGesture();
 
       const { topic, displayLabel, userContext, fullPrompt } = parseTopicAndContext(trimmed);
@@ -1619,8 +1795,8 @@ export const App: React.FC = () => {
       });
       runtimeRouterRef.current = router;
 
-      lessonDeadlineRef.current = Date.now() + LESSON_DURATION_SEC * 1000;
-      setLessonSecondsLeft(LESSON_DURATION_SEC);
+      lessonDeadlineRef.current = started.expiresAtMs - serverClockOffsetRef.current;
+      setLessonSecondsLeft(started.durationSec);
       setLessonExpired(false);
       setActiveTopic(displayLabel);
       setActiveFullPrompt(fullPrompt);
@@ -1646,19 +1822,21 @@ export const App: React.FC = () => {
       launchSimulationPrepare(runId, topic, userContext);
     },
     [
+      accountPlan,
       clearAllReadyTimers,
       clearUserTouchTimer,
       destroyAllControllers,
       handleVoiceRegenerateSimulation,
       launchSimulationPrepare,
       sessionContext,
+      startAccountLessonOnServer,
     ]
   );
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
-      launchTopicPrompt(inputValue);
+      void launchTopicPrompt(inputValue);
     },
     [inputValue, launchTopicPrompt]
   );
@@ -1875,10 +2053,22 @@ export const App: React.FC = () => {
     void syncGuestTrialFromServer();
   }, [activeTopic, guestTrialRecord?.title, syncGuestTrialFromServer, teardownActiveSession]);
 
+  const handleOpenSavedLessonWithGate = useCallback(
+    async (saved: SavedMirvoLesson) => {
+      geminiLiveController.unlockPlaybackAudio();
+      const started = await startAccountLessonOnServer(false);
+      if (!started) return;
+      handleOpenSavedLesson(saved, { durationSec: started.durationSec });
+      lessonDeadlineRef.current = started.expiresAtMs - serverClockOffsetRef.current;
+    },
+    [handleOpenSavedLesson, startAccountLessonOnServer]
+  );
+
   const handleOpenPrebuiltStarter = useCallback(
     async (demoSlug: string, fallbackPrompt: string) => {
       geminiLiveController.unlockPlaybackAudio();
-      void geminiLiveController.startMicrophoneInGesture();
+      const started = await startAccountLessonOnServer(false);
+      if (!started) return;
       try {
         const resp = await fetch(`/demos/${demoSlug}.json`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1891,20 +2081,26 @@ export const App: React.FC = () => {
           html: string;
         };
         if (!demo?.html || !demo?.manifest) throw new Error('Invalid demo bundle');
-        handleOpenSavedLesson({
-          id: `demo-${demo.slug}`,
-          topic: demo.topic,
-          userContext: demo.userContext || '',
-          title: demo.title || demo.topic,
-          html: demo.html,
-          manifest: demo.manifest,
-          createdAtMs: Date.now(),
-        });
+        handleOpenSavedLesson(
+          {
+            id: `demo-${demo.slug}`,
+            topic: demo.topic,
+            userContext: demo.userContext || '',
+            title: demo.title || demo.topic,
+            html: demo.html,
+            manifest: demo.manifest,
+            createdAtMs: Date.now(),
+          },
+          { durationSec: started.durationSec }
+        );
+        lessonDeadlineRef.current = started.expiresAtMs - serverClockOffsetRef.current;
       } catch {
-        launchTopicPrompt(fallbackPrompt);
+        if (accountPlan === 'pro') {
+          void launchTopicPrompt(fallbackPrompt);
+        }
       }
     },
-    [handleOpenSavedLesson, launchTopicPrompt]
+    [accountPlan, handleOpenSavedLesson, launchTopicPrompt, startAccountLessonOnServer]
   );
 
   const handleLinkGuestToGoogle = useCallback(async () => {
@@ -2011,8 +2207,25 @@ export const App: React.FC = () => {
               </span>
             </div>
 
-            {/* Clean Profile & Account Controls (Right) */}
+            {/* Clean Pro + Profile Controls (Right) */}
             <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setProModalReasonUz('');
+                  setProModalOpen(true);
+                  void syncAccountPlanFromServer();
+                }}
+                className={`h-10 px-3.5 sm:px-4 rounded-full text-[13px] font-extrabold inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0 ${
+                  accountPlan === 'pro'
+                    ? 'bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE]'
+                    : 'bg-[#1E3A8A] hover:bg-[#172554] text-white shadow-[0_6px_16px_-6px_rgba(30,58,138,0.45)]'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>{accountPlan === 'pro' ? 'Pro' : 'Mirvo Pro'}</span>
+              </button>
+
               {authUser.isAnonymous && (
                 <button
                   type="button"
@@ -2167,20 +2380,36 @@ export const App: React.FC = () => {
                   />
 
                   <div className="px-3.5 sm:px-4 pb-3 pt-1 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex items-center gap-2.5 text-[11.5px] font-medium text-[#71717A]">
-                      {inputValue.length > 120 && (
-                        <>
-                          <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
-                          <span
-                            className={`tabular-nums font-semibold ${
-                              inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80
-                                ? 'text-[#DC2626]'
-                                : 'text-[#71717A]'
-                            }`}
-                          >
-                            {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
-                          </span>
-                        </>
+                    <div className="min-w-0 flex items-center gap-2 text-[11.5px] font-medium text-[#71717A]">
+                      {accountPlan !== 'pro' ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProModalReasonUz(
+                              'O‘z mavzungizni yozib jonli simulyatsiya yaratish faqat Mirvo Pro tarifida ochiq.'
+                            );
+                            setProModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] text-[11.5px] font-bold text-[#1E3A8A] cursor-pointer transition-colors"
+                        >
+                          <Lock className="w-3 h-3 text-[#2563EB] shrink-0" />
+                          <span>O‘z mavzungiz · Pro</span>
+                        </button>
+                      ) : (
+                        inputValue.length > 120 && (
+                          <>
+                            <span className="hidden sm:inline">Shift + Enter — yangi qator</span>
+                            <span
+                              className={`tabular-nums font-semibold ${
+                                inputValue.length >= MAX_TOPIC_INPUT_CHARS - 80
+                                  ? 'text-[#DC2626]'
+                                  : 'text-[#71717A]'
+                              }`}
+                            >
+                              {inputValue.length} / {MAX_TOPIC_INPUT_CHARS}
+                            </span>
+                          </>
+                        )
                       )}
                     </div>
 
@@ -2216,6 +2445,47 @@ export const App: React.FC = () => {
             })()}
           </form>
 
+          {/* Server-Synced Cooldown Pill (Free 5h or Pro 45m) */}
+          {accountSession?.exhausted &&
+            accountSession.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
+              <div className="-mt-3 mb-6 inline-flex flex-wrap items-center justify-center gap-2 px-4 py-2 rounded-full bg-[#EFF6FF] border border-[#BFDBFE]">
+                <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+                <span className="text-[12.5px] font-bold text-[#1E3A8A]">
+                  {accountPlan === 'pro' ? 'Keyingi 10 daqiqalik dars:' : 'Keyingi bepul sinov:'}{' '}
+                  <span
+                    className="tabular-nums font-extrabold text-[#2563EB]"
+                    style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                  >
+                    {formatCooldownHms(
+                      accountSession.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
+                    )}
+                  </span>{' '}
+                  dan keyin
+                </span>
+                {accountPlan !== 'pro' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProModalReasonUz(
+                        '5 soat kutmasdan har 45 daqiqada 10 daqiqalik dars olish uchun Mirvo Pro’ga o‘ting.'
+                      );
+                      setProModalOpen(true);
+                    }}
+                    className="ml-1 px-2.5 py-0.5 rounded-full bg-[#1E3A8A] text-white text-[11.5px] font-bold cursor-pointer hover:bg-[#172554] transition-colors"
+                  >
+                    Pro olish
+                  </button>
+                )}
+              </div>
+            )}
+
+          {cooldownBannerUz &&
+            !(accountSession?.exhausted && accountSession.resetAtMs > cooldownNowMs + serverClockOffsetMs) && (
+              <p className="-mt-3 mb-5 text-[12.5px] font-semibold text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2 text-center">
+                {cooldownBannerUz}
+              </p>
+            )}
+
           {/* Saved Simulations Grid (Desktop 4-col, Mobile 2x2) with Live 1st-Frame Visual Previews */}
           <div className="w-full max-w-[880px]">
             <div className="flex items-center gap-1.5 px-0.5 mb-3 text-[12.5px] font-bold text-[#2563EB]">
@@ -2229,7 +2499,7 @@ export const App: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => handleOpenSavedLesson(item)}
+                    onClick={() => void handleOpenSavedLessonWithGate(item)}
                     className="group text-left p-2.5 sm:p-3 rounded-[18px] sm:rounded-[20px] bg-white hover:bg-[#FCFDFE] border border-[#E2E8F0] hover:border-[#2563EB]/45 shadow-[0_6px_18px_rgba(15,23,42,0.035)] hover:shadow-[0_14px_30px_rgba(37,99,235,0.11)] hover:-translate-y-0.5 active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
                   >
                     <div className="w-full">
@@ -2291,6 +2561,25 @@ export const App: React.FC = () => {
             )}
           </div>
       </section>
+      <MirvoProModal
+        open={proModalOpen}
+        onClose={() => setProModalOpen(false)}
+        plan={accountPlan}
+        proUntilMs={proUntilMs}
+        payment={paymentConfig}
+        reasonUz={proModalReasonUz}
+        onProActivated={(nextProUntilMs, serverNowMs) => {
+          setAccountPlan('pro');
+          setProUntilMs(nextProUntilMs);
+          setAccountSession(null);
+          setCooldownBannerUz('');
+          if (typeof serverNowMs === 'number') {
+            serverClockOffsetRef.current = serverNowMs - Date.now();
+            setServerClockOffsetMs(serverClockOffsetRef.current);
+          }
+          void syncAccountPlanFromServer();
+        }}
+      />
       </main>
     );
   }
@@ -2547,13 +2836,15 @@ export const App: React.FC = () => {
               );
             })()}
 
-            {/* Top-Left 15:00 Active Lesson Timer & Status Pill */}
+            {/* Top-Left Active Lesson Timer & Status Pill (Free 01:00 | Pro 10:00) */}
             <div
               aria-label={`Dars vaqti ${timerMins}:${timerSecs}`}
               title={
                 lessonExpired
-                  ? '15 daqiqalik dars yakunlandi'
-                  : '15 daqiqalik faol dars vaqti'
+                  ? 'Dars vaqti yakunlandi'
+                  : isGuestTrial || accountPlan !== 'pro'
+                    ? '1 daqiqalik bepul dars'
+                    : '10 daqiqalik Mirvo Pro darsi'
               }
               className={`pointer-events-auto h-10 sm:h-11 px-3 sm:px-3.5 rounded-full bg-white/96 backdrop-blur-md border shadow-[0_4px_16px_rgba(15,23,42,0.06)] inline-flex items-center gap-1.5 shrink-0 ${
                 isTimerUrgent ? 'border-[#F04E37]/40' : 'border-[#E2E8F0]'
@@ -2633,6 +2924,83 @@ export const App: React.FC = () => {
             </div>
           )}
         </header>
+        {/* Logged-in Account Lesson Expiry Modal (Free: 1m + 5h Pro upgrade | Pro: 10m + 45m cooldown) */}
+        {!isGuestTrial && lessonExpired && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Dars vaqti yakunlandi"
+            className="absolute inset-0 z-50 bg-[#FAF8F5]/82 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          >
+            <div className="w-full max-w-[408px] rounded-[24px] bg-white border border-[#E7E3DB] shadow-[0_24px_60px_-18px_rgba(24,24,27,0.22)] p-6 sm:p-7 text-center">
+              {accountSession?.resetAtMs &&
+                accountSession.resetAtMs > cooldownNowMs + serverClockOffsetMs && (
+                  <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] mb-4">
+                    <span className="w-2 h-2 rounded-full bg-[#2563EB] animate-pulse shrink-0" />
+                    <span className="text-[12px] font-bold text-[#1E3A8A]">
+                      {accountPlan === 'pro' ? 'Keyingi dars:' : 'Keyingi bepul sinov:'}{' '}
+                      <span
+                        className="tabular-nums font-extrabold text-[#2563EB]"
+                        style={{ fontFamily: "'IBM Plex Mono', monospace" }}
+                      >
+                        {formatCooldownHms(
+                          accountSession.resetAtMs - (cooldownNowMs + serverClockOffsetMs)
+                        )}
+                      </span>{' '}
+                      dan keyin
+                    </span>
+                  </div>
+                )}
+
+              <div className="flex justify-center mb-3">
+                <MirvikMascot
+                  mood={accountPlan === 'pro' ? 'friendly' : 'teasing'}
+                  reactionNonce={reactionNonce}
+                  isSpeaking={false}
+                  mouthLevel={0}
+                  size={84}
+                />
+              </div>
+
+              <h2 className="text-[21px] sm:text-[23px] font-extrabold text-[#18181B] tracking-[-0.025em] leading-tight">
+                {accountPlan === 'pro'
+                  ? '10 daqiqalik dars yakunlandi!'
+                  : '1 daqiqalik bepul limit tugadi!'}
+              </h2>
+              <p className="mt-2 text-[14px] leading-relaxed text-[#52525B] font-medium">
+                {accountPlan === 'pro'
+                  ? 'Ajoyib ishlading! 45 daqiqalik tanaffusdan so‘ng yana 10 daqiqalik yangi jonli dars ochiladi.'
+                  : '5 soat kutmasdan o‘z mavzungizni yozish va har 45 daqiqada 10 daqiqalik dars olish uchun Mirvo Pro’ga o‘ting.'}
+              </p>
+
+              {accountPlan !== 'pro' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    teardownActiveSession();
+                    setProModalReasonUz(
+                      'Mirvo Pro bilan o‘z mavzungizni yozing va har 45 daqiqada 10 daqiqa jonli o‘rganing.'
+                    );
+                    setProModalOpen(true);
+                  }}
+                  className="mt-5 min-h-[50px] w-full rounded-full bg-[#1E3A8A] hover:bg-[#172554] text-white text-[15px] font-bold inline-flex items-center justify-center gap-2 shadow-[0_10px_24px_-8px_rgba(30,58,138,0.45)] transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>Mirvo Pro olish · 99 000 so‘m</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={teardownActiveSession}
+                className={`${accountPlan === 'pro' ? 'mt-5 min-h-[48px] w-full bg-[#1E3A8A] hover:bg-[#172554] text-white font-bold' : 'mt-2.5 min-h-[42px] px-4 font-semibold text-[#71717A] hover:text-[#18181B]'} rounded-full text-[14px] transition-colors cursor-pointer`}
+              >
+                Bosh sahifaga qaytish
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 1-Minute Guest Trial Conversion Modal (Locks immediately at 00:00 + live 5-hour reset countdown) */}
         {isGuestTrial && lessonExpired && (
           <div
@@ -2782,7 +3150,9 @@ export const App: React.FC = () => {
                 <span className="text-[#475569]">
                   {isGuestTrial
                     ? '1 daqiqalik jonli sinov tugadi — davom etish uchun Boshlash ni bos'
-                    : '15 daqiqalik dars vaqti yakunlandi — yangi dars uchun chap tepadagi ← tugmani bos'}
+                    : accountPlan === 'pro'
+                      ? '10 daqiqalik dars yakunlandi — 45 daqiqadan so‘ng yangi dars ochiladi'
+                      : '1 daqiqalik bepul limit tugadi — Mirvo Pro bilan 10 daqiqa davom eting'}
                 </span>
               ) : (
                 <span className="text-[#475569]">

@@ -14,8 +14,13 @@ const FIREBASE_PROJECT_ID = 'mirvo-uz';
 const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const GUEST_TRIAL_COOKIE_NAME = 'mirvo_gt_sig';
+const PRO_PLAN_COOKIE_NAME = 'mirvo_pro_sig';
+const ACCOUNT_SESSION_COOKIE_NAME = 'mirvo_ls_sig';
 const GUEST_TRIAL_DURATION_MS = 60 * 1000;
 const GUEST_TRIAL_COOLDOWN_MS = 5 * 60 * 60 * 1000;
+const PRO_LESSON_DURATION_MS = 10 * 60 * 1000;
+const PRO_COOLDOWN_MS = 45 * 60 * 1000;
+const PRO_SUBSCRIPTION_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
 const GUEST_TRIAL_TTL_SEC = Math.ceil((GUEST_TRIAL_DURATION_MS + GUEST_TRIAL_COOLDOWN_MS) / 1000) + 120;
 const GUEST_TRIAL_VOICE_GRACE_MS = 4500;
 const GUEST_TRIAL_MAX_VOICE_TURNS = 10;
@@ -402,6 +407,339 @@ async function persistServerGuestTrial(ipHash, rec, nowMs) {
     kvSetJson(`gt:ip:${ipHash}`, rec, ttlSec),
     rec.sid ? kvSetJson(`gt:sid:${rec.sid}`, rec, ttlSec) : Promise.resolve(true),
   ]);
+}
+
+/* ============================================================================
+   MIRVO PRO SUBSCRIPTION, 10m/45m & 1m/5h SESSION ENGINE, AI RECEIPT + SMS GATE
+   ============================================================================ */
+function formatCardNumberDisplay(rawDigits) {
+  const digits = String(rawDigits || '').replace(/\D+/g, '');
+  if (digits.length !== 16) return String(rawDigits || '').trim();
+  return `${digits.slice(0, 4)} ${digits.slice(4, 8)} ${digits.slice(8, 12)} ${digits.slice(12, 16)}`;
+}
+
+function getPaymentConfig() {
+  const rawPrice = Number(process.env.MIRVO_PRO_PRICE_UZS || 99000);
+  const priceUzs = Number.isFinite(rawPrice) && rawPrice >= 1000 ? Math.round(rawPrice) : 99000;
+  const rawCard = String(process.env.MIRVO_PAY_CARD_NUMBER || '').replace(/\D+/g, '');
+  const rawHolder = String(process.env.MIRVO_PAY_CARD_HOLDER || '').trim();
+  const rawType = String(process.env.MIRVO_PAY_CARD_TYPE || '').trim();
+  const hasRealCard = rawCard.length === 16 && rawCard !== '9860000000000000' && rawCard !== '8600000000000000';
+  const cardDigits = hasRealCard ? rawCard : '9860000000000000';
+  const inferredType = cardDigits.startsWith('8600') || cardDigits.startsWith('5614') ? 'Uzcard' : 'Humo';
+  return {
+    priceUzs,
+    cardDigits,
+    cardNumber: formatCardNumberDisplay(cardDigits),
+    cardLast4: cardDigits.slice(-4),
+    cardHolder: hasRealCard ? rawHolder || 'MIRVO PRO' : 'MIRVO AI (NAMUNA KARTA)',
+    cardType: rawType || inferredType,
+    isSampleCard: !hasRealCard,
+    requiresBankSms: String(process.env.MIRVO_REQUIRE_BANK_SMS || '').trim() === '1',
+  };
+}
+
+function signGenericCookieJson(obj) {
+  const payloadB64 = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getServerSigningSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+function verifyGenericCookieJson(rawToken) {
+  if (typeof rawToken !== 'string' || !rawToken.includes('.')) return null;
+  const [payloadB64, sigB64] = rawToken.split('.');
+  if (!payloadB64 || !sigB64) return null;
+  try {
+    const expected = crypto
+      .createHmac('sha256', getServerSigningSecret())
+      .update(payloadB64)
+      .digest('base64url');
+    const a = Buffer.from(sigB64, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    return JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function setSignedHttpOnlyCookie(req, res, name, payloadObj, maxAgeSec) {
+  const token = signGenericCookieJson(payloadObj);
+  const safeMaxAge = Math.max(60, Math.floor(maxAgeSec));
+  const secureFlag = isSecureRequest(req) ? '; Secure' : '';
+  appendSetCookieHeader(
+    res,
+    `${name}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${safeMaxAge}${secureFlag}`
+  );
+}
+
+function clearNamedHttpOnlyCookie(req, res, name) {
+  const secureFlag = isSecureRequest(req) ? '; Secure' : '';
+  appendSetCookieHeader(
+    res,
+    `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`
+  );
+}
+
+function isConfiguredAdminProEmail(email) {
+  if (!email) return false;
+  const list = String(process.env.MIRVO_PRO_ADMIN_EMAILS || '')
+    .split(/[\s,;]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list.includes(String(email).trim().toLowerCase());
+}
+
+async function readAccountPlan(req, authedUser, nowMs) {
+  if (!authedUser?.uid) {
+    return { plan: 'free', proUntilMs: null };
+  }
+  if (isConfiguredAdminProEmail(authedUser.email)) {
+    return { plan: 'pro', proUntilMs: nowMs + PRO_SUBSCRIPTION_DURATION_MS };
+  }
+  const cookies = parseCookies(req);
+  const cookiePro = verifyGenericCookieJson(cookies[PRO_PLAN_COOKIE_NAME]);
+  const kvPro = await kvGetJson(`sub:uid:${authedUser.uid}`);
+
+  let bestProUntil = 0;
+  for (const src of [cookiePro, kvPro]) {
+    if (
+      src &&
+      src.uid === authedUser.uid &&
+      src.plan === 'pro' &&
+      Number.isFinite(Number(src.proUntilMs)) &&
+      Number(src.proUntilMs) > nowMs
+    ) {
+      bestProUntil = Math.max(bestProUntil, Number(src.proUntilMs));
+    }
+  }
+
+  if (bestProUntil > nowMs) {
+    return { plan: 'pro', proUntilMs: bestProUntil };
+  }
+  return { plan: 'free', proUntilMs: null };
+}
+
+async function activateAccountProPlan(req, res, uid, nowMs, meta = {}) {
+  const existing = await kvGetJson(`sub:uid:${uid}`);
+  const baseStart =
+    existing && Number.isFinite(Number(existing.proUntilMs)) && Number(existing.proUntilMs) > nowMs
+      ? Number(existing.proUntilMs)
+      : nowMs;
+  const proUntilMs = baseStart + PRO_SUBSCRIPTION_DURATION_MS;
+  const record = {
+    v: 1,
+    uid,
+    plan: 'pro',
+    proUntilMs,
+    activatedAtMs: nowMs,
+    receiptId: String(meta.receiptId || '').slice(0, 80),
+  };
+  const ttlSec = Math.ceil((proUntilMs - nowMs) / 1000) + 86400;
+  await kvSetJson(`sub:uid:${uid}`, record, ttlSec);
+  // Clear any active Free 5-hour cooldown so newly upgraded Pro user can start immediately!
+  await kvSetJson(`ls:uid:${uid}`, { clearedAtMs: nowMs, resetAtMs: 0 }, 60);
+  setSignedHttpOnlyCookie(req, res, PRO_PLAN_COOKIE_NAME, { v: 1, uid, plan: 'pro', proUntilMs }, ttlSec);
+  clearNamedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME);
+  return { plan: 'pro', proUntilMs };
+}
+
+function serializeAccountSession(rec, nowMs) {
+  if (!rec || !Number.isFinite(rec.expiresAtMs) || !Number.isFinite(rec.resetAtMs)) return null;
+  if (nowMs >= rec.resetAtMs) return null;
+  const remainingSec = Math.max(0, Math.ceil((rec.expiresAtMs - nowMs) / 1000));
+  const exhausted = nowMs >= rec.expiresAtMs || remainingSec <= 0;
+  return {
+    plan: rec.plan === 'pro' ? 'pro' : 'free',
+    startedAtMs: rec.startedAtMs,
+    expiresAtMs: rec.expiresAtMs,
+    resetAtMs: rec.resetAtMs,
+    remainingSec: exhausted ? 0 : remainingSec,
+    exhausted,
+  };
+}
+
+async function readAccountLessonSession(req, uid, plan, nowMs) {
+  const cookies = parseCookies(req);
+  const cookieSess = verifyGenericCookieJson(cookies[ACCOUNT_SESSION_COOKIE_NAME]);
+  const kvSess = await kvGetJson(`ls:uid:${uid}`);
+
+  const candidates = [];
+  for (const src of [cookieSess, kvSess]) {
+    if (
+      src &&
+      src.uid === uid &&
+      src.plan === plan &&
+      Number.isFinite(Number(src.startedAtMs)) &&
+      Number.isFinite(Number(src.expiresAtMs)) &&
+      Number.isFinite(Number(src.resetAtMs)) &&
+      nowMs < Number(src.resetAtMs)
+    ) {
+      candidates.push({
+        uid,
+        plan,
+        startedAtMs: Number(src.startedAtMs),
+        expiresAtMs: Number(src.expiresAtMs),
+        resetAtMs: Number(src.resetAtMs),
+      });
+    }
+  }
+
+  // For Free accounts, also honor an active/exhausted same-IP guest trial cooldown
+  // so creating throwaway Free accounts on the same IP cannot bypass the 5-hour limit.
+  if (plan === 'free') {
+    const { record: ipTrial } = await readServerGuestTrial(req, nowMs);
+    if (ipTrial && nowMs < ipTrial.resetAtMs) {
+      candidates.push({
+        uid,
+        plan: 'free',
+        startedAtMs: ipTrial.startedAtMs,
+        expiresAtMs: ipTrial.expiresAtMs,
+        resetAtMs: ipTrial.resetAtMs,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.resetAtMs - a.resetAtMs);
+  const winner = { ...candidates[0] };
+  for (const c of candidates) {
+    if (c.expiresAtMs < winner.expiresAtMs) winner.expiresAtMs = c.expiresAtMs;
+  }
+  return winner;
+}
+
+async function persistAccountLessonSession(req, res, uid, plan, sessionRec, nowMs) {
+  const ttlSec = Math.max(60, Math.ceil((sessionRec.resetAtMs - nowMs) / 1000) + 120);
+  await kvSetJson(`ls:uid:${uid}`, sessionRec, ttlSec);
+  setSignedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME, sessionRec, ttlSec);
+  if (plan === 'free') {
+    const ipHash = getClientIpHash(req);
+    await persistServerGuestTrial(
+      ipHash,
+      {
+        sid: `u-${uid.slice(0, 12)}`,
+        slug: 'free-account',
+        title: 'Bepul dars',
+        startedAtMs: sessionRec.startedAtMs,
+        expiresAtMs: sessionRec.expiresAtMs,
+        resetAtMs: sessionRec.resetAtMs,
+        turnsUsed: 0,
+      },
+      nowMs
+    );
+  }
+}
+
+function parseUzBankCreditSms(rawText) {
+  const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!text || text.length < 10) return null;
+  const lower = text.toLowerCase();
+  // Strictly reject outgoing debits / payments / OTP codes
+  if (
+    /(spisanie|oplata|pokupka|chiqim|yechildi|debited|withdraw|kod\s+podtver|tasdiqlash\s+kodi|otp)/i.test(
+      lower
+    ) &&
+    !/(popolnenie|zachislenie|kirim|postuplenie|credit|\+)/i.test(lower)
+  ) {
+    return null;
+  }
+  if (!/(popolnenie|zachislenie|kirim|postuplenie|credit|tushdi|\+\s*\d)/i.test(lower)) {
+    return null;
+  }
+  const last4Match = text.match(/(?:\*{1,4}|\bcard\s*|\bkarta\s*)(\d{4})\b/i);
+  // Strip masked card numbers (*4321, ****4321), balances (Dostupno/Balans/Ostatok), and dates/times before matching amount
+  const sanitizedForAmount = text
+    .replace(/(?:dostupno|balans|balance|ostatok|qoldiq)[^;.\n]*/gi, ' ')
+    .replace(/\*{1,4}\s*\d{4}\b/g, ' ')
+    .replace(/\b\d{2}[./-]\d{2}[./-]\d{2,4}\b/g, ' ')
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/g, ' ');
+
+  const amountMatch =
+    sanitizedForAmount.match(
+      /(?:\+|summa:?|kirim:?|popolnenie:?|zachislenie:?|postuplenie:?|tushdi:?)\s*(\d{1,3}(?:[\s,]\d{3})+|\d{4,8})(?:[.,]\d{1,2})?/i
+    ) ||
+    sanitizedForAmount.match(
+      /\b(\d{1,3}(?:[\s,]\d{3})+|\d{4,8})(?:[.,]\d{1,2})?\s*(?:uzs|sum|so['‘ʻ]?m)\b/i
+    );
+  if (!amountMatch) return null;
+  const cleanDigits = amountMatch[1].replace(/[\s,]+/g, '');
+  const amountUzs = Number(cleanDigits);
+  if (!Number.isFinite(amountUzs) || amountUzs < 1000) return null;
+  return {
+    amountUzs,
+    cardLast4: last4Match ? last4Match[1] : '',
+  };
+}
+
+function normalizeNameTokens(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яёўқғҳ\s]+/gi, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+}
+
+async function verifyReceiptWithGeminiVision({ imageBase64, mimeType, payment }) {
+  const sysPrompt = `Sen O‘zbekistondagi to‘lov cheklarini (Click, Payme, Uzum Bank, Paynet, Humo, Uzcard, bank ilovalari) qat’iy tekshiruvchi auditor tizimsan.
+Rasmdagi to‘lov chekini tahlil qilib, FAQAT toza JSON qaytar:
+{
+  "isValidPaymentReceipt": true,
+  "statusSuccess": true,
+  "amountUzs": 99000,
+  "recipientCardLast4": "1234",
+  "recipientName": "ISM FAMILIYA",
+  "receiptId": "chek yoki tranzaksiya ID raqami",
+  "dateTimeText": "chekdagi sana va vaqt",
+  "tamperingSuspected": false,
+  "reasonUz": "agar rad etilsa 1 qisqa o‘zbekcha sabab"
+}
+QOIDALAR:
+- Agar rasm chek bo‘lmasa, xira/o‘qib bo‘lmasa yoki "Bekor qilindi / Xato / Kutilmoqda" bo‘lsa: isValidPaymentReceipt=false yoki statusSuccess=false.
+- amountUzs faqat sof butun son (so‘mda, tiyinsiz — masalan 99000).
+- recipientCardLast4 ga qabul qiluvchi (oluvchi) kartaning oxirgi 4 raqamini yoz (bo‘lmasa "").
+- Agar shriftlar keskin farq qilsa, raqamlar ustidan yopilgan/kesilgan Photoshop belgilari aniq ko‘rinsa: tamperingSuspected=true va reasonUz yoz.`;
+
+  const payload = {
+    systemInstruction: { parts: [{ text: sysPrompt }] },
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          { inlineData: { mimeType, data: imageBase64 } },
+          {
+            text: `Kutilayotgan to‘lov: ${payment.priceUzs} so‘m, qabul qiluvchi karta oxirgi 4 raqami: ${payment.cardLast4}, oluvchi: ${payment.cardHolder} (${payment.cardType}). Faqat JSON qaytar.`,
+          },
+        ],
+      },
+    ],
+  };
+
+  const res = await callGeminiWithHighDemandFallback(
+    VARIANT1_VOICE_BRAIN_MODEL,
+    payload,
+    0.1,
+    false,
+    {
+      fastJson: true,
+      fallbackModels: [VOICE_BRAIN_FAILOVER_MODEL],
+      primaryRetryPasses: 1,
+      timeoutMs: 14000,
+    }
+  );
+  if (!res || !res.ok) {
+    return { ok: false, error: res?.detail || 'AI vision unavailable' };
+  }
+  const data = await res.resp.json();
+  const text = extractTextFromGeminiCandidate(data);
+  const parsed = parseJsonSafe(text);
+  if (!parsed || typeof parsed !== 'object') {
+    return { ok: false, error: 'Invalid AI JSON response' };
+  }
+  return { ok: true, parsed };
 }
 
 async function getFirebasePublicJwks(forceRefresh = false) {
@@ -2087,10 +2425,11 @@ export default async function handler(req, res) {
   const isQueryLiveToken = /[?&]mode=live_token\b/i.test(urlStr);
   const isQueryLessonPrepare = /[?&]mode=lesson_prepare\b/i.test(urlStr);
   const isQueryGuestTrialStatus = /[?&]mode=guest_trial_status\b/i.test(urlStr);
+  const isQueryAccountPlanStatus = /[?&]mode=account_plan_status\b/i.test(urlStr);
 
   if (
     req.method !== 'POST' &&
-    !(req.method === 'GET' && (isQueryLiveToken || isQueryGuestTrialStatus))
+    !(req.method === 'GET' && (isQueryLiveToken || isQueryGuestTrialStatus || isQueryAccountPlanStatus))
   ) {
     res.status(405).json({
       error: true,
@@ -2123,11 +2462,13 @@ export default async function handler(req, res) {
   const nowMs = Date.now();
   const reqMode = isQueryGuestTrialStatus
     ? 'guest_trial_status'
-    : isQueryLessonPrepare
-      ? 'lesson_prepare'
-      : isQueryLiveToken
-        ? 'live_token'
-        : String(body.mode || 'default');
+    : isQueryAccountPlanStatus
+      ? 'account_plan_status'
+      : isQueryLessonPrepare
+        ? 'lesson_prepare'
+        : isQueryLiveToken
+          ? 'live_token'
+          : String(body.mode || 'default');
 
   // Hard-disable ALL ElevenLabs endpoints permanently ($0 ElevenLabs guarantee)
   if (
@@ -2144,6 +2485,133 @@ export default async function handler(req, res) {
   }
 
   const clientIpHash = getClientIpHash(req);
+
+  /* ==========================================================================
+     MODE P0: ROOTED ANDROID / MACRODROID BANK-SMS WEBHOOK (`bank_sms_webhook`)
+     Receives real incoming Uzcard/Humo GSM credit SMS messages from founder's
+     phone (no bank app required). Authenticated strictly via X-Mirvo-Sms-Secret.
+     ========================================================================== */
+  if (reqMode === 'bank_sms_webhook') {
+    const expectedSecret = String(process.env.MIRVO_SMS_WEBHOOK_SECRET || '').trim();
+    const providedSecret = String(req.headers?.['x-mirvo-sms-secret'] || '').trim();
+    if (!expectedSecret || !providedSecret) {
+      res.status(401).json({ ok: false, error: 'Unauthorized SMS webhook' });
+      return;
+    }
+    const a = Buffer.from(providedSecret, 'utf8');
+    const b = Buffer.from(expectedSecret, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized SMS webhook' });
+      return;
+    }
+    const smsText = String(body.text || body.message || '').trim().slice(0, 600);
+    const parsedSms = parseUzBankCreditSms(smsText);
+    if (!parsedSms) {
+      res.status(200).json({ ok: true, ignored: true, reason: 'Not an incoming credit SMS' });
+      return;
+    }
+    const smsId = crypto.createHash('sha256').update(`${parsedSms.amountUzs}:${smsText}`).digest('hex').slice(0, 20);
+    const existingQueue = (await kvGetJson('sms:credits:v1')) || [];
+    const freshQueue = Array.isArray(existingQueue)
+      ? existingQueue.filter((item) => item && nowMs - Number(item.receivedAtMs || 0) < 60 * 60 * 1000)
+      : [];
+    if (!freshQueue.some((item) => item.id === smsId)) {
+      freshQueue.push({
+        id: smsId,
+        amountUzs: parsedSms.amountUzs,
+        cardLast4: parsedSms.cardLast4,
+        receivedAtMs: nowMs,
+        used: false,
+      });
+      await kvSetJson('sms:credits:v1', freshQueue.slice(-100), 3700);
+    }
+    res.status(200).json({ ok: true, accepted: true, amountUzs: parsedSms.amountUzs });
+    return;
+  }
+
+  /* ==========================================================================
+     MODE P1: ACCOUNT PLAN & COOLDOWN STATUS (`account_plan_status`)
+     Returns server-verified plan (`free` vs `pro`), 1m/5h or 10m/45m session,
+     and safe public payment card display (never exposes raw server secrets).
+     ========================================================================== */
+  if (reqMode === 'account_plan_status') {
+    const rl = await checkDistributedRateLimit(`plan-status:${clientIpHash}`, 45, 60);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfterSec));
+      res.status(429).json({ ok: false, error: 'Too many requests' });
+      return;
+    }
+    const payment = getPaymentConfig();
+    const authCheckPlan = await verifyFirebaseIdToken(req);
+    const user = authCheckPlan.status === 'ok' ? authCheckPlan.user : null;
+
+    if (!user) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        serverNowMs: nowMs,
+        plan: 'free',
+        proUntilMs: null,
+        limits: {
+          lessonDurationSec: Math.round(GUEST_TRIAL_DURATION_MS / 1000),
+          cooldownSec: Math.round(GUEST_TRIAL_COOLDOWN_MS / 1000),
+          canCreateCustomTopic: false,
+        },
+        session: null,
+        payment: {
+          priceUzs: payment.priceUzs,
+          cardNumber: payment.cardNumber,
+          cardHolder: payment.cardHolder,
+          cardType: payment.cardType,
+          isSampleCard: payment.isSampleCard,
+          requiresBankSms: payment.requiresBankSms,
+        },
+      });
+      return;
+    }
+
+    const planInfo = await readAccountPlan(req, user, nowMs);
+    if (planInfo.plan === 'pro' && planInfo.proUntilMs) {
+      const ttlSec = Math.max(60, Math.ceil((planInfo.proUntilMs - nowMs) / 1000) + 3600);
+      setSignedHttpOnlyCookie(
+        req,
+        res,
+        PRO_PLAN_COOKIE_NAME,
+        { v: 1, uid: user.uid, plan: 'pro', proUntilMs: planInfo.proUntilMs },
+        ttlSec
+      );
+    }
+
+    const sessRec = await readAccountLessonSession(req, user.uid, planInfo.plan, nowMs);
+    if (sessRec) {
+      const ttlSec = Math.max(60, Math.ceil((sessRec.resetAtMs - nowMs) / 1000) + 120);
+      setSignedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME, sessRec, ttlSec);
+    }
+
+    const isPro = planInfo.plan === 'pro';
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      ok: true,
+      serverNowMs: nowMs,
+      plan: planInfo.plan,
+      proUntilMs: planInfo.proUntilMs,
+      limits: {
+        lessonDurationSec: Math.round((isPro ? PRO_LESSON_DURATION_MS : GUEST_TRIAL_DURATION_MS) / 1000),
+        cooldownSec: Math.round((isPro ? PRO_COOLDOWN_MS : GUEST_TRIAL_COOLDOWN_MS) / 1000),
+        canCreateCustomTopic: isPro,
+      },
+      session: serializeAccountSession(sessRec, nowMs),
+      payment: {
+        priceUzs: payment.priceUzs,
+        cardNumber: payment.cardNumber,
+        cardHolder: payment.cardHolder,
+        cardType: payment.cardType,
+        isSampleCard: payment.isSampleCard,
+        requiresBankSms: payment.requiresBankSms,
+      },
+    });
+    return;
+  }
 
   /* ==========================================================================
      MODE T1: SERVER-AUTHORITATIVE GUEST TRIAL STATUS (`guest_trial_status`)
@@ -2318,8 +2786,287 @@ export default async function handler(req, res) {
       await persistServerGuestTrial(ipHash, trialRec, nowMs);
     }
   } else {
-    // Per-UID rate limits (protects Gemini + Fish Audio billing against single-account abuse)
+    const planInfo = await readAccountPlan(req, authedUser, nowMs);
+    const isPro = planInfo.plan === 'pro';
+
+    /* ========================================================================
+       MODE P2: SERVER-AUTHORITATIVE ACCOUNT LESSON START (`lesson_session_start`)
+       Free -> 1 min active + 5h cooldown (4 prebuilt demos only; custom topic = Pro!)
+       Pro  -> 10 min active + 45m cooldown (any custom topic + demos!)
+       ======================================================================== */
+    if (reqMode === 'lesson_session_start') {
+      const isCustomTopic = Boolean(body.isCustomTopic);
+      if (isCustomTopic && !isPro) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'pro_required',
+          plan: 'free',
+          serverNowMs: nowMs,
+          error: 'O‘z mavzungizni yozib simulyatsiya yaratish faqat Mirvo Pro tarifida ochiq.',
+        });
+        return;
+      }
+
+      const existingSess = await readAccountLessonSession(req, authedUser.uid, planInfo.plan, nowMs);
+      if (existingSess) {
+        const serialized = serializeAccountSession(existingSess, nowMs);
+        if (serialized) {
+          const ttlSec = Math.max(60, Math.ceil((existingSess.resetAtMs - nowMs) / 1000) + 120);
+          setSignedHttpOnlyCookie(req, res, ACCOUNT_SESSION_COOKIE_NAME, existingSess, ttlSec);
+          if (serialized.exhausted) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(403).json({
+              ok: false,
+              code: 'lesson_cooldown',
+              plan: planInfo.plan,
+              serverNowMs: nowMs,
+              session: serialized,
+              error: isPro
+                ? '10 daqiqalik dars yakunlandi — keyingi dars 45 daqiqalik tanaffusdan so‘ng ochiladi.'
+                : 'Bepul 1 daqiqalik limit tugadi — 5 soat kutmasdan davom etish uchun Mirvo Pro oling.',
+            });
+            return;
+          }
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(200).json({
+            ok: true,
+            plan: planInfo.plan,
+            serverNowMs: nowMs,
+            session: serialized,
+          });
+          return;
+        }
+      }
+
+      const durationMs = isPro ? PRO_LESSON_DURATION_MS : GUEST_TRIAL_DURATION_MS;
+      const cooldownMs = isPro ? PRO_COOLDOWN_MS : GUEST_TRIAL_COOLDOWN_MS;
+      const freshSess = {
+        uid: authedUser.uid,
+        plan: planInfo.plan,
+        startedAtMs: nowMs,
+        expiresAtMs: nowMs + durationMs,
+        resetAtMs: nowMs + durationMs + cooldownMs,
+      };
+      await persistAccountLessonSession(req, res, authedUser.uid, planInfo.plan, freshSess, nowMs);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        plan: planInfo.plan,
+        serverNowMs: nowMs,
+        session: serializeAccountSession(freshSess, nowMs),
+      });
+      return;
+    }
+
+    /* ========================================================================
+       MODE P3: ON-SITE AI RECEIPT VERIFICATION (`verify_pro_receipt`)
+       Verifies 99,000 UZS transfer screenshot via Gemini 3 Flash Vision +
+       SHA-256 duplicate block + optional Bank-SMS webhook match -> 30d Pro!
+       ======================================================================== */
+    if (reqMode === 'verify_pro_receipt') {
+      const rcptRl = await checkDistributedRateLimit(`rcpt-h:${authedUser.uid}`, 6, 3600);
+      if (!rcptRl.allowed) {
+        res.setHeader('Retry-After', String(rcptRl.retryAfterSec));
+        res.status(429).json({
+          ok: false,
+          code: 'rate_limited',
+          error: '1 soatda juda ko‘p chek yuborildi. Birozdan keyin qayta urining.',
+        });
+        return;
+      }
+
+      const payment = getPaymentConfig();
+      if (payment.isSampleCard) {
+        res.status(400).json({
+          ok: false,
+          code: 'sample_card_mode',
+          error:
+            'Hozircha namuna karta rejimi yoqilgan. Haqiqiy karta raqam ulangach, chek yuklashingiz bilan Mirvo Pro 3 soniyada avtomatik faollashadi.',
+        });
+        return;
+      }
+
+      const mimeType = String(body.mimeType || 'image/jpeg').trim().toLowerCase();
+      if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mimeType)) {
+        res.status(400).json({
+          ok: false,
+          error: 'Faqat JPG, PNG yoki WebP chek rasmini yuklang.',
+        });
+        return;
+      }
+      const rawB64 = String(body.imageBase64 || '')
+        .trim()
+        .replace(/^data:[^,]+,/, '');
+      if (!rawB64 || rawB64.length < 400) {
+        res.status(400).json({ ok: false, error: 'Chek rasmi topilmadi.' });
+        return;
+      }
+      const imgBuf = Buffer.from(rawB64, 'base64');
+      if (imgBuf.byteLength > 4.2 * 1024 * 1024) {
+        res.status(413).json({
+          ok: false,
+          error: 'Rasm hajmi 4 MB dan oshmasligi kerak.',
+        });
+        return;
+      }
+
+      const imageSha256 = crypto.createHash('sha256').update(imgBuf).digest('hex');
+      const dupHash = await kvGetJson(`rcpt:hash:${imageSha256}`);
+      if (dupHash) {
+        res.status(409).json({
+          ok: false,
+          code: 'duplicate_receipt',
+          error: 'Bu chek rasmi avval ishlatilgan. Yangi to‘lov chekini yuklang.',
+        });
+        return;
+      }
+
+      const vision = await verifyReceiptWithGeminiVision({
+        imageBase64: rawB64,
+        mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+        payment,
+      });
+      if (!vision.ok) {
+        res.status(502).json({
+          ok: false,
+          error: 'Chekni o‘qishda vaqtinchalik uzilish bo‘ldi. Qayta urinib ko‘ring.',
+        });
+        return;
+      }
+
+      const p = vision.parsed;
+      const amountUzs = Math.round(Number(p.amountUzs || 0));
+      const cardLast4Found = String(p.recipientCardLast4 || '').replace(/\D+/g, '').slice(-4);
+      const foundNameTokens = normalizeNameTokens(p.recipientName);
+      const expectedNameTokens = normalizeNameTokens(payment.cardHolder);
+      const cardMatches = cardLast4Found === payment.cardLast4;
+      const nameMatches =
+        expectedNameTokens.length > 0 &&
+        expectedNameTokens.some((tok) => foundNameTokens.includes(tok));
+
+      if (!p.isValidPaymentReceipt || !p.statusSuccess || p.tamperingSuspected) {
+        res.status(400).json({
+          ok: false,
+          code: 'invalid_receipt',
+          error:
+            String(p.reasonUz || '').trim() ||
+            'Chek tasdiqlanmadi. Muvaffaqiyatli yakunlangan aniq chek rasmini yuklang.',
+        });
+        return;
+      }
+
+      if (amountUzs < payment.priceUzs || amountUzs > payment.priceUzs + 2500) {
+        res.status(400).json({
+          ok: false,
+          code: 'wrong_amount',
+          error: `Chekdagi summa (${amountUzs.toLocaleString('ru-RU')} so‘m) talab qilingan ${payment.priceUzs.toLocaleString('ru-RU')} so‘m bilan mos kelmadi.`,
+        });
+        return;
+      }
+
+      if (!cardMatches && !nameMatches) {
+        res.status(400).json({
+          ok: false,
+          code: 'wrong_recipient',
+          error: `Chekdagi oluvchi karta (*${payment.cardLast4}) yoki ism-familiya mos kelmadi.`,
+        });
+        return;
+      }
+
+      const rawReceiptId = String(p.receiptId || '').trim().replace(/\s+/g, '');
+      let receiptIdHash = '';
+      if (rawReceiptId.length >= 5) {
+        receiptIdHash = crypto.createHash('sha256').update(`rid:${rawReceiptId}`).digest('hex').slice(0, 24);
+        const dupId = await kvGetJson(`rcpt:id:${receiptIdHash}`);
+        if (dupId) {
+          res.status(409).json({
+            ok: false,
+            code: 'duplicate_receipt',
+            error: 'Bu tranzaksiya raqami avval faollashtirilgan.',
+          });
+          return;
+        }
+      }
+
+      // Optional Bank-SMS strict verification gate (`MIRVO_REQUIRE_BANK_SMS=1`)
+      if (payment.requiresBankSms) {
+        const smsQueue = (await kvGetJson('sms:credits:v1')) || [];
+        const matchIdx = Array.isArray(smsQueue)
+          ? smsQueue.findIndex(
+              (item) =>
+                item &&
+                !item.used &&
+                nowMs - Number(item.receivedAtMs || 0) <= 45 * 60 * 1000 &&
+                Number(item.amountUzs) >= payment.priceUzs &&
+                Number(item.amountUzs) <= payment.priceUzs + 2500 &&
+                (!item.cardLast4 || item.cardLast4 === payment.cardLast4)
+            )
+          : -1;
+        if (matchIdx === -1) {
+          res.status(400).json({
+            ok: false,
+            code: 'bank_sms_pending',
+            error:
+              'To‘lov bank tizimida hali tasdiqlanmadi. 10–20 soniya kutib «Qayta tekshirish» ni bosing.',
+          });
+          return;
+        }
+        smsQueue[matchIdx].used = true;
+        smsQueue[matchIdx].usedByUid = authedUser.uid;
+        await kvSetJson('sms:credits:v1', smsQueue, 3700);
+      }
+
+      // Lock receipt hash + ID against replay and activate 30-day Mirvo Pro!
+      const lockTtl = 60 * 24 * 60 * 60;
+      await kvSetJson(`rcpt:hash:${imageSha256}`, { uid: authedUser.uid, at: nowMs }, lockTtl);
+      if (receiptIdHash) {
+        await kvSetJson(`rcpt:id:${receiptIdHash}`, { uid: authedUser.uid, at: nowMs }, lockTtl);
+      }
+
+      const activated = await activateAccountProPlan(req, res, authedUser.uid, nowMs, {
+        receiptId: rawReceiptId,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        plan: activated.plan,
+        proUntilMs: activated.proUntilMs,
+        serverNowMs: nowMs,
+        messageUz: 'Tabriklaymiz! Mirvo Pro (30 kun) muvaffaqiyatli faollashtirildi.',
+      });
+      return;
+    }
+
+    // Enforce Pro-only custom simulation creation + 45m/5h backend cooldown on lesson_prepare
     if (reqMode === 'lesson_prepare') {
+      if (!isPro) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'pro_required',
+          plan: 'free',
+          error: 'O‘z mavzungizni yozib simulyatsiya yaratish faqat Mirvo Pro tarifida ochiq.',
+        });
+        return;
+      }
+
+      const existingSess = await readAccountLessonSession(req, authedUser.uid, 'pro', nowMs);
+      const serializedSess = serializeAccountSession(existingSess, nowMs);
+      if (serializedSess?.exhausted) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'lesson_cooldown',
+          plan: 'pro',
+          serverNowMs: nowMs,
+          session: serializedSess,
+          error: '10 daqiqalik dars yakunlandi — keyingi dars 45 daqiqadan so‘ng ochiladi.',
+        });
+        return;
+      }
+
       const [minRl, dayRl] = await Promise.all([
         checkDistributedRateLimit(`prep-m:${authedUser.uid}`, 6, 60),
         checkDistributedRateLimit(`prep-d:${authedUser.uid}`, 30, 86400),
@@ -2337,6 +3084,24 @@ export default async function handler(req, res) {
         return;
       }
     } else {
+      if (reqMode === 'helium_voice_turn') {
+        const existingSess = await readAccountLessonSession(req, authedUser.uid, planInfo.plan, nowMs);
+        if (existingSess && nowMs > existingSess.expiresAtMs + GUEST_TRIAL_VOICE_GRACE_MS) {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(403).json({
+            ok: false,
+            code: 'lesson_expired',
+            plan: planInfo.plan,
+            serverNowMs: nowMs,
+            session: serializeAccountSession(existingSess, nowMs),
+            error: isPro
+              ? '10 daqiqalik dars tugadi — 45 daqiqadan keyin yana ochiladi.'
+              : '1 daqiqalik bepul limit tugadi — Mirvo Pro bilan 10 daqiqa davom eting.',
+          });
+          return;
+        }
+      }
+
       const uidRl = await checkDistributedRateLimit(`uid-m:${authedUser.uid}`, 35, 60);
       if (!uidRl.allowed) {
         res.setHeader('Retry-After', String(uidRl.retryAfterSec));
