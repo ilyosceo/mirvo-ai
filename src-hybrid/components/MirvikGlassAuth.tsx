@@ -810,7 +810,7 @@ export const MirvikGlassAuth: React.FC<MirvikGlassAuthProps> = ({
                         handleLandingSubmit();
                       }
                     }}
-                    placeholder="Mavzuni yozing — masalan, hosila yoki Arximed kuchi..."
+                    placeholder="Istalgan mavzuni yozing..."
                     className={`mirvo-composer-scroll w-full min-h-[48px] pt-3.5 pb-1.5 pl-4 sm:pl-5 bg-transparent text-[15px] sm:text-[15.5px] leading-[1.5] text-[#18181B] placeholder:text-[#9CA3AF] font-normal resize-none break-words focus:outline-none ${
                       landingTopic ? 'overflow-y-auto' : 'overflow-hidden'
                     } ${showExpandToggle ? 'pr-12' : 'pr-4 sm:pr-5'}`}
